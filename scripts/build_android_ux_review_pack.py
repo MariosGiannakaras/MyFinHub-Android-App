@@ -18,7 +18,7 @@ PNG = b"\x89PNG\r\n\x1a\n"
 JOURNEYS = (
     ("home", "Αρχική", "Tab Αρχική", "Balances, three account cards, privacy, next useful action."),
     ("activity", "Κινήσεις", "Tab Κινήσεις → filters/detail/edit → Back", "Selection, search, undo, preservation of context."),
-    ("quick-entry", "Νέα κίνηση", "Αρχική/Κινήσεις/Κάρτες → Νέα κίνηση", "Expense/income/transfer/card entry, valid save/cancel/return."),
+    ("quick-entry", "Νέα κίνηση", "Αρχική/Κινήσεις/Κάρτες → Νέα κίνηση / εισερχόμενα SMS", "Expense/income/transfer/card entry, receipt/SMS permission and review, valid save/cancel/return; component fixtures do not prove secure dialog/device behavior."),
     ("cards", "Κάρτες", "Tab Κάρτες → selected card", "Does card selection and purchase/payment entry work without duplicate actions?"),
     ("card-detail", "Λεπτομέρειες κάρτας", "Κάρτες → επιλεγμένη κάρτα → Back", "Is Αλλαγή κάρτας redundant here? Is return to original card preserved?"),
     ("card-secure", "Ασφαλή στοιχεία κάρτας", "Λεπτομέρειες κάρτας → Στοιχεία κάρτας", "Masking and security. PNGs DO NOT prove FLAG_SECURE."),
@@ -52,7 +52,8 @@ def surface(path: Path) -> str:
         if text in n:
             return tag
     for path_fragment, tag in (
-        ("/feature/quickentry/", "quick-entry"), ("/feature/activity/", "activity"),
+        ("/feature/quickentry/", "quick-entry"), ("/feature/bankalert/", "quick-entry"),
+        ("/feature/receipt/", "quick-entry"), ("/feature/activity/", "activity"),
         ("/feature/home/", "home"), ("/feature/utilities/", "settings"),
     ):
         if path_fragment in p:

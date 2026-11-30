@@ -45,6 +45,12 @@ class ReviewPackTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unsafe output"):
                 mod.render(src, src / "bad.html")
 
+    def test_bank_receipt_fixtures_are_in_the_relevant_journey(self):
+        for feature in ("bankalert", "receipt"):
+            path = Path(f"app/myfinhub/android/feature/{feature}/BankSmsAuditScreenshotTestKt/ReceiptConfirmationLargeFont.png")
+            self.assertEqual(mod.surface(path), "quick-entry")
+        self.assertEqual(mod.variant("BankSmsPendingRowsDarkLargeFontScreenshot.png"), "large-font")
+
     def test_missing_and_fake_pngs_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "refs"
