@@ -2,12 +2,9 @@ package app.myfinhub.android.feature.bankalert
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,7 +74,9 @@ internal fun BankSmsInboxDialog(
     var recoveryOptedIn by remember(owner) { mutableStateOf(store.recoveryConsent(owner) != null) }
     var readGranted by remember { mutableStateOf(hasBankSmsReadPermission(context)) }
     var lastBroadcast by remember(owner) { mutableStateOf<BankSmsBroadcastStatus?>(null) }
+    var notificationPermissionGranted by remember { mutableStateOf(hasBankSmsNotificationPermission(context)) }
     var notificationsGranted by remember { mutableStateOf(bankSmsNotificationsEnabled(context)) }
+    var settingsOpenFailed by remember(owner) { mutableStateOf(false) }
     var discard by remember(owner) { mutableStateOf<PendingBankSms?>(null) }
     var discarding by remember(owner) { mutableStateOf(false) }
     // A previous async refresh must not re-expose a discarded row before a new read finishes.
@@ -86,6 +85,7 @@ internal fun BankSmsInboxDialog(
         row.id != activeDraftId && row.eventId !in existingEventIds && mayEdit() && mayHandle(row)
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         smsGranted = hasBankSmsPermission(context)
+        notificationPermissionGranted = hasBankSmsNotificationPermission(context)
         notificationsGranted = bankSmsNotificationsEnabled(context)
         readGranted = hasBankSmsReadPermission(context)
         retry++
@@ -105,6 +105,7 @@ internal fun BankSmsInboxDialog(
         recoveryOptedIn = store.recoveryConsent(owner) != null
         readGranted = hasBankSmsReadPermission(context)
         lastBroadcast = store.broadcastStatus(owner)
+        notificationPermissionGranted = hasBankSmsNotificationPermission(context)
         notificationsGranted = bankSmsNotificationsEnabled(context)
         try {
             rows = withContext(Dispatchers.IO) { store.list(owner) }
@@ -127,7 +128,7 @@ internal fun BankSmsInboxDialog(
                 optedIn = true
                 val requested = buildList {
                     if (!hasBankSmsPermission(context)) add(Manifest.permission.RECEIVE_SMS)
-                    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) add(Manifest.permission.POST_NOTIFICATIONS)
+                    if (!hasBankSmsNotificationPermission(context)) add(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 if (requested.isNotEmpty()) permissions.launch(requested.toTypedArray())
                 retry++
@@ -146,6 +147,16 @@ internal fun BankSmsInboxDialog(
             retry++
         } catch (_: Exception) { failed = true }
     }
+    fun openSettings(intent: () -> Intent) {
+        if (!mayEdit()) return
+        settingsOpenFailed = runCatching { activityContext.startActivity(intent()) }.isFailure
+    }
+    fun openAppPermissions() = openSettings {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
+    }
+    val permissionUi = bankSmsPermissionUi(
+        optedIn, smsGranted, notificationPermissionGranted, notificationsGranted, recoveryOptedIn, readGranted,
+    )
     AlertDialog(
         onDismissRequest = { if (!discarding) onDismiss() },
         title = { Text("Εισερχόμενα τραπεζικά SMS") },
@@ -154,24 +165,14 @@ internal fun BankSmsInboxDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Αναγνωρισμένες κινήσεις Πειραιώς, μόνο στη συσκευή. Δεν καταχωρίζονται αυτόματα και δεν αποθηκεύονται τα κείμενα SMS ή τα υπόλοιπα.")
                 if (BuildConfig.BANK_SMS_CAPTURE_ENABLED) {
-                    Text(when {
-                        !optedIn -> "Η αυτόματη λήψη είναι απενεργοποιημένη."
-                        !smsGranted -> "Δεν δόθηκε άδεια SMS. Επιτρέπεται μόνο αν το υποστηρίζει η εγκατάσταση Android. Δοκίμασε ξανά ή έλεγξε τις άδειες εφαρμογής."
-                        !notificationsGranted -> "Η λήψη είναι ενεργή. Χωρίς άδεια ειδοποιήσεων, οι κινήσεις παραμένουν εδώ."
-                        else -> "Η αυτόματη λήψη και οι ειδοποιήσεις είναι ενεργές."
-                    }, modifier = Modifier.testTag("bank_sms_capture_status"))
-                    if (!optedIn || !smsGranted || !notificationsGranted) {
-                        TextButton(onClick = ::requestAccess, enabled = loaded && !failed,
-                            modifier = Modifier.testTag("bank_sms_enable")) { Text(if (optedIn) "Ενεργοποίηση αδειών" else "Ενεργοποίηση αυτόματης λήψης") }
-                    }
-                    if (optedIn && !smsGranted) TextButton(onClick = {
-                        runCatching { activityContext.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:" + context.packageName))) }
-                    }) { Text("Άνοιγμα αδειών Android") }
-                    if (optedIn && !notificationsGranted) TextButton(onClick = {
-                        runCatching { activityContext.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
-                    }) { Text("Άνοιγμα ρυθμίσεων ειδοποιήσεων") }
+                    BankSmsCapturePermissionControls(
+                        state = permissionUi,
+                        canRequest = loaded && !failed && mayEdit(),
+                        canOpenSettings = mayEdit(),
+                        onRequest = ::requestAccess,
+                        onReceiveSettings = ::openAppPermissions,
+                        onNotificationSettings = { openSettings { bankSmsNotificationSettingsIntent(context) } },
+                    )
                     if (optedIn && smsGranted) {
                         val broadcast = lastBroadcast
                         Text(if (broadcast == null) "Δεν έχει καταγραφεί ακόμη παράδοση SMS Πειραιώς."
@@ -193,6 +194,9 @@ internal fun BankSmsInboxDialog(
                         }
                         if (!optedIn) Text("Ενεργοποίησε πρώτα τη λειτουργία SMS.")
                         if (recoveryOptedIn && !readGranted) Text("Η άδεια ανάγνωσης δεν έχει δοθεί. Η αυτόματη λήψη είναι ανεξάρτητη.")
+                        BankSmsReadPermissionSettings(
+                            state = permissionUi, canOpenSettings = mayEdit(), onReadSettings = ::openAppPermissions,
+                        )
                     } else {
                         TextButton(onClick = { if (mayEdit()) onCheckNow() }, enabled = !scanning,
                             modifier = Modifier.testTag("bank_sms_check_now")) { Text("Έλεγχος τώρα") }
@@ -219,6 +223,11 @@ internal fun BankSmsInboxDialog(
                         }
                     }) { Text("Απενεργοποίηση λήψης") }
                 } else Text("Η αυτόματη λήψη δεν διατίθεται σε αυτή την έκδοση.")
+                if (settingsOpenFailed) Text(
+                    "Δεν άνοιξαν οι ρυθμίσεις Android. Δοκίμασε από τις ρυθμίσεις της συσκευής.",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("bank_sms_settings_error"),
+                )
                 if (failed) {
                     Text("Δεν ήταν δυνατή η πρόσβαση στην τοπική ουρά.", color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("Δοκίμασε ξανά") }
