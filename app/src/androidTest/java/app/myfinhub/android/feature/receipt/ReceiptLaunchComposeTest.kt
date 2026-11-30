@@ -32,12 +32,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.myfinhub.android.AuthTestActivity
+import app.myfinhub.android.app.MyFinHubAppContent
 import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.AuthSession
 import app.myfinhub.android.core.security.PinAttemptStatus
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.auth.AuthShellUiState
+import app.myfinhub.android.feature.home.syntheticHomeUiState
 import app.myfinhub.android.feature.quickentry.ProductionQuickEntryScreen
+import app.myfinhub.android.feature.quickentry.QuickEntryAction
+import app.myfinhub.android.feature.quickentry.reduceQuickEntry
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
 import app.myfinhub.android.feature.bankalert.BankMerchantAliasStore
 import app.myfinhub.android.feature.bankalert.BankSmsInboxStore
@@ -335,6 +339,130 @@ class ReceiptLaunchComposeTest {
             }
             composeRule.onNodeWithTag("receipt_review_apply").assertDoesNotExist()
             composeRule.onNodeWithTag(draftReview).assertDoesNotExist()
+        } finally {
+            store.list(owner.userId).forEach { store.discard(owner.userId, it.id) }
+            store.disable()
+        }
+    }
+
+    @Test
+    fun finalBankHandoffRejectsRemovedOrRecordedRowsAndClearsReviewOnLock() {
+        val store = BankSmsInboxStore(instrumentation.targetContext)
+        val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE,
+            "sms-final-handoff-${java.util.UUID.randomUUID()}", AssuranceLevel.AAL2)
+        val message = """
+            ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ
+            18/10/26 08:17
+            ΛΟΓ/ΜΟΣ:TEST ACCOUNT
+            ΠΟΣΟ=-13 EUR (ΧΡ)
+            ΛΟΓ.ΥΠΟΛ=111.22
+            ΔΙΑΘ.ΥΠΟΛ=100.50
+            SYNTHETIC SMS STORE
+        """.trimIndent()
+        try {
+            assertTrue(store.enable(owner.userId))
+            val consent = requireNotNull(store.captureConsent())
+            val now = System.currentTimeMillis()
+            repeat(3) { assertTrue(store.receive(consent, "Piraeus", now + it, message)) }
+            val (removed, recorded, valid) = store.list(owner.userId)
+            val original = reduceQuickEntry(
+                reduceQuickEntry(QuickEntryUiState(), QuickEntryAction.AmountChanged("7.20")),
+                QuickEntryAction.NoteChanged("Original draft"),
+            )
+            val entry = mutableStateOf(original)
+            val auth = mutableStateOf<AuthShellUiState>(AuthShellUiState.Ready(owner))
+            val requested = mutableStateOf(true)
+            val existing = mutableStateOf(emptySet<String>())
+            composeRule.setContent {
+                MyFinHubTheme {
+                    ReceiptImportHost(
+                        auth = auth.value,
+                        authorized = auth.value is AuthShellUiState.Ready,
+                        activityItems = emptyList(),
+                        currentOwnerMayEdit = { it == owner.userId && auth.value is AuthShellUiState.Ready },
+                        bankInboxRequested = requested.value,
+                        onBankInboxOpened = { requested.value = false },
+                        existingBankEventIds = existing.value,
+                        activeBankDraftId = entry.value.activeBankSmsDraftId,
+                    ) {
+                        MyFinHubAppContent(
+                            homeState = syntheticHomeUiState(),
+                            onHomeAction = {},
+                            quickEntryState = entry.value,
+                            onQuickEntryAction = { entry.value = reduceQuickEntry(entry.value, it) },
+                        )
+                    }
+                }
+            }
+
+            val replaceTitle = "Αντικατάσταση καταχώρισης;"
+            fun review(id: String) {
+                val tag = "bank_sms_review_$id"
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.onNodeWithTag("bank_alert_confirmation").performScrollTo().performClick()
+                composeRule.onNodeWithTag("receipt_review_apply").assertIsEnabled().performClick()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    runCatching { composeRule.onNodeWithText(replaceTitle).assertExists() }.isSuccess
+                }
+            }
+            fun assertOriginal() {
+                composeRule.runOnIdle { assertEquals(original, entry.value) }
+            }
+            fun replaceAndAwaitInbox() {
+                composeRule.onNodeWithText("Αντικατάσταση").performClick()
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithTag("bank_sms_capture_status").fetchSemanticsNodes().isNotEmpty()
+                }
+                assertOriginal()
+            }
+
+            // The first queue read has already completed when the replacement dialog is visible.
+            review(removed.id)
+            store.discard(owner.userId, removed.id)
+            replaceAndAwaitInbox()
+            composeRule.onNodeWithTag("bank_sms_review_${removed.id}").assertDoesNotExist()
+
+            // A canonical event can arrive while the user is deciding, even if the row is still on disk.
+            review(recorded.id)
+            composeRule.runOnIdle { existing.value = setOf(recorded.eventId) }
+            replaceAndAwaitInbox()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("bank_sms_review_${valid.id}").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Έχει ήδη καταχωριστεί ή περιμένει συγχρονισμό.").assertExists()
+            composeRule.onNodeWithTag("bank_sms_review_${recorded.id}").assertDoesNotExist()
+
+            // Locking discards the staged review, not the queue or original unsaved draft.
+            review(valid.id)
+            composeRule.runOnIdle {
+                auth.value = AuthShellUiState.Locked(owner, false, PinAttemptStatus(true, 5))
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(replaceTitle).assertDoesNotExist()
+            composeRule.runOnIdle { auth.value = AuthShellUiState.Ready(owner) }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(replaceTitle).assertDoesNotExist()
+            assertOriginal()
+            assertTrue(store.list(owner.userId).any { it.id == valid.id })
+
+            // A fresh explicit review still works normally and keeps the stable event identity.
+            composeRule.runOnIdle { requested.value = true }
+            review(valid.id)
+            composeRule.onNodeWithText("Αντικατάσταση").performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                entry.value.bankSmsInboxId == valid.id
+            }
+            composeRule.runOnIdle {
+                assertEquals("13.00", entry.value.amountText)
+                assertTrue(!entry.value.persisted)
+            }
+            assertTrue(store.list(owner.userId).any { it.id == valid.id })
         } finally {
             store.list(owner.userId).forEach { store.discard(owner.userId, it.id) }
             store.disable()
