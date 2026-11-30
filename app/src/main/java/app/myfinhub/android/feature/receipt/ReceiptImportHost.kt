@@ -271,9 +271,9 @@ internal fun ReceiptImportHost(
             else -> null
         }
         try {
-            // Revoke mismatched consent synchronously. The bounded encrypted queue
-            // read for upgrade/startup notification cleanup can remain on IO.
-            bankSmsInbox.reconcileOwner(owner)
+            // Auth publication and encrypted credential persistence own consent
+            // reconciliation. This effect only cleans an obsolete notification
+            // and cannot revoke a newer owner's consent from a stale composition.
             if (owner != null) withContext(Dispatchers.IO) {
                 bankSmsInbox.clearNotificationIfEmpty(owner)
             }
