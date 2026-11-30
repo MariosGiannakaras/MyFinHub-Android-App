@@ -63,10 +63,31 @@ class BankSmsReceiver : BroadcastReceiver() {
 private const val BANK_CHANNEL = "bank_sms_review_v1"
 private const val BANK_NOTIFICATION_ID = 4107
 
+/** Android 13+ runtime permission and channel/app settings are distinct gates. */
+internal fun hasBankSmsNotificationPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
 internal fun bankSmsNotificationsEnabled(context: Context): Boolean {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-    return manager.areNotificationsEnabled() &&
+    return hasBankSmsNotificationPermission(context) && manager.areNotificationsEnabled() &&
         manager.getNotificationChannel(BANK_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
+/** A blocked channel needs its own settings; globally disabled notifications need app settings. */
+internal fun bankSmsNotificationSettingsIntent(context: Context): Intent {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val channelBlocked = hasBankSmsNotificationPermission(context) &&
+        manager != null && manager.areNotificationsEnabled() &&
+        manager.getNotificationChannel(BANK_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+    return if (channelBlocked) {
+        Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, BANK_CHANNEL)
+    } else {
+        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }
 }
 
 internal fun clearBankSmsNotification(context: Context) {
@@ -75,8 +96,6 @@ internal fun clearBankSmsNotification(context: Context) {
 
 internal fun notifyBankSms(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
-    if (Build.VERSION.SDK_INT >= 33 &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     if (!bankSmsNotificationsEnabled(context)) return
     manager.createNotificationChannel(NotificationChannel(
         BANK_CHANNEL, "Τραπεζικά SMS προς έλεγχο", NotificationManager.IMPORTANCE_HIGH,
