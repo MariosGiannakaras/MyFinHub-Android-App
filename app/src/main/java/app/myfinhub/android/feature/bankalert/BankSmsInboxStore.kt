@@ -71,6 +71,7 @@ internal class BankSmsInboxStore(
     context: Context,
     private val directory: File = File(context.applicationContext.noBackupFilesDir, "bank-sms-inbox"),
     private val cipher: SecureValueCipher = AndroidKeystoreCipher("myfinhub_bank_sms_inbox_v1"),
+    private val notificationGateway: BankSmsNotificationGateway = AndroidBankSmsNotificationGateway(context),
 ) {
     private val preferences = context.applicationContext.getSharedPreferences("bank_sms_capture_consent", Context.MODE_PRIVATE)
 
@@ -88,7 +89,10 @@ internal class BankSmsInboxStore(
         if (captureConsent()?.slot == key) return@synchronized true
         preferences.edit().remove("recovery").remove("broadcast_at").remove("broadcast_outcome")
             .putString("owner", key).putString("generation", UUID.randomUUID().toString())
-            .commit().also { changed() }
+            .commit().also { committed ->
+                if (committed) cancelNotification()
+                changed()
+            }
     }
     // Recovery is separately enabled by the owner. Existing rc27 receive-only consent
     // never implicitly authorizes access to the system inbox.
@@ -123,29 +127,61 @@ internal class BankSmsInboxStore(
                     .putString("broadcast_outcome", outcome.name).commit()) changed()
         }
     }
+    /** Post only for the current capture generation and an actionable durable queue.
+     * Hold the same process-wide lock as revocation, owner replacement and queue resolution.
+     */
+    fun publishPendingNotification(consent: BankSmsCaptureConsent): Unit = synchronized(lock) {
+        if (captureConsent() != consent) return@synchronized
+        // Notification failure must never turn a successfully persisted SMS into an admission failure.
+        runCatching {
+            if (read(consent.slot).pending.isNotEmpty()) notificationGateway.post()
+            else notificationGateway.clear()
+        }
+        Unit
+    }
+
+    /** Clean an old notification on startup/upgrade if the current queue is already empty. */
+    fun clearNotificationIfEmpty(owner: String): Unit = synchronized(lock) {
+        val key = slot(owner)
+        if (captureConsent()?.slot != key) return@synchronized
+        runCatching { if (read(key).pending.isEmpty()) notificationGateway.clear() }
+        Unit
+    }
+
+    private fun cancelNotification() { runCatching { notificationGateway.clear() } }
+
     fun disable() = synchronized(lock) {
         if (activeSlot() != null) {
             check(preferences.edit().remove("owner").remove("generation").remove("recovery")
                 .remove("broadcast_at").remove("broadcast_outcome").commit())
             changed()
         }
+        cancelNotification()
     }
     fun reconcileOwner(owner: String?) = synchronized(lock) {
-        if (activeSlot() != null && activeSlot() != owner?.let(::slot)) disable()
+        if (owner == null || captureConsent()?.slot != slot(owner)) disable()
     }
     fun list(owner: String): List<PendingBankSms> = synchronized(lock) { read(slot(owner)).pending }
     fun discard(owner: String, id: String) = synchronized(lock) {
         val key = slot(owner)
         val current = read(key)
         val remaining = current.pending.filterNot { it.id == id }
-        if (remaining != current.pending) { write(withRemaining(current, remaining)); changed() }
+        if (remaining != current.pending) {
+            write(withRemaining(current, remaining))
+            if (remaining.isEmpty() && captureConsent()?.slot == key) cancelNotification()
+            changed()
+        }
     }
     fun reconcileConfirmed(owner: String, confirmedIds: Set<String>) = synchronized(lock) {
         if (confirmedIds.isEmpty()) return@synchronized
         val key = slot(owner)
         val current = read(key)
         val remaining = current.pending.filterNot { it.eventId in confirmedIds }
-        if (remaining != current.pending) { write(withRemaining(current, remaining)); changed() }
+        if (remaining != current.pending) {
+            write(withRemaining(current, remaining))
+            if (remaining.isEmpty() && captureConsent()?.slot == key) cancelNotification()
+            changed()
+        }
     }
 
     /** Both sources use the same sent timestamp and durable deduplication key. */

@@ -46,7 +46,7 @@ class BankSmsReceiver : BroadcastReceiver() {
                 if (hasBankSmsPermission(app)) {
                     val result = store.admit(consent, sender, timestamp, body)
                     store.recordBroadcast(consent, result)
-                    if (result == BankSmsAdmission.ADDED && store.captureConsent() == consent) runCatching { notifyBankSms(app) }
+                    if (result == BankSmsAdmission.ADDED) store.publishPendingNotification(consent)
                 }
             } catch (_: Exception) {
                 // Never log the message or derived financial details.
@@ -58,6 +58,18 @@ class BankSmsReceiver : BroadcastReceiver() {
     private companion object {
         val executor = ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(16))
     }
+}
+
+/** One generic bank inbox notification, never financial content or owner identifiers. */
+internal interface BankSmsNotificationGateway {
+    fun post()
+    fun clear()
+}
+
+internal class AndroidBankSmsNotificationGateway(context: Context) : BankSmsNotificationGateway {
+    private val app = context.applicationContext
+    override fun post() = notifyBankSms(app)
+    override fun clear() = clearBankSmsNotification(app)
 }
 
 private const val BANK_CHANNEL = "bank_sms_review_v1"
