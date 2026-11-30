@@ -170,8 +170,8 @@ fun CanonicalCardCreateScreen(
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
         ) {
             Text(
-                "Το προφίλ συγχρονίζεται με το MyFinHub. Αριθμός, λήξη και CVV φυλάσσονται " +
-                    "κρυπτογραφημένα στη συσκευή και εμφανίζονται μόνο στα ασφαλή στοιχεία κάρτας.",
+                "Το προφίλ συγχρονίζεται με το MyFinHub. Αριθμός, λήξη και CVV αποθηκεύονται " +
+                    "στο κρυπτογραφημένο θησαυροφυλάκιο του MyFinHub.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -294,7 +294,7 @@ fun CanonicalCardCreateScreen(
                         CardVaultWriteContract.normalizePan(normalizedPan) == null -> "Ο αριθμός κάρτας πρέπει να έχει ακριβώς 16 ψηφία."
                         CardVaultWriteContract.normalizeExpiry(normalizedExpiry) == null -> "Η λήξη πρέπει να είναι μη ληγμένη, σε MM/YY."
                         CardVaultWriteContract.normalizeCvv(normalizedCvv) == null -> "Το CVV πρέπει να έχει ακριβώς 3 ψηφία."
-                        kind == "credit" && creditLimit.isNotBlank() && (limit == null || limit <= 0.0) -> "Το πιστωτικό όριο πρέπει να είναι μεγαλύτερο από μηδέν."
+                        kind == "credit" && creditLimit.isNotBlank() && (limit == null || !limit.isFinite() || limit <= 0.0) -> "Το πιστωτικό όριο πρέπει να είναι μεγαλύτερο από μηδέν."
                         else -> null
                     }
                     if (validation == null) {

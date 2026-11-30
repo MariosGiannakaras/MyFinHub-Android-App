@@ -5,7 +5,8 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Run independent actual signed APK audit and required exact-head gates; merge only on green. Owner physical update to rc28, Settings bank SMS opt-in, check receive and notification status, optionally enable separate recent-message recovery, test genuine bank alert with normally closed app and pending review after reopening. No stable promotion, production finance test writes, global PIN activation or Play Protect bypass.
+- [ ] Run exact-head Android CI, Project Tracking, both API35 emulator shards/aggregate and screenshot regression on the consolidated chained audit branch. Render and visually review the three changed card-create references before adopting them; do not weaken gates or merge until all checks pass.
+- [ ] Owner physical update to rc28 and genuine SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no physical rc28 acceptance inferred. After correction integration, final owner acceptance requires explicitly authorized updated artifact. Exercise new receipt/SMS dialog layouts, camera/gallery/QR, TalkBack, physical S24 API37, update/queue continuity and Play Protect. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 ## Completed foundations
 

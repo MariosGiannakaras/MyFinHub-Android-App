@@ -89,6 +89,18 @@ class BankAlertParserTest {
         }
     }
 
+    @Test fun rejectsPartialNegativeOrMixedCurrencyAmountsInManualBankAlert() {
+        listOf("−4,50 EUR", "- 4,50 EUR", "12 34,50 EUR", "4,50 EUR-", "XEUR 4,50",
+            "EUR 4,50 56", "1234567 4,50 EUR", "4,50 EUR / CZK", "4,50 EUR 7 RUB",
+            "4,50 EUR; −1,00 EUR", "EUR + 4.50", "4,50 EUR +", "EUR 4,50; 1,00 EUR-")
+            .forEach { amount -> assertNull(amount, BankAlertParser.parse(purchase.replace("4,50 EUR", amount))) }
+        listOf("4,50 EUR" to 450L, "EUR 4.50" to 450L,
+            "1.234,50 EUR" to 123450L, "1 234,50 EUR" to 123450L)
+            .forEach { (amount, cents) ->
+                assertEquals(amount, cents, BankAlertParser.parse(purchase.replace("4,50 EUR", amount))?.cents)
+            }
+    }
+
     @Test fun rejectsMalformedAmbiguousSensitiveOrUnsupportedContent() {
         val invalid = listOf(
             purchase + "; 10,00 EUR", purchase.replace("4,50 EUR", "-4,50 EUR"),

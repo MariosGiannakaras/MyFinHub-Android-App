@@ -286,7 +286,8 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
 }
 
 private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEntryUiState {
-    if (state.kind == kind) return state
+    // A reviewed bank event must keep its type and stable inbox identity until explicit discard.
+    if (state.kind == kind || state.bankAlertDraft) return state
     val previousKind = state.kind
     val categoryOptions = if (kind == QuickEntryKind.INCOME) state.incomeCategories else state.expenseCategories
     val canKeepCategory = previousKind.usesCategory &&

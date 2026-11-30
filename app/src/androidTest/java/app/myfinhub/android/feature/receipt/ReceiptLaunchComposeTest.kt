@@ -39,6 +39,7 @@ import app.myfinhub.android.feature.quickentry.ProductionQuickEntryScreen
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
 import app.myfinhub.android.feature.bankalert.BankMerchantAliasStore
 import app.myfinhub.android.feature.bankalert.BankSmsInboxStore
+import app.myfinhub.android.feature.utilities.AmountVisibilityPreference
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.time.LocalDateTime
@@ -195,7 +196,9 @@ class ReceiptLaunchComposeTest {
         store.enable(owner.userId)
         assertTrue(store.receive(requireNotNull(store.captureConsent()), "Piraeus", System.currentTimeMillis(), message))
         val row = store.list(owner.userId).first()
+        val originalVisibility = AmountVisibilityPreference.read(instrumentation.targetContext)
         try {
+            AmountVisibilityPreference.write(instrumentation.targetContext, false)
             composeRule.setContent {
                 MyFinHubTheme {
                     ReceiptImportHost(auth.value, auth.value is AuthShellUiState.Ready, emptyList(),
@@ -211,6 +214,11 @@ class ReceiptLaunchComposeTest {
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
             }
+            composeRule.onNodeWithText("•••• €", substring = true).assertExists()
+            composeRule.onNodeWithText("13.00 €", substring = true).assertDoesNotExist()
+            composeRule.runOnIdle { AmountVisibilityPreference.write(instrumentation.targetContext, true) }
+            composeRule.onNodeWithText("13.00 €", substring = true).assertExists()
+            composeRule.runOnIdle { AmountVisibilityPreference.write(instrumentation.targetContext, false) }
             composeRule.onNodeWithTag(tag).performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
@@ -219,7 +227,11 @@ class ReceiptLaunchComposeTest {
             composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
             composeRule.onNodeWithTag("receipt_review_cancel").performClick()
             assertTrue(store.list(owner.userId).any { it.id == row.id })
-        } finally { store.discard(owner.userId, row.id); store.disable() }
+        } finally {
+            AmountVisibilityPreference.write(instrumentation.targetContext, originalVisibility)
+            store.discard(owner.userId, row.id)
+            store.disable()
+        }
     }
 
     @Test

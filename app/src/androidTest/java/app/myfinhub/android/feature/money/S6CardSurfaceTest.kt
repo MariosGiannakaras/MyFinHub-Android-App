@@ -318,6 +318,9 @@ class S6CardSurfaceTest {
             }
         }
 
+        composeRule.onNodeWithText("στο κρυπτογραφημένο θησαυροφυλάκιο του MyFinHub.", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("κρυπτογραφημένα στη συσκευή", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("card_create_provider").performScrollTo().performClick()
         composeRule.onNodeWithTag("card_create_provider_revolut").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Revolut").assertIsDisplayed()

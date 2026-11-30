@@ -43,7 +43,8 @@ public final class BankAlertParser {
 
     private static final String AMOUNT = "(?:[0-9]{1,3}(?:[. ][0-9]{3})+,[0-9]{2}|[0-9]{1,3}(?:,[0-9]{3})+\\.[0-9]{2}|[0-9]{1,6}[,.][0-9]{2})";
     private static final String EURO = "(?:EUR|ΕΥΡΩ|€)";
-    private static final Pattern MONEY = Pattern.compile("(?<![0-9.,+\\-])(?:" + EURO + "\\s*(" + AMOUNT + ")|(" + AMOUNT + ")\\s*" + EURO + ")(?![0-9.,\\p{L}])");
+    private static final Pattern EURO_MARKER = Pattern.compile("(?<!\\p{L})" + EURO + "(?!\\p{L})");
+    private static final Pattern MONEY = Pattern.compile("(?<![\\p{L}\\p{N}.,+\\p{Pd}−])(?:" + EURO + "\\s*(" + AMOUNT + ")|(" + AMOUNT + ")\\s*" + EURO + ")(?![\\p{N}.,\\p{L}+\\p{Pd}−])");
     private static final Pattern DATE = Pattern.compile("(?<![0-9])(?:(20[0-9]{2})-([0-9]{2})-([0-9]{2})|([0-9]{1,2})[/-]([0-9]{1,2})[/-](20[0-9]{2}|[0-9]{2}))(?![0-9])");
     private static final Pattern TIME = Pattern.compile("(?<![0-9])([0-9]{1,2}):([0-9]{2})(?![0-9:])");
     private static final Pattern CARD = Pattern.compile("(?<![0-9])(?:[*XΧ•]{2,}[ -]*)([0-9]{4})(?![0-9])");
@@ -51,7 +52,7 @@ public final class BankAlertParser {
     private static final Pattern PURCHASE = Pattern.compile("(?<!\\p{L})(?:ΑΓΟΡΑ|ΑΓΟΡΑΣ|PURCHASE)(?!\\p{L})");
     private static final Pattern WITHDRAWAL = Pattern.compile("(?<!\\p{L})(?:ΑΝΑΛΗΨΗ|ΑΝΑΛΗΨΗΣ|WITHDRAWAL)(?!\\p{L})");
     private static final Pattern UNSAFE = Pattern.compile("(?<!\\p{L})(?:OTP|EXTRAPIN|PIN|CVV|CVC|PASSWORD|ΚΩΔΙΚΟΣ|ΚΩΔΙΚΟΥ|ΚΩΔΙΚΟ|ΕΓΚΡΙΝΕΤΕ|ΕΓΚΡΙΣΗ|AUTHORIZED|AUTHORIZE|AUTHORIZATION|VERIFY|VERIFICATION|ΑΠΟΡΡΙΨΗ|ΑΠΟΡΡΙΦΘΗΚΕ|DECLINED|FAILED|ΑΠΟΤΥΧΙΑ|ΑΠΟΤΥΧΗΜΕΝΗ|ΑΚΥΡΩΣΗ|ΑΚΥΡΩΘΗΚΕ|REVERSED|REFUND|ΕΠΙΣΤΡΟΦΗ|ΑΝΤΙΛΟΓΙΣΜΟΣ|PENDING|ΕΚΚΡΕΜΕΙ)(?!\\p{L})|HTTPS?://|WWW\\.|(?<![0-9])(?:[0-9][ -]?){12,}(?![0-9])");
-    private static final Pattern FOREIGN = Pattern.compile("(?<!\\p{L})(?:USD|GBP|CHF|JPY|CAD|AUD|BGN|PLN|TRY|RON|SEK|NOK|DKK)(?!\\p{L})|[$£¥]");
+    private static final Pattern FOREIGN = Pattern.compile("(?<!\\p{L})(?:USD|GBP|CHF|JPY|CAD|AUD|BGN|PLN|TRY|RON|SEK|NOK|DKK|CZK|HUF|RSD|AED|CNY|INR|RUB)(?!\\p{L})|[$£¥₹₽₺]");
     private static final Pattern MERCHANT = Pattern.compile("(?iu)(?:^|[\\n;])\\s*(?:[ΕΈ]ΜΠΟΡΟΣ|ΚΑΤ[ΑΆ]ΣΤΗΜΑ|MERCHANT|ATM)\\s*[:=]\\s*([^\\n;]{1,90})(?=$|[\\n;])");
     private static final Pattern COUNTRY = Pattern.compile("(?iu)(?:^|[\\n;])\\s*(?:Χ[ΩΏ]ΡΑ|COUNTRY)\\s*[:=]\\s*([A-Z]{2})(?=$|[\\n; ])");
 
@@ -134,6 +135,19 @@ public final class BankAlertParser {
         return parse(raw);
     }
 
+    private static boolean adjacentNumericFragment(String text, int index, int step) {
+        while (index >= 0 && index < text.length()) {
+            char c = text.charAt(index);
+            if (c == '\n' || c == '\r') return false;
+            if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) {
+                return Character.isDigit(c) || c == '+' || c == '−'
+                        || Character.getType(c) == Character.DASH_PUNCTUATION;
+            }
+            index += step;
+        }
+        return false;
+    }
+
     public static Alert parse(String raw) {
         if (raw == null || raw.trim().isEmpty() || raw.length() > 1500) return null;
         String text = Normalizer.normalize(raw, Normalizer.Form.NFKC);
@@ -151,8 +165,15 @@ public final class BankAlertParser {
         boolean withdrawal = WITHDRAWAL.matcher(folded).find();
         if (purchase == withdrawal) return null;
         try {
-            Matcher money = MONEY.matcher(folded);
-            if (!money.find()) return null;
+            // Known date/time/card tokens are not monetary digits. Keep other
+            // numeric fragments intact so a malformed price cannot match its suffix.
+            String monetaryText = CARD.matcher(TIME.matcher(DATE.matcher(folded)
+                    .replaceAll(";")).replaceAll(";")).replaceAll(";");
+            Matcher currencies = EURO_MARKER.matcher(monetaryText);
+            if (!currencies.find() || currencies.find()) return null;
+            Matcher money = MONEY.matcher(monetaryText);
+            if (!money.find() || adjacentNumericFragment(monetaryText, money.start() - 1, -1)
+                    || adjacentNumericFragment(monetaryText, money.end(), 1)) return null;
             String token = money.group(1) != null ? money.group(1) : money.group(2);
             if (money.find()) return null; // no balance/fee or multi-transaction guessing
             long cents = cents(token);

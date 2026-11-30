@@ -65,6 +65,8 @@ import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import app.myfinhub.android.feature.utilities.amountVisibilityText
+import app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -579,6 +581,7 @@ internal fun ReceiptReviewDialog(
     categoryOptions: List<ActivityCategoryOption> = emptyList(),
     onSaveAlias: (suspend (String) -> Boolean)? = null,
 ) {
+    val amountsVisible = rememberAmountVisibilityPreference()
     val aliasScope = rememberCoroutineScope()
     var aliasBusy by remember(proposal) { mutableStateOf(false) }
     var aliasStatus by remember(proposal) { mutableStateOf<String?>(null) }
@@ -723,7 +726,8 @@ internal fun ReceiptReviewDialog(
                 if (matches.isNotEmpty()) {
                     Text("Πιθανή προηγούμενη καταχώριση", color = MaterialTheme.colorScheme.error)
                     matches.forEach { item ->
-                        Text(item.rawDate + " · " + item.note.take(90) + " · " + receiptAmountText(cents ?: 0) + " €")
+                        Text(item.rawDate + " · " + item.note.take(90) + " · " +
+                            amountVisibilityText(receiptAmountText(cents ?: 0) + " €", amountsVisible))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = duplicateConfirmed, onCheckedChange = { duplicateConfirmed = it },

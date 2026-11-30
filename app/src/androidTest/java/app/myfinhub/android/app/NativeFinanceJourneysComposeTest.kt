@@ -1,9 +1,11 @@
 package app.myfinhub.android.app
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +29,10 @@ import app.myfinhub.android.feature.quickentry.QuickEntryKind
 import app.myfinhub.android.feature.quickentry.QuickEntryStatementOption
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
 import app.myfinhub.android.feature.quickentry.reduceQuickEntry
+import app.myfinhub.android.feature.receipt.LocalReceiptImportController
+import app.myfinhub.android.feature.receipt.ReceiptImportController
+import app.myfinhub.android.feature.receipt.ReceiptPrefill
+import app.myfinhub.android.feature.bankalert.BankAlertParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,6 +44,68 @@ import org.junit.Test
  */
 class NativeFinanceJourneysComposeTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun incomingReviewedBankAlertRequiresConsentBeforeReplacingActiveDraft() {
+        var entry by mutableStateOf(QuickEntryUiState())
+        var prefill by mutableStateOf<ReceiptPrefill?>(null)
+        var blocked by mutableStateOf(false)
+        val reviewed = ReceiptPrefill("13.00", "2026-11-26", "Synthetic bank shop",
+            bankAlertKind = BankAlertParser.Kind.PURCHASE, bankSmsInboxId = "synthetic-inbox")
+        rule.setContent {
+            MyFinHubTheme {
+                CompositionLocalProvider(LocalReceiptImportController provides ReceiptImportController(
+                    open = {}, prefill = prefill, consume = {
+                        if (prefill == null) false else { prefill = null; true }
+                    },
+                )) {
+                    MyFinHubAppContent(
+                        homeState = syntheticHomeUiState(), onHomeAction = {},
+                        quickEntryState = entry, quickEntryMutationBlocked = blocked,
+                        onQuickEntryAction = { entry = reduceQuickEntry(entry, it) },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("home_list").performScrollToNode(hasTestTag("home_global_quick_entry"))
+        rule.onNodeWithTag("home_global_quick_entry").performClick()
+        rule.runOnIdle {
+            entry = reduceQuickEntry(entry, QuickEntryAction.AmountChanged("7.20"))
+            entry = reduceQuickEntry(entry, QuickEntryAction.NoteChanged("Original draft"))
+            prefill = reviewed
+        }
+        rule.onNodeWithText("Αντικατάσταση καταχώρισης;").assertIsDisplayed()
+        rule.onNodeWithText("Διατήρηση καταχώρισης").performClick()
+        rule.runOnIdle {
+            assertEquals("7.20", entry.amountText)
+            assertEquals("Original draft", entry.note)
+            assertNull(prefill)
+            assertNull(entry.bankSmsInboxId)
+            prefill = reviewed
+            blocked = true
+        }
+        rule.onNodeWithText("Αντικατάσταση καταχώρισης;").assertIsDisplayed()
+        rule.onNodeWithText("Αντικατάσταση").assertIsNotEnabled()
+        rule.runOnIdle { assertEquals("7.20", entry.amountText); blocked = false }
+        rule.onNodeWithText("Αντικατάσταση").performClick()
+        rule.onNodeWithTag("quick_entry_bank_fixed_kind").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Περισσότεροι τύποι").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals("13.00", entry.amountText)
+            assertEquals("synthetic-inbox", entry.bankSmsInboxId)
+            assertNull(prefill)
+            assertFalse(entry.persisted)
+            entry = reduceQuickEntry(entry, QuickEntryAction.Reset)
+            prefill = reviewed.copy(merchant = "Clean review")
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Αντικατάσταση καταχώρισης;").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals("Clean review", entry.note)
+            assertEquals("synthetic-inbox", entry.bankSmsInboxId)
+            assertNull(prefill)
+            assertFalse(entry.persisted)
+        }
+    }
 
     @Test fun homeScheduledAlertCannotChangeTargetOrDismissAfterSourceCollision() {
         val original = syntheticHomeUiState()

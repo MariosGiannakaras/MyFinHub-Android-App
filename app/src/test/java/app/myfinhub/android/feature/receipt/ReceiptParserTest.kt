@@ -68,6 +68,20 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun rejectsSignedAndPartialOcrTotalsAndItemAmounts() {
+        listOf("−4,50 EUR", "- 4,50 EUR", "12 34,50 EUR", "4,50 EUR-", "4,50 EUR 56",
+            "+ € 4,50", "4,50 EUR; -1.00", "4,50 12,34").forEach { amount ->
+            assertNull(amount, parseReceiptText("TOTAL $amount").totalCents)
+            assertNull(amount, parseReceiptText("TOTAL $amount\nAMOUNT DUE 4,50 €").totalCents)
+        }
+        assertNull(parseReceiptText("TOTAL\n−4,50 €\nAMOUNT DUE 4,50 €").totalCents)
+        assertEquals(123450L, parseReceiptText("TOTAL 1 234,50 EUR").totalCents)
+        val items = parseReceiptText("STORE\nMILK −2,30\nBREAD 12 1,70\nTOTAL 4,00 €")
+        assertTrue(items.items.isEmpty())
+        assertEquals(400L, items.totalCents)
+    }
+
+    @Test
     fun splitRequiresReviewedPositiveExactCentsAndNativePartCount() {
         val parts = listOf(ReceiptLine("Γάλα", 230), ReceiptLine("Ψωμί", 170))
         assertTrue(reviewedReceiptSplit(parts, 400, false).isEmpty())

@@ -1,5 +1,9 @@
 package app.myfinhub.android.app
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
@@ -282,11 +286,32 @@ internal fun MyFinHubAppContent(
     }
     val receiptImport = LocalReceiptImportController.current
     val reviewedReceipt = receiptImport?.prefill
-    LaunchedEffect(reviewedReceipt) {
-        if (reviewedReceipt != null && receiptImport?.consume?.invoke() == true) {
+    val hasUnsavedDraft = quickEntryState.dirty && !quickEntryState.persisted && !quickEntryState.pendingSync
+    val mayApplyReview = !quickEntryMutationInFlight && !quickEntryMutationBlocked
+    fun applyReviewedReceipt() {
+        if (mayApplyReview && reviewedReceipt != null && receiptImport?.consume?.invoke() == true) {
             onQuickEntryAction(QuickEntryAction.ReceiptPrefilled(reviewedReceipt))
             activeBackStack.pushIfNew(AppRoute.QuickEntry)
         }
+    }
+    LaunchedEffect(reviewedReceipt, hasUnsavedDraft, mayApplyReview) {
+        if (!hasUnsavedDraft) applyReviewedReceipt()
+    }
+    if (reviewedReceipt != null && hasUnsavedDraft) {
+        AlertDialog(
+            onDismissRequest = { receiptImport?.consume?.invoke() },
+            title = { Text("Αντικατάσταση καταχώρισης;") },
+            text = { Text("Υπάρχει μη αποθηκευμένη καταχώριση. Θέλεις να την αντικαταστήσεις με την εισαγωγή που έλεγξες;") },
+            confirmButton = {
+                TextButton(onClick = { applyReviewedReceipt() }, enabled = mayApplyReview) {
+                    Text("Αντικατάσταση")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { receiptImport?.consume?.invoke() }) { Text("Διατήρηση καταχώρισης") }
+            },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        )
     }
     val activeRoute = activeBackStack.lastOrNull() as? AppRoute
     val hideVaultForRoute = shouldHideCardSecretsForRoute(currentDestination, activeRoute)

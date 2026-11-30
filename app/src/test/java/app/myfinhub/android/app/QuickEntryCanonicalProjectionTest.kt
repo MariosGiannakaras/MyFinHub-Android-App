@@ -21,6 +21,31 @@ import org.junit.Test
 
 class QuickEntryCanonicalProjectionTest {
     @Test
+    fun bankAlertDraftCannotChangeKindOrLoseStableInboxIdentityUntilDiscarded() {
+        val date = LocalDate.parse("2026-09-02")
+        val initial = projectQuickEntryState(projectionFixture(), date, QuickEntryUiState())
+        val id = "synthetic-inbox-id"
+        BankAlertParser.Kind.values().forEach { bankKind ->
+            val draft = reduceQuickEntry(initial, QuickEntryAction.ReceiptPrefilled(ReceiptPrefill(
+                "17.43", date.toString(), "Synthetic shop",
+                bankAlertKind = bankKind, bankAlertCardLastFour = "9012", bankSmsInboxId = id,
+            )))
+            assertTrue(draft.bankAlertDraft)
+            QuickEntryKind.entries.forEach { kind ->
+                val attempted = reduceQuickEntry(draft, QuickEntryAction.SelectKind(kind))
+                assertEquals(draft, attempted)
+                assertEquals(id, attempted.bankSmsInboxId)
+            }
+            val reset = reduceQuickEntry(draft, QuickEntryAction.Reset)
+            assertFalse(reset.bankAlertDraft)
+            assertEquals(null, reset.bankSmsInboxId)
+            assertEquals(QuickEntryKind.INCOME, reduceQuickEntry(reset, QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).kind)
+        }
+        val receipt = reduceQuickEntry(initial, QuickEntryAction.ReceiptPrefilled(ReceiptPrefill("4.50", date.toString(), "Receipt")))
+        assertEquals(QuickEntryKind.INCOME, reduceQuickEntry(receipt, QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).kind)
+    }
+
+    @Test
     fun bankAlertPurchaseAndWithdrawalRequireCanonicalFundingWithoutAutomaticSelection() {
         val document = projectionFixture()
         val date = LocalDate.parse("2026-09-02")
