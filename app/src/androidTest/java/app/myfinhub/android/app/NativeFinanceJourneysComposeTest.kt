@@ -54,9 +54,9 @@ class NativeFinanceJourneysComposeTest {
         rule.setContent {
             MyFinHubTheme {
                 CompositionLocalProvider(LocalReceiptImportController provides ReceiptImportController(
-                    open = {}, prefill = prefill, consume = {
-                        if (prefill == null) false else { prefill = null; true }
-                    },
+                    open = {}, prefill = prefill, applyReviewed = { mayApply ->
+                        if (prefill == null || !mayApply()) false else { prefill = null; true }
+                    }, dismissReviewed = { prefill = null },
                 )) {
                     MyFinHubAppContent(
                         homeState = syntheticHomeUiState(), onHomeAction = {},

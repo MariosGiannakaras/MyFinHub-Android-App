@@ -65,7 +65,7 @@ class ReceiptReviewComposeTest {
         composeRule.setContent {
             MyFinHubTheme {
                 CompositionLocalProvider(LocalReceiptImportController provides ReceiptImportController(
-                    open = { opened = true }, prefill = null, consume = { false },
+                    open = { opened = true }, prefill = null, applyReviewed = { false }, dismissReviewed = {},
                 )) {
                     ProductionQuickEntryScreen(QuickEntryUiState(), {}, {})
                 }

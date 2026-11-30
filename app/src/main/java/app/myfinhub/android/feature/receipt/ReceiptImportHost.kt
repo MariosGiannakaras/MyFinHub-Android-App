@@ -72,7 +72,8 @@ import kotlinx.coroutines.withContext
 internal data class ReceiptImportController(
     val open: () -> Unit,
     val prefill: ReceiptPrefill?,
-    val consume: () -> Boolean,
+    val applyReviewed: suspend (mayApply: () -> Boolean) -> Boolean,
+    val dismissReviewed: () -> Unit,
     val openBankInbox: (() -> Unit)? = null,
     val pendingBankSmsCount: Int = 0,
 )
@@ -368,7 +369,18 @@ internal fun ReceiptImportHost(
         }
     }
 
+    // A bank review is not an ordinary receipt image: even the reviewed
+    // prefill awaiting draft replacement must be discarded on authority loss.
+    val stagedReview = reviewed
+    LaunchedEffect(readyOwner, stagedReview) {
+        if (stagedReview?.second?.bankAlertKind != null &&
+            stagedReview.first != readyOwner && reviewed === stagedReview) {
+            reviewed = null
+        }
+    }
+
     val controller = readyOwner?.let { owner ->
+        val staged = stagedReview?.takeIf { it.first == owner }
         ReceiptImportController(
             open = {
                 if (request == null && reviewed == null && mayEdit(owner)) {
@@ -381,12 +393,27 @@ internal fun ReceiptImportHost(
                 }
             },
             pendingBankSmsCount = pendingCount,
-            prefill = reviewed?.takeIf { it.first == owner }?.second,
-            consume = {
-                if (reviewed?.first == owner && mayEdit(owner)) {
-                    reviewed = null
-                    true
-                } else false
+            prefill = staged?.second,
+            applyReviewed = apply@{ mayApply ->
+                if (staged == null || reviewed !== staged || !mayEdit(owner) || !mayApply()) return@apply false
+                val id = staged.second.bankSmsInboxId
+                if (id != null) {
+                    // The replacement dialog can outlive the earlier receipt
+                    // review read. Recheck the durable queue at the actual
+                    // handoff, not just at receipt confirmation.
+                    val pending = pendingBankRow(owner, id)
+                    if (reviewed !== staged || !mayEdit(owner) || !mayApply()) return@apply false
+                    if (pending == null || !mayHandleBankRow(owner, pending)) {
+                        reviewed = null
+                        request = ReceiptRequest(owner, ReceiptPhase.BANK_INBOX, returnToChooser = false)
+                        return@apply false
+                    }
+                }
+                reviewed = null
+                true
+            },
+            dismissReviewed = {
+                if (staged != null && reviewed === staged) reviewed = null
             },
         )
     }

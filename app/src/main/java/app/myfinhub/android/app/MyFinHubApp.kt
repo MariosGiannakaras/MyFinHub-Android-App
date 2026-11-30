@@ -14,6 +14,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
@@ -26,6 +28,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import app.myfinhub.android.designsystem.MyFinHubTheme
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.designsystem.LocalFinancialProviderCatalog
 import app.myfinhub.android.designsystem.LocalRecurringServiceAssets
@@ -288,27 +291,46 @@ internal fun MyFinHubAppContent(
     val reviewedReceipt = receiptImport?.prefill
     val hasUnsavedDraft = quickEntryState.dirty && !quickEntryState.persisted && !quickEntryState.pendingSync
     val mayApplyReview = !quickEntryMutationInFlight && !quickEntryMutationBlocked
-    fun applyReviewedReceipt() {
-        if (mayApplyReview && reviewedReceipt != null && receiptImport?.consume?.invoke() == true) {
-            onQuickEntryAction(QuickEntryAction.ReceiptPrefilled(reviewedReceipt))
-            activeBackStack.pushIfNew(AppRoute.QuickEntry)
-        }
+    val liveMayApplyReview by rememberUpdatedState(mayApplyReview)
+    val liveHasUnsavedDraft by rememberUpdatedState(hasUnsavedDraft)
+    val liveQuickEntryState by rememberUpdatedState(quickEntryState)
+    val liveReviewedReceipt by rememberUpdatedState(reviewedReceipt)
+    val liveBackStack by rememberUpdatedState(activeBackStack)
+    val receiptScope = rememberCoroutineScope()
+    var applyingReceipt by remember { mutableStateOf(false) }
+    suspend fun applyReviewedReceipt(replaceConfirmed: Boolean) {
+        val proposal = reviewedReceipt ?: return
+        val controller = receiptImport ?: return
+        if (!mayApplyReview || applyingReceipt) return
+        // Explicit replacement applies only to the draft the user confirmed.
+        val expectedDraft = quickEntryState.takeIf { replaceConfirmed }
+        applyingReceipt = true
+        try {
+            if (controller.applyReviewed {
+                    liveMayApplyReview && liveReviewedReceipt == proposal &&
+                        (!liveHasUnsavedDraft || expectedDraft == liveQuickEntryState)
+                }) {
+                onQuickEntryAction(QuickEntryAction.ReceiptPrefilled(proposal))
+                liveBackStack.pushIfNew(AppRoute.QuickEntry)
+            }
+        } finally { applyingReceipt = false }
     }
     LaunchedEffect(reviewedReceipt, hasUnsavedDraft, mayApplyReview) {
-        if (!hasUnsavedDraft) applyReviewedReceipt()
+        if (!hasUnsavedDraft) applyReviewedReceipt(replaceConfirmed = false)
     }
     if (reviewedReceipt != null && hasUnsavedDraft) {
         AlertDialog(
-            onDismissRequest = { receiptImport?.consume?.invoke() },
+            onDismissRequest = { receiptImport?.dismissReviewed?.invoke() },
             title = { Text("Αντικατάσταση καταχώρισης;") },
             text = { Text("Υπάρχει μη αποθηκευμένη καταχώριση. Θέλεις να την αντικαταστήσεις με την εισαγωγή που έλεγξες;") },
             confirmButton = {
-                TextButton(onClick = { applyReviewedReceipt() }, enabled = mayApplyReview) {
+                TextButton(onClick = { receiptScope.launch { applyReviewedReceipt(replaceConfirmed = true) } },
+                    enabled = mayApplyReview && !applyingReceipt) {
                     Text("Αντικατάσταση")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { receiptImport?.consume?.invoke() }) { Text("Διατήρηση καταχώρισης") }
+                TextButton(onClick = { receiptImport?.dismissReviewed?.invoke() }) { Text("Διατήρηση καταχώρισης") }
             },
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         )
