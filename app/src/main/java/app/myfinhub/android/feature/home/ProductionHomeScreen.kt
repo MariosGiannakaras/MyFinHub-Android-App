@@ -89,6 +89,8 @@ fun ProductionHomeScreen(
     /** Set only for canonical finance data rendered without a freshly accepted server read. */
     financeCacheMode: Boolean = false,
     pendingFinanceChanges: Int = 0,
+    pendingBankSmsCount: Int = 0,
+    onOpenBankSms: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val preferences = remember(context) {
@@ -178,6 +180,14 @@ fun ProductionHomeScreen(
                     amountsVisible = amountsVisible,
                     onOpenQuickEntry = onOpenQuickEntry,
                 )
+            }
+            if (pendingBankSmsCount > 0 && onOpenBankSms != null) {
+                item(key = "home-bank-sms") {
+                    TextButton(
+                        onClick = onOpenBankSms,
+                        modifier = Modifier.fillMaxWidth().testTag("home_bank_sms_pending"),
+                    ) { Text("Τραπεζικά SMS προς έλεγχο · $pendingBankSmsCount") }
+                }
             }
             if (state.attentionItems.isNotEmpty()) {
                 item(key = "home-attention") {

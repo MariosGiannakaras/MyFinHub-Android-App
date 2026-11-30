@@ -71,6 +71,18 @@ class MobileDeviceSettingsJourneyTest {
         compose.onNodeWithText("Αυτόματη ταξινόμηση").assertDoesNotExist()
     }
 
+    @Test fun bankSmsInboxIsReachableWithPendingCountFromSettings() {
+        var opens = 0
+        compose.setContent {
+            MyFinHubTheme {
+                MobileDeviceSettingsScreen(onBack = {}, onLogout = {},
+                    onOpenBankSms = { opens++ }, pendingBankSmsCount = 2)
+            }
+        }
+        compose.onNodeWithTag("mobile_settings_bank_sms").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, opens) }
+    }
+
     @Test fun missingSupportCallbacksDoNotShowDeadActions() {
         compose.setContent {
             MyFinHubTheme {

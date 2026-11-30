@@ -6,8 +6,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Explicit user-initiated receipt camera/QR capture only. Photo/manual entry works without it. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Private direct-install build only; never read historical SMS. -->
+    <!-- Private direct-install build only; READ_SMS is optional, separately consented recent Piraeus recovery. -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- SMS is optional; finance and manual entry remain available without telephony. -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
