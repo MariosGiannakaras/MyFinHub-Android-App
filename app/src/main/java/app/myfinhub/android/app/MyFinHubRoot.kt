@@ -441,6 +441,13 @@ fun MyFinHubRoot(
                 onBankInboxOpened = onBankInboxOpened,
                 existingBankEventIds = (financeState as? FinanceProductState.Ready)?.projection?.document
                     ?.financeEvents()?.map { it.id }?.toSet().orEmpty(),
+                activeBankDraftId = (financeState as? FinanceProductState.Ready)?.projection
+                    ?.quickEntryState?.activeBankSmsDraftId,
+                currentBankSmsMayHandle = { pending ->
+                    val finance = financeViewModel.state.value as? FinanceProductState.Ready
+                    finance != null && finance.projection.quickEntryState.activeBankSmsDraftId != pending.id &&
+                        finance.projection.document.financeEvents().none { it.id == pending.eventId }
+                },
                 authorized = financeSessionAuthorized && (financeState as? FinanceProductState.Ready)?.let {
                     !it.saving && it.issue == null
                 } == true,

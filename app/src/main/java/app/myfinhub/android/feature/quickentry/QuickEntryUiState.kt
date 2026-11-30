@@ -166,6 +166,10 @@ data class QuickEntryUiState(
     val bankAlertCardLastFour: String? = null,
     val bankSmsInboxId: String? = null,
 ) {
+    /** Pending inbox record is reserved until this unsaved reviewed draft is reset or saved. */
+    val activeBankSmsDraftId: String?
+        get() = bankSmsInboxId?.takeIf { dirty && !persisted && !pendingSync }
+
     val amount: Double?
         get() = amountText.toCurrencyCentsOrNull()?.div(100.0)
 

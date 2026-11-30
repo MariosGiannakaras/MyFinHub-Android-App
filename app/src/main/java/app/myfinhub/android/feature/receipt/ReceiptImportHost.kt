@@ -51,6 +51,7 @@ import app.myfinhub.android.feature.activity.ActivityCategoryOption
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.auth.AuthShellUiState
 import app.myfinhub.android.feature.bankalert.BankSmsInboxStore
+import app.myfinhub.android.feature.bankalert.PendingBankSms
 import app.myfinhub.android.feature.bankalert.BankSmsInboxDialog
 import app.myfinhub.android.feature.bankalert.BankSmsScanResult
 import app.myfinhub.android.feature.bankalert.recoverRecentBankSms
@@ -131,6 +132,8 @@ internal fun ReceiptImportHost(
     bankInboxRequested: Boolean = false,
     onBankInboxOpened: () -> Unit = {},
     existingBankEventIds: Set<String> = emptySet(),
+    activeBankDraftId: String? = null,
+    currentBankSmsMayHandle: (PendingBankSms) -> Boolean = { true },
     qrScanner: @Composable ((ReceiptQrRead) -> Unit, () -> Unit, () -> Unit) -> Unit = { read, failure, dismiss ->
         ReceiptQrScanner(read, failure, dismiss)
     },
@@ -143,6 +146,19 @@ internal fun ReceiptImportHost(
     var reviewed by remember { mutableStateOf<Pair<String, ReceiptPrefill>?>(null) }
     val liveAuth by rememberUpdatedState(auth)
     val mayEdit by rememberUpdatedState(currentOwnerMayEdit)
+    val liveBankEventIds by rememberUpdatedState(existingBankEventIds)
+    val liveBankDraftId by rememberUpdatedState(activeBankDraftId)
+    val liveBankSmsMayHandle by rememberUpdatedState(currentBankSmsMayHandle)
+    val bankReviewScope = rememberCoroutineScope()
+
+    suspend fun pendingBankRow(owner: String, id: String): PendingBankSms? = try {
+        withContext(Dispatchers.IO) { bankSmsInbox.list(owner).singleOrNull { it.id == id } }
+    } catch (cancel: CancellationException) { throw cancel }
+    catch (_: Exception) { null }
+
+    fun mayHandleBankRow(owner: String, pending: PendingBankSms): Boolean =
+        mayEdit(owner) && pending.id != liveBankDraftId && pending.eventId !in liveBankEventIds &&
+            liveBankSmsMayHandle(pending)
 
     fun clear() {
         request?.cameraFile?.delete()
@@ -282,6 +298,14 @@ internal fun ReceiptImportHost(
         if (active?.phase == ReceiptPhase.BANK_LOOKUP && active.ownerId == readyOwner &&
             request == active && mayEdit(active.ownerId)) {
             val proposal = active.proposal ?: return@LaunchedEffect
+            if (active.pendingBankSmsId != null) {
+                val pending = pendingBankRow(active.ownerId, active.pendingBankSmsId)
+                if (request != active || !mayEdit(active.ownerId)) return@LaunchedEffect
+                if (pending == null || !mayHandleBankRow(active.ownerId, pending)) {
+                    request = active.copy(phase = ReceiptPhase.BANK_INBOX, pendingBankSmsId = null, proposal = null)
+                    return@LaunchedEffect
+                }
+            }
             val descriptor = proposal.bankAlert?.merchant.orEmpty()
             val resolved = try {
                 val nickname = merchantAliases.list(active.ownerId).singleOrNull {
@@ -416,10 +440,16 @@ internal fun ReceiptImportHost(
         ReceiptPhase.BANK_INBOX -> BankSmsInboxDialog(
             owner = active.ownerId, store = bankSmsInbox, aliases = merchantAliases,
             existingEventIds = existingBankEventIds,
+            activeDraftId = activeBankDraftId,
+            mayHandle = { pending ->
+                request == active && mayEdit(active.ownerId) && pending.id != liveBankDraftId &&
+                    pending.eventId !in liveBankEventIds && liveBankSmsMayHandle(pending)
+            },
             scanResult = scanResult, scanning = scanning, onCheckNow = { resumeTick++ },
             mayEdit = { request == active && mayEdit(active.ownerId) },
             onReview = { pending ->
-                if (request == active && mayEdit(active.ownerId) && pending.eventId !in existingBankEventIds) {
+                if (request == active && mayEdit(active.ownerId) && pending.id != liveBankDraftId &&
+                    pending.eventId !in liveBankEventIds && liveBankSmsMayHandle(pending)) {
                     val alert = pending.alert()
                     request = active.copy(phase = ReceiptPhase.BANK_LOOKUP, pendingBankSmsId = pending.id,
                         proposal = ReceiptProposal(merchant = alert.merchant, date = alert.date,
@@ -495,8 +525,21 @@ internal fun ReceiptImportHost(
                 },
                 onApply = { prefill ->
                     if (request == active && mayEdit(active.ownerId)) {
-                        reviewed = active.ownerId to prefill.copy(bankSmsInboxId = active.pendingBankSmsId)
-                        request = null
+                        val pendingId = active.pendingBankSmsId
+                        if (pendingId == null) {
+                            reviewed = active.ownerId to prefill
+                            request = null
+                        } else bankReviewScope.launch {
+                            // Re-read the durable queue before a reviewed SMS becomes a saveable draft.
+                            val pending = pendingBankRow(active.ownerId, pendingId)
+                            if (request != active || !mayEdit(active.ownerId)) return@launch
+                            if (pending == null || !mayHandleBankRow(active.ownerId, pending)) {
+                                request = active.copy(phase = ReceiptPhase.BANK_INBOX, pendingBankSmsId = null, proposal = null)
+                            } else {
+                                reviewed = active.ownerId to prefill.copy(bankSmsInboxId = pendingId)
+                                request = null
+                            }
+                        }
                     }
                 },
             )
