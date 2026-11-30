@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Finish exact-head hosted Android CI, tracking, screenshot and representative emulator shards/aggregate and publisher tests; inspect failures and merge only after gates pass. Re-audit integrated delta before any owner-authorized signed physical-test candidate (no stable promotion). In-place S24 re-test live receiving with normally closed app, exact SMS permission and notification status, recent recovery on resume and pending review; no test finance writes, no global PIN activation.
+- [ ] Run independent actual signed APK audit and required exact-head gates; merge only on green. Owner physical update to rc28, Settings bank SMS opt-in, check receive and notification status, optionally enable separate recent-message recovery, test genuine bank alert with normally closed app and pending review after reopening. No stable promotion, production finance test writes, global PIN activation or Play Protect bypass.
 
 ## Completed foundations
 
@@ -72,7 +72,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Finish exact-head hosted Android CI, tracking, screenshot and representative emulator shards/aggregate and publisher tests; inspect failures and merge only after gates pass. Re-audit integrated delta before any owner-authorized signed physical-test candidate (no stable promotion). In-place S24 re-test live receiving with normally closed app, exact SMS permission and notification status, recent recovery on resume and pending review; no test finance writes, no global PIN activation.
+Next: Run independent actual signed APK audit and required exact-head gates; merge only on green. Owner physical update to rc28, Settings bank SMS opt-in, check receive and notification status, optionally enable separate recent-message recovery, test genuine bank alert with normally closed app and pending review after reopening. No stable promotion, production finance test writes, global PIN activation or Play Protect bypass.
 
 
 ## Active Web parity progress
@@ -81,10 +81,10 @@ Next: Finish exact-head hosted Android CI, tracking, screenshot and representati
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, PR #566, branch android/bank-sms-background-recovery-20261130
-Current W6.4: Owner 2026-11-30 reports receiving a real bank SMS on rc27 with app closed; no notification and no visible change after reopening. This is a failed physical SMS journey, not proof of missing OS permission, parser failure, or a platform defect. Existing manifest receiver can receive SMS in a normally closed process but cannot replay missed broadcasts. Implement same receiver plus privacy-safe delivery diagnostics, accessible Settings inbox and Home pending-count entry, and separately opted-in READ_SMS recovery on authorized foreground resume or explicit recheck (exact Piraeus sender, received in rolling 48h, at most 256 rows, no other sender/history, raw content only transient, strict parser, original DATE_SENT/PDU dedup with missing timestamp skipped). No automatic finance writes, no new backend/Web, no polling service, no SEND_SMS/notification listener, no silent opt-in. Play excludes READ_SMS/RECEIVE_SMS/POST_NOTIFICATIONS and receiver. Physical delivery or permission eligibility not yet proven.
+Issue #155, no open PR, branch android/rc28-published-apk-audit-20261130
+Current W6.4: 2026-11-30: rc28 source #567 exact 16e03e10f6cd80f5e3dc0030cecef59f9b154860 passed all six gates (Tracking #46448590000, Android CI #46448590017, screenshot/both representative emulator shards/aggregate #46448590016). Guarded develop request 20d723b9def801d38fec00c7ede4ee6cbb5b22b7 changed only production.json. Protected publisher #46455338223 all six jobs PASS, including signer, package/version, private storage publication and checksum match. Public prerelease tag v1.0.0-rc28 points at exact source, published 2026-11-30T16:00:08Z; source #567 closed without merge. Local actual public APK download 37141609 bytes, SHA-256 871664e30e1a0d53690d078340f4bd97c9d57e043dabdf1d8ad48c340023ece0 matches public metadata/checksums; ZIP CRC PASS, classes.dex and classes2.dex present. Metadata package app.myfinhub.android, version 10027/1.0.0-rc28, enrolled signer 4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53 and private path production/10027/MyFinHub-10027.apk. Independent hosted apksigner, manifest, exact READ_SMS-only delta and APK alignment audit pending. Actual S24 incoming SMS recovery and Play Protect remain unverified.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Finish exact-head hosted Android CI, tracking, screenshot and representative emulator shards/aggregate and publisher tests; inspect failures and merge only after gates pass. Re-audit integrated delta before any owner-authorized signed physical-test candidate (no stable promotion). In-place S24 re-test live receiving with normally closed app, exact SMS permission and notification status, recent recovery on resume and pending review; no test finance writes, no global PIN activation.
+Next Run independent actual signed APK audit and required exact-head gates; merge only on green. Owner physical update to rc28, Settings bank SMS opt-in, check receive and notification status, optionally enable separate recent-message recovery, test genuine bank alert with normally closed app and pending review after reopening. No stable promotion, production finance test writes, global PIN activation or Play Protect bypass.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|
