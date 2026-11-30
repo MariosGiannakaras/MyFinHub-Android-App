@@ -39,16 +39,18 @@ class BankSmsReceiver : BroadcastReceiver() {
         val body = buildString {
             parts.forEach { append(it.messageBody.orEmpty()) }
         }
-        if (body.length !in 1..1500) return
         val timestamp = parts.first().timestampMillis
         val pending = goAsync()
         try { executor.execute {
             try {
-                if (hasBankSmsPermission(app) && store.receive(consent, sender, timestamp, body) && store.captureConsent() == consent) {
-                    notifyBankSms(app)
+                if (hasBankSmsPermission(app)) {
+                    val result = store.admit(consent, sender, timestamp, body)
+                    store.recordBroadcast(consent, result)
+                    if (result == BankSmsAdmission.ADDED && store.captureConsent() == consent) runCatching { notifyBankSms(app) }
                 }
             } catch (_: Exception) {
                 // Never log the message or derived financial details.
+                runCatching { store.recordBroadcast(consent, BankSmsAdmission.FAILED) }
             } finally { pending.finish() }
         } } catch (_: java.util.concurrent.RejectedExecutionException) { pending.finish() }
     }
@@ -61,15 +63,21 @@ class BankSmsReceiver : BroadcastReceiver() {
 private const val BANK_CHANNEL = "bank_sms_review_v1"
 private const val BANK_NOTIFICATION_ID = 4107
 
+internal fun bankSmsNotificationsEnabled(context: Context): Boolean {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+    return manager.areNotificationsEnabled() &&
+        manager.getNotificationChannel(BANK_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
 internal fun clearBankSmsNotification(context: Context) {
     context.getSystemService(NotificationManager::class.java)?.cancel(BANK_NOTIFICATION_ID)
 }
 
-private fun notifyBankSms(context: Context) {
+internal fun notifyBankSms(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     if (Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-    if (!manager.areNotificationsEnabled()) return
+    if (!bankSmsNotificationsEnabled(context)) return
     manager.createNotificationChannel(NotificationChannel(
         BANK_CHANNEL, "Τραπεζικά SMS προς έλεγχο", NotificationManager.IMPORTANCE_HIGH,
     ).apply { lockscreenVisibility = Notification.VISIBILITY_SECRET })

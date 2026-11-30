@@ -351,6 +351,8 @@ internal fun MyFinHubAppContent(
                             }
                         },
                         onOpenSettings = { homeBackStack.pushIfNew(AppRoute.Settings) },
+                        pendingBankSmsCount = receiptImport?.pendingBankSmsCount ?: 0,
+                        onOpenBankSms = receiptImport?.openBankInbox?.takeIf { app.myfinhub.android.BuildConfig.BANK_SMS_CAPTURE_ENABLED },
                         onOpenQuickEntry = { openFastExpense(homeBackStack) },
                         onAccountQuickEntry = { accountId, role ->
                             if (moneyProviderState.uniqueAccountForRoute(accountId) != null) {
@@ -422,6 +424,8 @@ internal fun MyFinHubAppContent(
                         deviceSessions = deviceSessions,
                         onRenameDeviceSession = onRenameDeviceSession,
                         noticeHistoryCount = noticeHistory.size,
+                        onOpenBankSms = receiptImport?.openBankInbox?.takeIf { app.myfinhub.android.BuildConfig.BANK_SMS_CAPTURE_ENABLED },
+                        pendingBankSmsCount = receiptImport?.pendingBankSmsCount ?: 0,
                         onOpenNoticeHistory = {
                             homeBackStack.pushIfNew(AppRoute.NoticeHistory)
                         },

@@ -1,9 +1,13 @@
 package app.myfinhub.android.feature.bankalert
 
 import android.Manifest
-import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import app.myfinhub.android.BuildConfig
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +54,12 @@ internal fun BankSmsInboxDialog(
     onReview: (PendingBankSms) -> Unit,
     onManual: () -> Unit,
     onDismiss: () -> Unit,
+    scanResult: BankSmsScanResult? = null,
+    scanning: Boolean = false,
+    onCheckNow: () -> Unit = {},
 ) {
-    val context = LocalContext.current.applicationContext
+    val activityContext = LocalContext.current
+    val context = activityContext.applicationContext
     val scope = rememberCoroutineScope()
     val revision by BankSmsInboxStore.revision.collectAsState()
     var retry by remember { mutableStateOf(0) }
@@ -57,17 +69,33 @@ internal fun BankSmsInboxDialog(
     var loaded by remember(owner) { mutableStateOf(false) }
     var optedIn by remember(owner) { mutableStateOf(store.enabled(owner)) }
     var smsGranted by remember { mutableStateOf(hasBankSmsPermission(context)) }
-    var notificationsGranted by remember { mutableStateOf((context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true)) }
+    var recoveryOptedIn by remember(owner) { mutableStateOf(store.recoveryConsent(owner) != null) }
+    var readGranted by remember { mutableStateOf(hasBankSmsReadPermission(context)) }
+    var lastBroadcast by remember(owner) { mutableStateOf<BankSmsBroadcastStatus?>(null) }
+    var notificationsGranted by remember { mutableStateOf(bankSmsNotificationsEnabled(context)) }
     var discard by remember(owner) { mutableStateOf<PendingBankSms?>(null) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         smsGranted = hasBankSmsPermission(context)
-        notificationsGranted = (context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true)
+        notificationsGranted = bankSmsNotificationsEnabled(context)
+        readGranted = hasBankSmsReadPermission(context)
         retry++
+        if (readGranted) onCheckNow()
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) retry++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(owner, revision, retry) {
         optedIn = store.enabled(owner)
         smsGranted = hasBankSmsPermission(context)
-        notificationsGranted = (context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true)
+        recoveryOptedIn = store.recoveryConsent(owner) != null
+        readGranted = hasBankSmsReadPermission(context)
+        lastBroadcast = store.broadcastStatus(owner)
+        notificationsGranted = bankSmsNotificationsEnabled(context)
         try {
             rows = withContext(Dispatchers.IO) { store.list(owner) }
             failed = false
@@ -89,7 +117,7 @@ internal fun BankSmsInboxDialog(
                 optedIn = true
                 val requested = buildList {
                     if (!hasBankSmsPermission(context)) add(Manifest.permission.RECEIVE_SMS)
-                    if (Build.VERSION.SDK_INT >= 33 && !notificationsGranted) add(Manifest.permission.POST_NOTIFICATIONS)
+                    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) add(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 if (requested.isNotEmpty()) permissions.launch(requested.toTypedArray())
                 retry++
@@ -97,13 +125,24 @@ internal fun BankSmsInboxDialog(
             catch (_: Exception) { failed = true }
         }
     }
+    fun requestRecovery() {
+        if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED) return
+        try {
+            if (!store.enableRecovery(owner)) { failed = true; return }
+            if (!mayEdit()) return
+            recoveryOptedIn = true
+            if (!hasBankSmsReadPermission(context)) permissions.launch(arrayOf(Manifest.permission.READ_SMS))
+            else onCheckNow()
+            retry++
+        } catch (_: Exception) { failed = true }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Εισερχόμενα τραπεζικά SMS") },
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Μόνο νέες αναγνωρισμένες κινήσεις Πειραιώς, στη συσκευή. Δεν καταχωρίζονται αυτόματα. Δεν αποθηκεύονται τα μηνύματα ή τα υπόλοιπα.")
+                Text("Αναγνωρισμένες κινήσεις Πειραιώς, μόνο στη συσκευή. Δεν καταχωρίζονται αυτόματα και δεν αποθηκεύονται τα κείμενα SMS ή τα υπόλοιπα.")
                 if (BuildConfig.BANK_SMS_CAPTURE_ENABLED) {
                     Text(when {
                         !optedIn -> "Η αυτόματη λήψη είναι απενεργοποιημένη."
@@ -115,6 +154,53 @@ internal fun BankSmsInboxDialog(
                         TextButton(onClick = ::requestAccess, enabled = loaded && !failed,
                             modifier = Modifier.testTag("bank_sms_enable")) { Text(if (optedIn) "Ενεργοποίηση αδειών" else "Ενεργοποίηση αυτόματης λήψης") }
                     }
+                    if (optedIn && !smsGranted) TextButton(onClick = {
+                        runCatching { activityContext.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + context.packageName))) }
+                    }) { Text("Άνοιγμα αδειών Android") }
+                    if (optedIn && !notificationsGranted) TextButton(onClick = {
+                        runCatching { activityContext.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
+                    }) { Text("Άνοιγμα ρυθμίσεων ειδοποιήσεων") }
+                    if (optedIn && smsGranted) {
+                        val broadcast = lastBroadcast
+                        Text(if (broadcast == null) "Δεν έχει καταγραφεί ακόμη παράδοση SMS Πειραιώς."
+                        else "Τελευταία λήψη · " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(broadcast.atMillis)) + ": " + when (broadcast.outcome) {
+                            BankSmsAdmission.ADDED -> "Αναγνωρίστηκε συναλλαγή"
+                            BankSmsAdmission.DUPLICATE -> "Ήδη εντοπισμένη συναλλαγή"
+                            BankSmsAdmission.UNSUPPORTED -> "Μη υποστηριζόμενη μορφή"
+                            BankSmsAdmission.FULL -> "Γεμάτη ουρά"
+                            BankSmsAdmission.INACTIVE -> "Ανενεργή λήψη"
+                            BankSmsAdmission.FAILED -> "Αποτυχία επεξεργασίας"
+                        }, modifier = Modifier.testTag("bank_sms_last_delivery"))
+                    }
+                    Text("Ανάκτηση χαμένων SMS", style = MaterialTheme.typography.titleSmall)
+                    Text("Προαιρετικά, με ξεχωριστή άδεια ανάγνωσης SMS, έλεγχος μόνο μηνυμάτων Πειραιώς των τελευταίων 48 ωρών όταν ανοίγει η εφαρμογή. Χωρίς ανάγνωση άλλων αποστολέων.")
+                    if (!recoveryOptedIn || !readGranted) {
+                        TextButton(onClick = ::requestRecovery, enabled = optedIn && loaded && !failed,
+                            modifier = Modifier.testTag("bank_sms_enable_recovery")) {
+                            Text(if (recoveryOptedIn) "Χορήγηση άδειας ανάγνωσης" else "Ενεργοποίηση ανάκτησης")
+                        }
+                        if (!optedIn) Text("Ενεργοποίησε πρώτα τη λειτουργία SMS.")
+                        if (recoveryOptedIn && !readGranted) Text("Η άδεια ανάγνωσης δεν έχει δοθεί. Η αυτόματη λήψη είναι ανεξάρτητη.")
+                    } else {
+                        TextButton(onClick = { if (mayEdit()) onCheckNow() }, enabled = !scanning,
+                            modifier = Modifier.testTag("bank_sms_check_now")) { Text("Έλεγχος τώρα") }
+                        if (scanning) Text("Έλεγχος πρόσφατων SMS…")
+                        else scanResult?.let { result ->
+                            Text(when {
+                                result.failed -> "Δεν ολοκληρώθηκε ο έλεγχος SMS. Δοκίμασε ξανά."
+                                result.limited -> "Ο έλεγχος έφτασε στο όριο. Έλεγξε τις εκκρεμότητες."
+                                result.added > 0 -> "Βρέθηκαν ${result.added} νέες εκκρεμείς κινήσεις."
+                                else -> "Δεν βρέθηκαν νέες αναγνωρισμένες κινήσεις."
+                            }, modifier = Modifier.testTag("bank_sms_scan_result"))
+                            if (result.missingSentTime > 0) Text("Ορισμένα SMS δεν είχαν ασφαλές αναγνωριστικό χρόνου και παραλείφθηκαν.")
+                            if (result.unsupported > 0) Text("Υπήρχαν και μη υποστηριζόμενα μηνύματα, που αγνοήθηκαν.")
+                        }
+                    }
+                    if (recoveryOptedIn) TextButton(onClick = {
+                        if (mayEdit()) try { store.disableRecovery(owner); retry++ } catch (_: Exception) { failed = true }
+                    }) { Text("Απενεργοποίηση ανάκτησης") }
                     if (optedIn) TextButton(onClick = {
                         if (mayEdit()) {
                             // Synchronous consent revocation precedes any further broadcasts.

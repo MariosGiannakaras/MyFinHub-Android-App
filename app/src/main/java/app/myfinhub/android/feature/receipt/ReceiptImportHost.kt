@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,11 +44,18 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.myfinhub.android.feature.activity.ActivityCategoryOption
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.auth.AuthShellUiState
 import app.myfinhub.android.feature.bankalert.BankSmsInboxStore
 import app.myfinhub.android.feature.bankalert.BankSmsInboxDialog
+import app.myfinhub.android.feature.bankalert.BankSmsScanResult
+import app.myfinhub.android.feature.bankalert.recoverRecentBankSms
+import app.myfinhub.android.feature.bankalert.hasBankSmsReadPermission
+import app.myfinhub.android.feature.bankalert.notifyBankSms
 import app.myfinhub.android.feature.bankalert.BankAlertParser
 import app.myfinhub.android.feature.bankalert.BankMerchantAliasStore
 import app.myfinhub.android.feature.bankalert.BankMerchantAliasesDialog
@@ -57,11 +65,15 @@ import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal data class ReceiptImportController(
     val open: () -> Unit,
     val prefill: ReceiptPrefill?,
     val consume: () -> Boolean,
+    val openBankInbox: (() -> Unit)? = null,
+    val pendingBankSmsCount: Int = 0,
 )
 internal val LocalReceiptImportController = staticCompositionLocalOf<ReceiptImportController?> { null }
 
@@ -76,6 +88,7 @@ private data class ReceiptRequest(
     val failure: ReceiptFailure? = null,
     val qrOnly: Boolean = false,
     val pendingBankSmsId: String? = null,
+    val returnToChooser: Boolean = true,
     // Preserve identity through copies so a stale camera callback cannot match a new request.
     val token: Any = Any(),
 )
@@ -187,6 +200,48 @@ internal fun ReceiptImportHost(
 
     val readyOwner = (auth as? AuthShellUiState.Ready)?.session?.userId
         ?.takeIf { authorized }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var resumeTick by remember { mutableStateOf(0) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> { resumed = true; resumeTick++ }
+                Lifecycle.Event.ON_PAUSE -> resumed = false
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val bankRevision by BankSmsInboxStore.revision.collectAsState()
+    val recoveryConsent = remember(readyOwner, bankRevision) { readyOwner?.let(bankSmsInbox::recoveryConsent) }
+    var scanResult by remember(readyOwner, recoveryConsent) { mutableStateOf<BankSmsScanResult?>(null) }
+    var scanning by remember(readyOwner) { mutableStateOf(false) }
+    var pendingCount by remember(readyOwner) { mutableStateOf(0) }
+    LaunchedEffect(readyOwner, bankRevision, resumeTick, existingBankEventIds) {
+        val owner = readyOwner ?: return@LaunchedEffect
+        try {
+            pendingCount = withContext(Dispatchers.IO) {
+                bankSmsInbox.list(owner).count { it.eventId !in existingBankEventIds }
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { pendingCount = 0 }
+    }
+    LaunchedEffect(readyOwner, resumed, resumeTick, recoveryConsent) {
+        val owner = readyOwner ?: return@LaunchedEffect
+        val consent = recoveryConsent ?: return@LaunchedEffect
+        if (!resumed || !mayEdit(owner) || !hasBankSmsReadPermission(context)) return@LaunchedEffect
+        scanning = true
+        try {
+            val result = recoverRecentBankSms(context, owner, bankSmsInbox, consent)
+            if (mayEdit(owner) && bankSmsInbox.recoveryConsent(owner) == consent) {
+                scanResult = result
+                // Persisted queue and Home badge remain available even without notifications.
+                if (result.added > 0) runCatching { notifyBankSms(context) }
+            }
+        } finally { scanning = false }
+    }
     LaunchedEffect(auth) {
         val owner = when (auth) {
             is AuthShellUiState.Ready -> auth.session.userId
@@ -206,7 +261,7 @@ internal fun ReceiptImportHost(
     }
     LaunchedEffect(bankInboxRequested, readyOwner, request, reviewed) {
         if (bankInboxRequested && readyOwner != null && request == null && reviewed == null && mayEdit(readyOwner)) {
-            request = ReceiptRequest(readyOwner, ReceiptPhase.BANK_INBOX)
+            request = ReceiptRequest(readyOwner, ReceiptPhase.BANK_INBOX, returnToChooser = false)
             onBankInboxOpened()
         }
     }
@@ -291,6 +346,12 @@ internal fun ReceiptImportHost(
                     request = ReceiptRequest(owner, ReceiptPhase.CHOOSE)
                 }
             },
+            openBankInbox = {
+                if (request == null && reviewed == null && mayEdit(owner)) {
+                    request = ReceiptRequest(owner, ReceiptPhase.BANK_INBOX, returnToChooser = false)
+                }
+            },
+            pendingBankSmsCount = pendingCount,
             prefill = reviewed?.takeIf { it.first == owner }?.second,
             consume = {
                 if (reviewed?.first == owner && mayEdit(owner)) {
@@ -353,6 +414,7 @@ internal fun ReceiptImportHost(
         ReceiptPhase.BANK_INBOX -> BankSmsInboxDialog(
             owner = active.ownerId, store = bankSmsInbox, aliases = merchantAliases,
             existingEventIds = existingBankEventIds,
+            scanResult = scanResult, scanning = scanning, onCheckNow = { resumeTick++ },
             mayEdit = { request == active && mayEdit(active.ownerId) },
             onReview = { pending ->
                 if (request == active && mayEdit(active.ownerId) && pending.eventId !in existingBankEventIds) {
@@ -363,7 +425,7 @@ internal fun ReceiptImportHost(
                 }
             },
             onManual = { if (request == active && mayEdit(active.ownerId)) request = active.copy(phase = ReceiptPhase.BANK_TEXT) },
-            onDismiss = { if (request == active) request = active.copy(phase = ReceiptPhase.CHOOSE) },
+            onDismiss = { if (request == active) { if (active.returnToChooser) request = active.copy(phase = ReceiptPhase.CHOOSE) else clear() } },
         )
         ReceiptPhase.BANK_TEXT -> BankAlertTextDialog(
             onDismiss = { clear() },

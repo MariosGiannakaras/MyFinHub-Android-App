@@ -57,7 +57,10 @@ private data class BankSmsEnvelope(
 
 internal data class BankSmsCaptureConsent(val slot: String, val generation: String)
 
-/** Owner-bound future SMS only. No raw SMS, account nickname, balance or inbox history on disk. */
+internal enum class BankSmsAdmission { ADDED, DUPLICATE, UNSUPPORTED, FULL, INACTIVE, FAILED }
+internal data class BankSmsBroadcastStatus(val atMillis: Long, val outcome: BankSmsAdmission)
+
+/** Owner-bound bank SMS review. No raw SMS, account nickname, balance or inbox history on disk. */
 internal class BankSmsInboxStore(
     context: Context,
     private val directory: File = File(context.applicationContext.noBackupFilesDir, "bank-sms-inbox"),
@@ -77,12 +80,47 @@ internal class BankSmsInboxStore(
         val key = slot(owner)
         read(key) // Do not enable over a corrupted/unreadable queue.
         if (captureConsent()?.slot == key) return@synchronized true
-        preferences.edit().putString("owner", key).putString("generation", UUID.randomUUID().toString())
+        preferences.edit().remove("recovery").remove("broadcast_at").remove("broadcast_outcome")
+            .putString("owner", key).putString("generation", UUID.randomUUID().toString())
             .commit().also { changed() }
+    }
+    // Recovery is separately enabled by the owner. Existing rc27 receive-only consent
+    // never implicitly authorizes access to the system inbox.
+    fun recoveryConsent(owner: String): BankSmsCaptureConsent? = synchronized(lock) {
+        captureConsent()?.takeIf { it.slot == slot(owner) && preferences.getBoolean("recovery", false) }
+    }
+    fun enableRecovery(owner: String): Boolean = synchronized(lock) {
+        if (!enabled(owner)) return@synchronized false
+        if (recoveryConsent(owner) != null) return@synchronized true
+        preferences.edit().putBoolean("recovery", true)
+            .putString("generation", UUID.randomUUID().toString()).commit().also { changed() }
+    }
+    fun disableRecovery(owner: String) = synchronized(lock) {
+        if (recoveryConsent(owner) != null) {
+            check(preferences.edit().remove("recovery")
+                .putString("generation", UUID.randomUUID().toString()).commit())
+            changed()
+        }
+    }
+    fun broadcastStatus(owner: String): BankSmsBroadcastStatus? = synchronized(lock) {
+        if (!enabled(owner)) return@synchronized null
+        val at = preferences.getLong("broadcast_at", 0)
+        val outcome = runCatching {
+            BankSmsAdmission.valueOf(preferences.getString("broadcast_outcome", "").orEmpty())
+        }.getOrNull()
+        if (at > 0 && outcome != null) BankSmsBroadcastStatus(at, outcome) else null
+    }
+    fun recordBroadcast(consent: BankSmsCaptureConsent, outcome: BankSmsAdmission) = synchronized(lock) {
+        if (captureConsent() == consent && outcome != BankSmsAdmission.INACTIVE) {
+            // Only an enum and local observation time; never sender, SMS, amount or account.
+            if (preferences.edit().putLong("broadcast_at", System.currentTimeMillis())
+                    .putString("broadcast_outcome", outcome.name).commit()) changed()
+        }
     }
     fun disable() = synchronized(lock) {
         if (activeSlot() != null) {
-            check(preferences.edit().remove("owner").remove("generation").commit())
+            check(preferences.edit().remove("owner").remove("generation").remove("recovery")
+                .remove("broadcast_at").remove("broadcast_outcome").commit())
             changed()
         }
     }
@@ -104,28 +142,38 @@ internal class BankSmsInboxStore(
         if (remaining != current.pending) { write(current.copy(pending = remaining)); changed() }
     }
 
-    /** Called only by the permission-gated system receiver. Unknown senders and unsafe bodies are ignored. */
-    fun receive(consent: BankSmsCaptureConsent, sender: String?, timestamp: Long, body: String): Boolean = synchronized(lock) {
-        if (captureConsent() != consent) return@synchronized false
+    /** Both sources use the same sent timestamp and durable deduplication key. */
+    fun receive(consent: BankSmsCaptureConsent, sender: String?, timestamp: Long, body: String): Boolean =
+        admit(consent, sender, timestamp, body) == BankSmsAdmission.ADDED
+
+    fun receiveRecovered(owner: String, consent: BankSmsCaptureConsent, sender: String?, timestamp: Long, body: String): BankSmsAdmission =
+        synchronized(lock) {
+            if (recoveryConsent(owner) != consent) BankSmsAdmission.INACTIVE
+            else admit(consent, sender, timestamp, body)
+        }
+
+    fun admit(consent: BankSmsCaptureConsent, sender: String?, timestamp: Long, body: String): BankSmsAdmission = synchronized(lock) {
+        if (captureConsent() != consent) return@synchronized BankSmsAdmission.INACTIVE
         val key = consent.slot
-        if (!sender.orEmpty().trim().equals("Piraeus", ignoreCase = true) || timestamp <= 0) return@synchronized false
-        val alert = BankAlertParser.parseIncomingPiraeus(body) ?: return@synchronized false
+        if (!sender.orEmpty().trim().equals("Piraeus", ignoreCase = true) || timestamp <= 0) return@synchronized BankSmsAdmission.UNSUPPORTED
+        val alert = BankAlertParser.parseIncomingPiraeus(body) ?: return@synchronized BankSmsAdmission.UNSUPPORTED
         val pending = PendingBankSms(
             UUID.randomUUID().toString(), alert.kind.name, alert.cents, alert.date.toString(),
-            alert.time?.toString() ?: return@synchronized false,
+            alert.time?.toString() ?: return@synchronized BankSmsAdmission.UNSUPPORTED,
             alert.merchant, alert.lastFour, alert.country,
         )
-        if (!pending.valid()) return@synchronized false
+        if (!pending.valid()) return@synchronized BankSmsAdmission.UNSUPPORTED
         val fingerprint = hash(listOf(timestamp, pending.kind, pending.cents, pending.date, pending.time,
             merchantAliasKey(pending.merchant), pending.lastFour, pending.country).joinToString("\u0000"))
         val current = read(key)
-        if (fingerprint in current.seen || current.pending.size >= MAX_PENDING) return@synchronized false
+        if (fingerprint in current.seen) return@synchronized BankSmsAdmission.DUPLICATE
+        if (current.pending.size >= MAX_PENDING) return@synchronized BankSmsAdmission.FULL
         write(current.copy(
             pending = listOf(pending) + current.pending,
             seen = (current.seen + fingerprint).takeLast(MAX_SEEN),
         ))
         changed()
-        true
+        BankSmsAdmission.ADDED
     }
 
     private fun activeSlot(): String? = preferences.getString("owner", null)?.takeIf { it.matches(HEX) }
