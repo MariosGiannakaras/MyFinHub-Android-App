@@ -53,6 +53,12 @@ private data class BankSmsEnvelope(
     val slot: String,
     val pending: List<PendingBankSms> = emptyList(),
     val seen: List<String> = emptyList(),
+    // Bounded replay history must not evict the identity of a still-pending SMS.
+    val pendingFingerprints: Map<String, String> = emptyMap(),
+    // Pre-upgrade rows did not record their individual fingerprint. Retain the
+    // existing history while such rows remain, without guessing their sent time.
+    // Once all legacy rows are resolved, age it out one hash per new admission.
+    val legacyPendingSeen: List<String> = emptyList(),
 )
 
 internal data class BankSmsCaptureConsent(val slot: String, val generation: String)
@@ -132,14 +138,14 @@ internal class BankSmsInboxStore(
         val key = slot(owner)
         val current = read(key)
         val remaining = current.pending.filterNot { it.id == id }
-        if (remaining != current.pending) { write(current.copy(pending = remaining)); changed() }
+        if (remaining != current.pending) { write(withRemaining(current, remaining)); changed() }
     }
     fun reconcileConfirmed(owner: String, confirmedIds: Set<String>) = synchronized(lock) {
         if (confirmedIds.isEmpty()) return@synchronized
         val key = slot(owner)
         val current = read(key)
         val remaining = current.pending.filterNot { it.eventId in confirmedIds }
-        if (remaining != current.pending) { write(current.copy(pending = remaining)); changed() }
+        if (remaining != current.pending) { write(withRemaining(current, remaining)); changed() }
     }
 
     /** Both sources use the same sent timestamp and durable deduplication key. */
@@ -166,14 +172,30 @@ internal class BankSmsInboxStore(
         val fingerprint = hash(listOf(timestamp, pending.kind, pending.cents, pending.date, pending.time,
             merchantAliasKey(pending.merchant), pending.lastFour, pending.country).joinToString("\u0000"))
         val current = read(key)
-        if (fingerprint in current.seen) return@synchronized BankSmsAdmission.DUPLICATE
+        if (fingerprint in current.seen || fingerprint in current.pendingFingerprints.values ||
+            fingerprint in current.legacyPendingSeen) return@synchronized BankSmsAdmission.DUPLICATE
         if (current.pending.size >= MAX_PENDING) return@synchronized BankSmsAdmission.FULL
         write(current.copy(
             pending = listOf(pending) + current.pending,
             seen = (current.seen + fingerprint).takeLast(MAX_SEEN),
+            pendingFingerprints = current.pendingFingerprints + (pending.id to fingerprint),
+            legacyPendingSeen = if (current.pending.any { it.id !in current.pendingFingerprints })
+                current.legacyPendingSeen else current.legacyPendingSeen.drop(1),
         ))
         changed()
         BankSmsAdmission.ADDED
+    }
+
+    /** Refresh resolved identities in the bounded replay history before releasing their pin. */
+    private fun withRemaining(current: BankSmsEnvelope, remaining: List<PendingBankSms>): BankSmsEnvelope {
+        val remainingIds = remaining.mapTo(mutableSetOf()) { it.id }
+        val retained = current.pendingFingerprints.filterKeys { it in remainingIds }
+        val resolved = current.pendingFingerprints.filterKeys { it !in remainingIds }.values.toSet()
+        return current.copy(
+            pending = remaining,
+            seen = (current.seen.filterNot { it in resolved } + resolved).takeLast(MAX_SEEN),
+            pendingFingerprints = retained,
+        )
     }
 
     private fun activeSlot(): String? = preferences.getString("owner", null)?.takeIf { it.matches(HEX) }
@@ -209,7 +231,20 @@ internal class BankSmsInboxStore(
         require(envelope.slot == key && envelope.pending.size <= MAX_PENDING && envelope.seen.size <= MAX_SEEN)
         require(envelope.pending.all { it.valid() } && envelope.pending.map { it.id }.distinct().size == envelope.pending.size)
         require(envelope.seen.all { it.matches(HEX) } && envelope.seen.distinct().size == envelope.seen.size)
-        return envelope
+        val pendingIds = envelope.pending.mapTo(mutableSetOf()) { it.id }
+        require(envelope.pendingFingerprints.keys.all { it in pendingIds } &&
+            envelope.pendingFingerprints.values.all { it.matches(HEX) } &&
+            envelope.pendingFingerprints.values.toSet().size == envelope.pendingFingerprints.size)
+        require(envelope.legacyPendingSeen.size <= MAX_SEEN &&
+            envelope.legacyPendingSeen.all { it.matches(HEX) } &&
+            envelope.legacyPendingSeen.distinct().size == envelope.legacyPendingSeen.size)
+        val hasLegacyPending = pendingIds.any { it !in envelope.pendingFingerprints }
+        // An older envelope is still valid. No original PDU timestamp was saved,
+        // so protect all still-known old hashes rather than infer a row mapping.
+        return envelope.copy(legacyPendingSeen = when {
+            hasLegacyPending && envelope.legacyPendingSeen.isEmpty() -> envelope.seen
+            else -> envelope.legacyPendingSeen
+        })
     }
     private fun write(envelope: BankSmsEnvelope) {
         require(directory.isDirectory || directory.mkdirs())
