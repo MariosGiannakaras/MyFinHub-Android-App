@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertTextContains
@@ -105,8 +107,16 @@ class ReceiptLaunchComposeTest {
         composeRule.onNodeWithTag("bank_alert_summary").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().assertTextContains("4.50")
         composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
-        composeRule.onNodeWithTag("bank_alert_confirmation").performScrollTo().performClick()
+        val label = "Επιβεβαιώνω ότι ολοκληρώθηκε με χρεωστική κάρτα"
+        composeRule.onNodeWithTag("bank_alert_confirmation").performScrollTo()
+            .assertTextContains(label).assertIsOff()
+        // The text and checkbox share one semantic node; tapping the label confirms it.
+        composeRule.onNodeWithText(label).performClick()
+        composeRule.onNodeWithTag("bank_alert_confirmation").assertIsOn()
         composeRule.onNodeWithTag("receipt_review_apply").assertIsEnabled()
+        composeRule.onNodeWithText(label).performClick()
+        composeRule.onNodeWithTag("bank_alert_confirmation").assertIsOff()
+        composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
     }
 
     @Test

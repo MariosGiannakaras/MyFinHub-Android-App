@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -678,11 +677,11 @@ internal fun ReceiptReviewDialog(
                         bankAlert.country.takeIf { it.isNotBlank() }?.let { " · " + it }.orEmpty(),
                         modifier = Modifier.testTag("bank_alert_summary"))
                     Text("Το μήνυμα δεν επαληθεύεται από την τράπεζα. Δεν αντιστοιχίζεται αυτόματα λογαριασμός.")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = bankConfirmed, onCheckedChange = { bankConfirmed = it },
-                            modifier = Modifier.testTag("bank_alert_confirmation"))
-                        Text(if (creditPurchase) "Επιβεβαιώνω ότι ολοκληρώθηκε με πιστωτική κάρτα" else "Επιβεβαιώνω ότι ολοκληρώθηκε με χρεωστική κάρτα")
-                    }
+                    ReceiptReviewConfirmationRow(
+                        label = if (creditPurchase) "Επιβεβαιώνω ότι ολοκληρώθηκε με πιστωτική κάρτα" else "Επιβεβαιώνω ότι ολοκληρώθηκε με χρεωστική κάρτα",
+                        checked = bankConfirmed, onCheckedChange = { bankConfirmed = it },
+                        modifier = Modifier.testTag("bank_alert_confirmation"),
+                    )
                 } else if (fiscal != null) {
                     Text(
                         "QR ΑΑΔΕ · " + receiptAmountText(fiscal.totalCents) + " € · " +
@@ -700,11 +699,11 @@ internal fun ReceiptReviewDialog(
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.testTag("receipt_qr_conflict"),
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = qrConfirmed, onCheckedChange = { qrConfirmed = it },
-                                modifier = Modifier.testTag("receipt_qr_confirmation"))
-                            Text("Έλεγξα και επιβεβαιώνω τα τελικά στοιχεία")
-                        }
+                        ReceiptReviewConfirmationRow(
+                            label = "Έλεγξα και επιβεβαιώνω τα τελικά στοιχεία",
+                            checked = qrConfirmed, onCheckedChange = { qrConfirmed = it },
+                            modifier = Modifier.testTag("receipt_qr_confirmation"),
+                        )
                     }
                 } else if (qr?.status == ReceiptQrStatus.AMBIGUOUS) {
                     Text("Βρέθηκαν διαφορετικοί QR κωδικοί. Χρησιμοποιήθηκε μόνο OCR.", color = MaterialTheme.colorScheme.error)
@@ -722,10 +721,11 @@ internal fun ReceiptReviewDialog(
                     )
                     if (proposal.currency == ReceiptCurrency.UNKNOWN && proposal.totalCents != null)
                         Text("Αναγνωρισμένο σύνολο: " + receiptAmountText(proposal.totalCents))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = confirmedEuro, onCheckedChange = { confirmedEuro = it })
-                        Text("Το ποσό που εισάγω είναι σε ευρώ")
-                    }
+                    ReceiptReviewConfirmationRow(
+                        label = "Το ποσό που εισάγω είναι σε ευρώ",
+                        checked = confirmedEuro, onCheckedChange = { confirmedEuro = it },
+                        modifier = Modifier.testTag("receipt_currency_confirmation"),
+                    )
                 }
                 OutlinedTextField(
                     value = amount, onValueChange = { amount = it.take(20) },
@@ -759,12 +759,12 @@ internal fun ReceiptReviewDialog(
                     singleLine = true,
                 )
                 if (suggestion != null && !useSplit) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = useSuggestion, onCheckedChange = { useSuggestion = it },
-                            modifier = Modifier.testTag("receipt_category_confirmation"))
-                        Text("Πρόταση από προηγούμενες κινήσεις: " + suggestion.category +
-                            suggestion.subcategory.takeIf(String::isNotBlank)?.let { " / " + it }.orEmpty())
-                    }
+                    ReceiptReviewConfirmationRow(
+                        label = "Πρόταση από προηγούμενες κινήσεις: " + suggestion.category +
+                            suggestion.subcategory.takeIf(String::isNotBlank)?.let { " / " + it }.orEmpty(),
+                        checked = useSuggestion, onCheckedChange = { useSuggestion = it },
+                        modifier = Modifier.testTag("receipt_category_confirmation"),
+                    )
                 }
                 if (matches.isNotEmpty()) {
                     Text("Πιθανή προηγούμενη καταχώριση", color = MaterialTheme.colorScheme.error)
@@ -772,17 +772,18 @@ internal fun ReceiptReviewDialog(
                         Text(item.rawDate + " · " + item.note.take(90) + " · " +
                             amountVisibilityText(receiptAmountText(cents ?: 0) + " €", amountsVisible))
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = duplicateConfirmed, onCheckedChange = { duplicateConfirmed = it },
-                            modifier = Modifier.testTag("receipt_duplicate_confirmation"))
-                        Text("Επιβεβαιώνω ότι πρόκειται για νέα κίνηση")
-                    }
+                    ReceiptReviewConfirmationRow(
+                        label = "Επιβεβαιώνω ότι πρόκειται για νέα κίνηση",
+                        checked = duplicateConfirmed, onCheckedChange = { duplicateConfirmed = it },
+                        modifier = Modifier.testTag("receipt_duplicate_confirmation"),
+                    )
                 }
                 if (proposal.currency == ReceiptCurrency.EUR && proposal.items.size in 2..12) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = useSplit, onCheckedChange = { useSplit = it })
-                        Text("Κατανομή σε κατηγορίες ανά είδος")
-                    }
+                    ReceiptReviewConfirmationRow(
+                        label = "Κατανομή σε κατηγορίες ανά είδος",
+                        checked = useSplit, onCheckedChange = { useSplit = it },
+                        modifier = Modifier.testTag("receipt_split_confirmation"),
+                    )
                     if (useSplit) {
                         proposal.items.forEachIndexed { index, item ->
                             OutlinedTextField(
