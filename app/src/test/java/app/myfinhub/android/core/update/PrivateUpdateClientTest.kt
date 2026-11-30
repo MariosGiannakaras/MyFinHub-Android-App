@@ -6,6 +6,7 @@ import app.myfinhub.android.core.config.AppConfiguration
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -166,6 +167,28 @@ class PrivateUpdateClientTest {
             assertTrue(result is UpdateDownloadResult.Failure)
             assertEquals(UpdateFailureKind.DOWNLOAD_DIGEST_MISMATCH, (result as UpdateDownloadResult.Failure).kind)
             assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledTransferDoesNotDeleteExistingVerifiedCacheOrLeavePartialFile() = runBlocking {
+        val bytes = "synthetic-new-payload".toByteArray()
+        val directory = tempDirectory()
+        val old = File(directory, "MyFinHub-1.apk").apply { writeText("existing") }
+        try {
+            val client = PrivateUpdateClient(configuration(), responseClient(bytes))
+            val release = release(sizeBytes = bytes.size.toLong(), sha256 = sha256(bytes))
+            var cancelled = false
+            try {
+                client.download(session, release, directory) { throw CancellationException("session changed") }
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+            assertTrue(cancelled)
+            assertEquals("existing", old.readText())
+            assertEquals(listOf(old), directory.listFiles().orEmpty().toList())
         } finally {
             directory.deleteRecursively()
         }

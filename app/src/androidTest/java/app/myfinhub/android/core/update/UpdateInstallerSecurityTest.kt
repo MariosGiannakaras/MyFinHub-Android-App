@@ -150,14 +150,45 @@ class UpdateInstallerSecurityTest {
             )
             assertEquals(InstallStatus.BLOCKED to version, UpdateInstallStatusStore.read(context))
 
-            // User cancellation is not proof of a Play Protect detection.
+            // A late cancellation must not erase the earlier version's block.
             UpdateInstallReceiver().onReceive(
                 context,
                 Intent(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
                     .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
                     .putExtra(UpdateInstallReceiver.EXTRA_VERSION_CODE, version),
             )
-            assertEquals(InstallStatus.FAILURE to version, UpdateInstallStatusStore.read(context))
+            assertEquals(InstallStatus.BLOCKED to version, UpdateInstallStatusStore.read(context))
+            UpdateInstallStatusStore.clearFailureForVersion(context, version)
+            assertEquals(InstallStatus.BLOCKED to version, UpdateInstallStatusStore.read(context))
+
+            // A new release's ordinary cancellation is distinct from a block.
+            UpdateInstallReceiver().onReceive(
+                context,
+                Intent(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
+                    .putExtra(UpdateInstallReceiver.EXTRA_VERSION_CODE, version + 1),
+            )
+            assertEquals(InstallStatus.FAILURE to version + 1, UpdateInstallStatusStore.read(context))
+            UpdateInstallStatusStore.clearFailureForVersion(context, version)
+            assertEquals(InstallStatus.FAILURE to version + 1, UpdateInstallStatusStore.read(context))
+            UpdateInstallStatusStore.clearFailureForVersion(context, version + 1)
+            assertEquals(InstallStatus.NONE to -1L, UpdateInstallStatusStore.read(context))
+        } finally {
+            UpdateInstallStatusStore.clear(context)
+        }
+    }
+
+    @Test
+    fun pendingActionWithoutConfirmation_isRecoverableFailure() {
+        UpdateInstallStatusStore.clear(context)
+        try {
+            UpdateInstallReceiver().onReceive(
+                context,
+                Intent(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+                    .putExtra(UpdateInstallReceiver.EXTRA_VERSION_CODE, 10020L),
+            )
+            assertEquals(InstallStatus.FAILURE to 10020L, UpdateInstallStatusStore.read(context))
         } finally {
             UpdateInstallStatusStore.clear(context)
         }
