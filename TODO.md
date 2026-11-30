@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Finish exact-head hosted Android CI, tracking, screenshot and representative emulator shards/aggregate and publisher tests; inspect failures and merge only after gates pass. Re-audit integrated delta before any owner-authorized signed physical-test candidate (no stable promotion). In-place S24 re-test live receiving with normally closed app, exact SMS permission and notification status, recent recovery on resume and pending review; no test finance writes, no global PIN activation.
+- [ ] Validate the exact open rc28 release-source PR through all protected source gates, then use the owner-authorized protected signed prerelease publisher. Independently audit published bytes and installed update path. On physical S24 verify receive permission/notification channel, optionally grant separate recent SMS recovery permission, live delivery with normally closed app, open/recheck, durable pending row, nickname and duplicate protection. No test finance writes, global PIN activation, Play Protect bypass or stable promotion.
 
 ## Completed foundations
 
@@ -72,7 +72,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Finish exact-head hosted Android CI, tracking, screenshot and representative emulator shards/aggregate and publisher tests; inspect failures and merge only after gates pass. Re-audit integrated delta before any owner-authorized signed physical-test candidate (no stable promotion). In-place S24 re-test live receiving with normally closed app, exact SMS permission and notification status, recent recovery on resume and pending review; no test finance writes, no global PIN activation.
+Next: Validate the exact open rc28 release-source PR through all protected source gates, then use the owner-authorized protected signed prerelease publisher. Independently audit published bytes and installed update path. On physical S24 verify receive permission/notification channel, optionally grant separate recent SMS recovery permission, live delivery with normally closed app, open/recheck, durable pending row, nickname and duplicate protection. No test finance writes, global PIN activation, Play Protect bypass or stable promotion.
 
 
 ## Active Web parity progress
@@ -81,10 +81,10 @@ Next: Finish exact-head hosted Android CI, tracking, screenshot and representati
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, PR #566, branch android/bank-sms-background-recovery-20261130
-Current W6.4: Owner 2026-11-30 reports receiving a real bank SMS on rc27 with app closed; no notification and no visible change after reopening. This is a failed physical SMS journey, not proof of missing OS permission, parser failure, or a platform defect. Existing manifest receiver can receive SMS in a normally closed process but cannot replay missed broadcasts. Implement same receiver plus privacy-safe delivery diagnostics, accessible Settings inbox and Home pending-count entry, and separately opted-in READ_SMS recovery on authorized foreground resume or explicit recheck (exact Piraeus sender, received in rolling 48h, at most 256 rows, no other sender/history, raw content only transient, strict parser, original DATE_SENT/PDU dedup with missing timestamp skipped). No automatic finance writes, no new backend/Web, no polling service, no SEND_SMS/notification listener, no silent opt-in. Play excludes READ_SMS/RECEIVE_SMS/POST_NOTIFICATIONS and receiver. Physical delivery or permission eligibility not yet proven.
+Issue #155, no open PR, branch android/rc28-bank-sms-physical-release-20261130
+Current W6.4: 2026-11-30: #566 final head cc84355e1b119ae443d58eb5549670e2294e5eee passed tracking #46443136297, release publisher tests #46443136153, Android CI #46443136152, UI #46443136308 screenshot, both complete representative API35 emulator shards (238+225=463 tests, zero failures/skips), and aggregate. Exact unsigned private and Play bundle permission/receiver policy, min26/target37, OCR and alignment PASS. Squash merged develop 5e8f3b150af5bf4c15c90bd0cc5f1b93bf086027; merged tree ec53af82bf4313568f9e76c7efe946926fe335fa matches verified source. Physical rc27 genuine SMS failure remains unresolved until corrected build is installed and tested.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Finish exact-head hosted Android CI, tracking, screenshot and representative emulator shards/aggregate and publisher tests; inspect failures and merge only after gates pass. Re-audit integrated delta before any owner-authorized signed physical-test candidate (no stable promotion). In-place S24 re-test live receiving with normally closed app, exact SMS permission and notification status, recent recovery on resume and pending review; no test finance writes, no global PIN activation.
+Next Validate the exact open rc28 release-source PR through all protected source gates, then use the owner-authorized protected signed prerelease publisher. Independently audit published bytes and installed update path. On physical S24 verify receive permission/notification channel, optionally grant separate recent SMS recovery permission, live delivery with normally closed app, open/recheck, durable pending row, nickname and duplicate protection. No test finance writes, global PIN activation, Play Protect bypass or stable promotion.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|

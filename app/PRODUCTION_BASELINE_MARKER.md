@@ -38,3 +38,18 @@ The device recording and privacy-safe acceptance contract is
 be filled only from a future actually published and independently verified APK,
 never by guessing from this marker. Production finance writes and signing
 material are explicitly outside this UI/device-readiness checkpoint.
+
+## D8 rc28 physical SMS recovery checkpoint — 2026-11-30
+
+Based on merged develop `5e8f3b150af5bf4c15c90bd0cc5f1b93bf086027` (#566).
+Final implementation head `cc84355e1b119ae443d58eb5549670e2294e5eee`
+passed Android CI, tracking, screenshot, both API35 emulator shards (463
+tests, no failures or skips), aggregate, and publisher tests. The integrated
+eight-domain delta review is recorded in canonical project tracking.
+The owner reported a genuine rc27 bank SMS was missed with the app closed
+and on reopen. This release candidate adds native diagnostics and bounded,
+separately consented recent-message recovery; live delivery on the actual
+Android17/OneUI device remains unverified. Only marker/tracking files change
+in this release source; no runtime or signing configuration changes.
+Fresh exact-head gates and protected signing are required before publication.
+No stable promotion, production finance test writes or Play Protect bypass.
