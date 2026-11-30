@@ -235,6 +235,103 @@ class ReceiptLaunchComposeTest {
     }
 
     @Test
+    fun inboxReservesAnUnsavedDraftAndRechecksDiscardAtConfirmation() {
+        val store = BankSmsInboxStore(instrumentation.targetContext)
+        val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE,
+            "sms-draft-${java.util.UUID.randomUUID()}", AssuranceLevel.AAL2)
+        val message = """
+            ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ
+            18/10/26 08:17
+            ΛΟΓ/ΜΟΣ:TEST ACCOUNT
+            ΠΟΣΟ=-13 EUR (ΧΡ)
+            ΛΟΓ.ΥΠΟΛ=111.22
+            ΔΙΑΘ.ΥΠΟΛ=100.50
+            SYNTHETIC SMS STORE
+        """.trimIndent()
+        try {
+            assertTrue(store.enable(owner.userId))
+            val consent = requireNotNull(store.captureConsent())
+            val now = System.currentTimeMillis()
+            assertTrue(store.receive(consent, "Piraeus", now, message))
+            val draft = store.list(owner.userId).single()
+            assertTrue(store.receive(consent, "Piraeus", now + 1, message))
+            val other = store.list(owner.userId).single { it.id != draft.id }
+            val activeDraft = mutableStateOf<String?>(draft.id)
+            val recorded = mutableStateOf(emptySet<String>())
+            val liveBlocked = mutableStateOf<String?>(null)
+            val requested = mutableStateOf(true)
+            composeRule.setContent {
+                MyFinHubTheme {
+                    ReceiptImportHost(
+                        auth = AuthShellUiState.Ready(owner),
+                        authorized = true,
+                        activityItems = emptyList(),
+                        currentOwnerMayEdit = { it == owner.userId },
+                        bankInboxRequested = requested.value,
+                        onBankInboxOpened = { requested.value = false },
+                        existingBankEventIds = recorded.value,
+                        activeBankDraftId = activeDraft.value,
+                        currentBankSmsMayHandle = { it.id != liveBlocked.value },
+                    ) { Text("Synthetic quick entry") }
+                }
+            }
+            val editingTag = "bank_sms_editing_${draft.id}"
+            val draftReview = "bank_sms_review_${draft.id}"
+            val draftDiscard = "bank_sms_discard_${draft.id}"
+            val otherReview = "bank_sms_review_${other.id}"
+            val otherDiscard = "bank_sms_discard_${other.id}"
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag(editingTag).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag(editingTag).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag(draftReview).assertDoesNotExist()
+            composeRule.onNodeWithTag(draftDiscard).assertDoesNotExist()
+            composeRule.onNodeWithTag(otherReview).performScrollTo().assertIsEnabled()
+            composeRule.onNodeWithTag(otherDiscard).performClick()
+            // A live authority change after the confirmation opened must not remove the row.
+            composeRule.runOnIdle { liveBlocked.value = other.id }
+            composeRule.onNodeWithTag("bank_sms_confirm_discard").assertIsNotEnabled()
+            assertTrue(store.list(owner.userId).any { it.id == other.id })
+            composeRule.runOnIdle { liveBlocked.value = null }
+            composeRule.onNodeWithTag("bank_sms_confirm_discard").assertIsEnabled().performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag(otherReview).fetchSemanticsNodes().isEmpty() &&
+                    store.list(owner.userId).none { it.id == other.id }
+            }
+            composeRule.onNodeWithTag(otherDiscard).assertDoesNotExist()
+            assertTrue(store.list(owner.userId).any { it.id == draft.id })
+            // Durable deduplication survives discard; a recovery/replay cannot re-admit it.
+            assertTrue(!store.receive(consent, "Piraeus", now + 1, message))
+            composeRule.runOnIdle { activeDraft.value = null }
+            composeRule.onNodeWithTag(draftReview).performScrollTo().assertIsEnabled()
+            composeRule.onNodeWithTag(draftDiscard).performClick()
+            // If canonical save/queue state arrives now, the still-open confirm is revoked.
+            composeRule.runOnIdle { recorded.value = setOf(draft.eventId) }
+            composeRule.onNodeWithTag("bank_sms_confirm_discard").assertIsNotEnabled()
+            assertTrue(store.list(owner.userId).any { it.id == draft.id })
+            composeRule.onNodeWithText("Ακύρωση").performClick()
+            composeRule.onNodeWithTag(draftDiscard).assertDoesNotExist()
+            composeRule.runOnIdle { recorded.value = emptySet() }
+            composeRule.onNodeWithTag(draftReview).performScrollTo().performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
+            }
+            // A row removed after review was opened must not become a saveable prefill.
+            store.discard(owner.userId, draft.id)
+            composeRule.onNodeWithTag("bank_alert_confirmation").performScrollTo().performClick()
+            composeRule.onNodeWithTag("receipt_review_apply").assertIsEnabled().performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("bank_sms_capture_status").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("receipt_review_apply").assertDoesNotExist()
+            composeRule.onNodeWithTag(draftReview).assertDoesNotExist()
+        } finally {
+            store.list(owner.userId).forEach { store.discard(owner.userId, it.id) }
+            store.disable()
+        }
+    }
+
+    @Test
     fun cameraActuallyReachesExternalLaunchWithScopedOutputAndCancellationCleansUp() {
         showHost()
         val captured = AtomicReference<Intent?>()

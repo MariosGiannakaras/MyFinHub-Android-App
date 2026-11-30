@@ -52,6 +52,8 @@ internal fun BankSmsInboxDialog(
     store: BankSmsInboxStore,
     aliases: BankMerchantAliasStore,
     existingEventIds: Set<String>,
+    activeDraftId: String? = null,
+    mayHandle: (PendingBankSms) -> Boolean = { true },
     mayEdit: () -> Boolean,
     onReview: (PendingBankSms) -> Unit,
     onManual: () -> Unit,
@@ -77,6 +79,11 @@ internal fun BankSmsInboxDialog(
     var lastBroadcast by remember(owner) { mutableStateOf<BankSmsBroadcastStatus?>(null) }
     var notificationsGranted by remember { mutableStateOf(bankSmsNotificationsEnabled(context)) }
     var discard by remember(owner) { mutableStateOf<PendingBankSms?>(null) }
+    var discarding by remember(owner) { mutableStateOf(false) }
+    // A previous async refresh must not re-expose a discarded row before a new read finishes.
+    var discardedIds by remember(owner) { mutableStateOf(emptySet<String>()) }
+    fun canHandle(row: PendingBankSms): Boolean = !discarding && row.id !in discardedIds &&
+        row.id != activeDraftId && row.eventId !in existingEventIds && mayEdit() && mayHandle(row)
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         smsGranted = hasBankSmsPermission(context)
         notificationsGranted = bankSmsNotificationsEnabled(context)
@@ -140,7 +147,7 @@ internal fun BankSmsInboxDialog(
         } catch (_: Exception) { failed = true }
     }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!discarding) onDismiss() },
         title = { Text("Εισερχόμενα τραπεζικά SMS") },
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         text = {
@@ -215,26 +222,33 @@ internal fun BankSmsInboxDialog(
                 if (failed) {
                     Text("Δεν ήταν δυνατή η πρόσβαση στην τοπική ουρά.", color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("Δοκίμασε ξανά") }
-                } else if (loaded && rows.isEmpty()) Text("Δεν υπάρχουν εκκρεμείς κινήσεις.")
-                if (rows.size >= BankSmsInboxStore.MAX_PENDING) Text("Η ουρά είναι γεμάτη. Έλεγξε τις εκκρεμότητες πριν από νέα λήψη.", color = MaterialTheme.colorScheme.error)
-                rows.forEach { row ->
+                } else if (loaded && rows.none { it.id !in discardedIds }) Text("Δεν υπάρχουν εκκρεμείς κινήσεις.")
+                if (discarding) Text("Απόρριψη SMS…")
+                val visibleRows = rows.filterNot { it.id in discardedIds }
+                if (visibleRows.size >= BankSmsInboxStore.MAX_PENDING) Text("Η ουρά είναι γεμάτη. Έλεγξε τις εκκρεμότητες πριν από νέα λήψη.", color = MaterialTheme.colorScheme.error)
+                visibleRows.forEach { row ->
                     val recorded = row.eventId in existingEventIds
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(names[merchantAliasKey(row.merchant)] ?: row.merchant, style = MaterialTheme.typography.titleSmall)
                         Text("${row.date} ${row.time} · " + amountVisibilityText("${BigDecimal.valueOf(row.cents, 2).toPlainString()} €", amountsVisible))
                         if (row.lastFour.isNotEmpty()) Text("Πιστωτική • ${row.lastFour}") else Text("Αγορά με κάρτα")
                         if (recorded) Text("Έχει ήδη καταχωριστεί ή περιμένει συγχρονισμό.")
-                        else Row {
-                            TextButton(onClick = { if (mayEdit()) onReview(row) },
+                        else if (row.id == activeDraftId) Text(
+                            "Σε επεξεργασία στη φόρμα καταχώρισης. Αποθήκευσε ή απόρριψε πρώτα τη φόρμα.",
+                            modifier = Modifier.testTag("bank_sms_editing_${row.id}"),
+                        ) else Row {
+                            TextButton(onClick = { if (canHandle(row)) onReview(row) }, enabled = canHandle(row),
                                 modifier = Modifier.testTag("bank_sms_review_${row.id}")) { Text("Έλεγχος") }
-                            TextButton(onClick = { if (mayEdit()) discard = row }) { Text("Απόρριψη") }
+                            TextButton(onClick = { if (canHandle(row)) discard = row }, enabled = canHandle(row),
+                                modifier = Modifier.testTag("bank_sms_discard_${row.id}")) { Text("Απόρριψη") }
                         }
                     }
                 }
-                TextButton(onClick = onManual, modifier = Modifier.testTag("bank_alert_import")) { Text("Χειροκίνητη εισαγωγή κειμένου (εφεδρικά)") }
+                TextButton(onClick = { if (!discarding && mayEdit()) onManual() }, enabled = !discarding,
+                    modifier = Modifier.testTag("bank_alert_import")) { Text("Χειροκίνητη εισαγωγή κειμένου (εφεδρικά)") }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Κλείσιμο") } },
+        confirmButton = { TextButton(onClick = { if (!discarding) onDismiss() }, enabled = !discarding) { Text("Κλείσιμο") } },
     )
     discard?.let { row ->
         AlertDialog(
@@ -245,12 +259,19 @@ internal fun BankSmsInboxDialog(
             confirmButton = {
                 TextButton(onClick = {
                     discard = null
-                    if (mayEdit() && row.eventId !in existingEventIds) scope.launch {
-                        try { withContext(Dispatchers.IO) { store.discard(owner, row.id) }; retry++ }
-                        catch (cancel: CancellationException) { throw cancel }
-                        catch (_: Exception) { failed = true }
+                    if (canHandle(row)) {
+                        discarding = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { store.discard(owner, row.id) }
+                                discardedIds = discardedIds + row.id
+                                retry++
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { failed = true }
+                            finally { discarding = false }
+                        }
                     }
-                }) { Text("Απόρριψη") }
+                }, enabled = canHandle(row), modifier = Modifier.testTag("bank_sms_confirm_discard")) { Text("Απόρριψη") }
             },
             dismissButton = { TextButton(onClick = { discard = null }) { Text("Ακύρωση") } },
         )

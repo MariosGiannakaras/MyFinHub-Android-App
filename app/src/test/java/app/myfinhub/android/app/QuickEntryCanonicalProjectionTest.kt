@@ -31,6 +31,11 @@ class QuickEntryCanonicalProjectionTest {
                 bankAlertKind = bankKind, bankAlertCardLastFour = "9012", bankSmsInboxId = id,
             )))
             assertTrue(draft.bankAlertDraft)
+            assertEquals(id, draft.activeBankSmsDraftId)
+            assertEquals(id, projectQuickEntryState(projectionFixture(), date, draft).activeBankSmsDraftId)
+            assertEquals(null, draft.copy(persisted = true).activeBankSmsDraftId)
+            assertEquals(null, draft.copy(pendingSync = true).activeBankSmsDraftId)
+            assertEquals(null, draft.copy(dirty = false).activeBankSmsDraftId)
             QuickEntryKind.entries.forEach { kind ->
                 val attempted = reduceQuickEntry(draft, QuickEntryAction.SelectKind(kind))
                 assertEquals(draft, attempted)
@@ -39,6 +44,7 @@ class QuickEntryCanonicalProjectionTest {
             val reset = reduceQuickEntry(draft, QuickEntryAction.Reset)
             assertFalse(reset.bankAlertDraft)
             assertEquals(null, reset.bankSmsInboxId)
+            assertEquals(null, reset.activeBankSmsDraftId)
             assertEquals(QuickEntryKind.INCOME, reduceQuickEntry(reset, QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).kind)
         }
         val receipt = reduceQuickEntry(initial, QuickEntryAction.ReceiptPrefilled(ReceiptPrefill("4.50", date.toString(), "Receipt")))
