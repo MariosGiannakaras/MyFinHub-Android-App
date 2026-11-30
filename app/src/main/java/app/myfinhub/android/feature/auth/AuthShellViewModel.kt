@@ -31,6 +31,7 @@ import app.myfinhub.android.core.ui.authFailureMessage
 import app.myfinhub.android.core.ui.offlineUserNotice
 import app.myfinhub.android.core.ui.toUserNotice
 import app.myfinhub.android.core.ui.unexpectedUserNotice
+import app.myfinhub.android.feature.bankalert.BankSmsInboxStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -89,6 +90,27 @@ sealed interface AuthShellUiState {
 }
 
 /**
+ * Reconcile capture consent before publishing a definitive authentication owner.
+ * Loading is intentionally not an owner change: PIN unlock/refresh can be
+ * transient, and same-owner locked/offline capture remains explicitly allowed.
+ */
+internal fun reconcileBankSmsAuthenticationState(
+    next: AuthShellUiState,
+    reconcileOwner: (String?) -> Unit,
+) {
+    val owner = when (next) {
+        AuthShellUiState.Loading -> return
+        is AuthShellUiState.Login, is AuthShellUiState.Unconfigured -> null
+        is AuthShellUiState.Ready -> next.session.userId
+        is AuthShellUiState.Locked -> next.session.userId
+        is AuthShellUiState.SharedLocked -> next.session.userId
+        is AuthShellUiState.PinEnrollment -> next.session.userId
+        is AuthShellUiState.Mfa -> next.session.userId
+    }
+    reconcileOwner(owner)
+}
+
+/**
  * A reconnect response belongs only to the offline-ready owner and auth generation
  * which started it. A logout or session transition must never re-open the finance UI.
  */
@@ -141,9 +163,11 @@ class AuthShellViewModel(
     internal fun canPresentSharedLock(session: AuthSession) = sharedAuthority.canPresent(session)
     internal fun currentSharedReady() = (mutableState.value as? AuthShellUiState.Ready)
         ?.takeIf { sharedAuthority.canPresent(it.session) }
+    private val bankSmsInbox = BankSmsInboxStore(application)
     private val sessionStore = DataStoreEncryptedSessionStore(
         context = application,
         cipher = AndroidKeystoreCipher("myfinhub.auth-session.aes.v1"),
+        onCredentialOwnerChange = { owner -> reconcileBankSmsOwner(owner) },
     )
     private val pinVerifier: LocalPinVerifier = AndroidKeystorePinVerifier(application)
     private val pinLimiter: PinAttemptLimiter = DataStorePinAttemptLimiter(application)
@@ -155,6 +179,15 @@ class AuthShellViewModel(
 
     private val mutableState = MutableStateFlow<AuthShellUiState>(AuthShellUiState.Loading)
     val state: StateFlow<AuthShellUiState> = mutableState.asStateFlow()
+
+    // All transitions use the same synchronous owner boundary, independent of
+    // whether a Compose ReceiptImportHost is alive or scheduling its effects.
+    private var publishedAuthState: AuthShellUiState
+        get() = mutableState.value
+        set(next) {
+            reconcileBankSmsAuthenticationState(next, ::reconcileBankSmsOwner)
+            mutableState.value = next
+        }
 
     private val mutableNotices = MutableSharedFlow<UserNotice>(extraBufferCapacity = 8)
     val notices: SharedFlow<UserNotice> = mutableNotices.asSharedFlow()
@@ -169,6 +202,20 @@ class AuthShellViewModel(
     private var authTransitionEpoch = 0L
     private var appForeground = true
     private var validatingUnlockSession: AuthSession? = null
+
+    private fun reconcileBankSmsOwner(owner: String?) {
+        try {
+            bankSmsInbox.reconcileOwner(owner)
+        } catch (_: Exception) {
+            // A local storage failure must not block authentication or sign-out;
+            // it is not evidence that the durable SMS consent was revoked.
+            mutableNotices.tryEmit(UserNotice(
+                message = "Δεν επιβεβαιώθηκε η ενημέρωση της συγκατάθεσης λήψης SMS.",
+                details = "Ενέργεια: Αλλαγή συνεδρίας\nΚατηγορία: LOCAL_SMS_CONSENT_UPDATE_FAILED",
+                diagnosticCode = "MFH-AUTH-SMS-CONSENT-UPDATE",
+            ))
+        }
+    }
 
     private fun invalidateOfflineRevalidation() {
         authTransitionEpoch += 1
@@ -219,27 +266,27 @@ class AuthShellViewModel(
         invalidateOfflineRevalidation()
         sharedAuthority.clear()
         val epoch = authTransitionEpoch
-        mutableState.value = AuthShellUiState.Loading
+        publishedAuthState = AuthShellUiState.Loading
         viewModelScope.launch {
             try {
                 val result = coordinator.initialize()
                 if (!mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)) return@launch
                 when (result) {
-                    is AuthAppState.Unconfigured -> mutableState.value = AuthShellUiState.Unconfigured(
+                    is AuthAppState.Unconfigured -> publishedAuthState = AuthShellUiState.Unconfigured(
                         "Η έκδοση της εφαρμογής δεν έχει έγκυρη public client configuration.",
                     )
-                    AuthAppState.LoginRequired -> mutableState.value = AuthShellUiState.Login()
+                    AuthAppState.LoginRequired -> publishedAuthState = AuthShellUiState.Login()
                     is AuthAppState.Locked -> {
                         if (pinVerifier.isEnrolled()) {
                             val locked = lockedState(result.session)
                             if (mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)) {
-                                mutableState.value = locked
+                                publishedAuthState = locked
                             }
                         } else {
                             coordinator.logout(result.session)
                             pinLimiter.recordSuccess()
                             if (mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)) {
-                                mutableState.value = AuthShellUiState.Login(
+                                publishedAuthState = AuthShellUiState.Login(
                                     "Η τοπική ρύθμιση ξεκλειδώματος δεν ολοκληρώθηκε. Συνδέσου ξανά.",
                                 )
                             }
@@ -248,17 +295,17 @@ class AuthShellViewModel(
                     is AuthAppState.Ready -> routeReady(result.session) {
                         mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)
                     }
-                    is AuthAppState.MfaRequired -> mutableState.value = AuthShellUiState.Mfa(result.session, result.factor)
+                    is AuthAppState.MfaRequired -> publishedAuthState = AuthShellUiState.Mfa(result.session, result.factor)
                     is AuthAppState.Failure -> {
                         reportAuthFailure(result.failure, "Αρχικοποίηση συνεδρίας")
-                        mutableState.value = AuthShellUiState.Login(authFailureMessage(result.failure.kind))
+                        publishedAuthState = AuthShellUiState.Login(authFailureMessage(result.failure.kind))
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)) {
-                    mutableState.value = AuthShellUiState.Login("Η ασφαλής συνεδρία δεν μπόρεσε να αρχικοποιηθεί.")
+                    publishedAuthState = AuthShellUiState.Login("Η ασφαλής συνεδρία δεν μπόρεσε να αρχικοποιηθεί.")
                     mutableNotices.emit(
                         unexpectedUserNotice(
                             operation = "Αρχικοποίηση ασφαλούς συνεδρίας",
@@ -280,13 +327,13 @@ class AuthShellViewModel(
         password.fill('\u0000')
         if (connectivityObserver.current() != NetworkStatus.ONLINE) {
             passwordCopy.fill('\u0000')
-            mutableState.value = current.copy(message = "Δεν υπάρχει σύνδεση για νέα σύνδεση λογαριασμού.")
+            publishedAuthState = current.copy(message = "Δεν υπάρχει σύνδεση για νέα σύνδεση λογαριασμού.")
             mutableNotices.tryEmit(offlineUserNotice("Σύνδεση"))
             return
         }
         invalidateOfflineRevalidation()
         val epoch = authTransitionEpoch
-        mutableState.value = AuthShellUiState.Loading
+        publishedAuthState = AuthShellUiState.Loading
         authenticationJob = viewModelScope.launch {
             fun stillCurrent() = mayPublishInitialUnlock(
                 mutableState.value, epoch, authTransitionEpoch,
@@ -296,25 +343,25 @@ class AuthShellViewModel(
                 if (!stillCurrent()) return@launch
                 when (result) {
                     is AuthAppState.Ready -> routeReady(result.session, ::stillCurrent)
-                    is AuthAppState.MfaRequired -> mutableState.value = AuthShellUiState.Mfa(result.session, result.factor)
-                    AuthAppState.LoginRequired -> mutableState.value = AuthShellUiState.Login()
-                    is AuthAppState.Unconfigured -> mutableState.value = AuthShellUiState.Unconfigured(
+                    is AuthAppState.MfaRequired -> publishedAuthState = AuthShellUiState.Mfa(result.session, result.factor)
+                    AuthAppState.LoginRequired -> publishedAuthState = AuthShellUiState.Login()
+                    is AuthAppState.Unconfigured -> publishedAuthState = AuthShellUiState.Unconfigured(
                         "Η έκδοση της εφαρμογής δεν έχει έγκυρη public client configuration.",
                     )
                     is AuthAppState.Failure -> {
                         reportAuthFailure(result.failure, "Σύνδεση")
-                        if (stillCurrent()) mutableState.value = AuthShellUiState.Login(authFailureMessage(result.failure.kind))
+                        if (stillCurrent()) publishedAuthState = AuthShellUiState.Login(authFailureMessage(result.failure.kind))
                     }
                     is AuthAppState.Locked -> {
                         val locked = lockedState(result.session)
-                        if (stillCurrent()) mutableState.value = locked
+                        if (stillCurrent()) publishedAuthState = locked
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (stillCurrent()) {
-                    mutableState.value = AuthShellUiState.Login("Η σύνδεση δεν ολοκληρώθηκε.")
+                    publishedAuthState = AuthShellUiState.Login("Η σύνδεση δεν ολοκληρώθηκε.")
                     mutableNotices.emit(unexpectedUserNotice("Σύνδεση", error, "Η σύνδεση δεν ολοκληρώθηκε."))
                 }
             } finally {
@@ -333,13 +380,13 @@ class AuthShellViewModel(
         code.fill('\u0000')
         if (connectivityObserver.current() != NetworkStatus.ONLINE) {
             codeCopy.fill('\u0000')
-            mutableState.value = current.copy(message = "Δεν υπάρχει σύνδεση για επαλήθευση δύο παραγόντων.")
+            publishedAuthState = current.copy(message = "Δεν υπάρχει σύνδεση για επαλήθευση δύο παραγόντων.")
             mutableNotices.tryEmit(offlineUserNotice("Επαλήθευση δύο παραγόντων"))
             return
         }
         invalidateOfflineRevalidation()
         val epoch = authTransitionEpoch
-        mutableState.value = AuthShellUiState.Loading
+        publishedAuthState = AuthShellUiState.Loading
         authenticationJob = viewModelScope.launch {
             fun stillCurrent() = mayPublishInitialUnlock(
                 mutableState.value, epoch, authTransitionEpoch,
@@ -356,24 +403,24 @@ class AuthShellViewModel(
                     is AuthAppState.Failure -> {
                         reportAuthFailure(result.failure, "Επαλήθευση δύο παραγόντων")
                         if (stillCurrent()) {
-                            mutableState.value = current.copy(message = authFailureMessage(result.failure.kind))
+                            publishedAuthState = current.copy(message = authFailureMessage(result.failure.kind))
                         }
                     }
-                    AuthAppState.LoginRequired -> mutableState.value = AuthShellUiState.Login()
-                    is AuthAppState.MfaRequired -> mutableState.value = AuthShellUiState.Mfa(result.session, result.factor)
-                    is AuthAppState.Unconfigured -> mutableState.value = AuthShellUiState.Unconfigured(
+                    AuthAppState.LoginRequired -> publishedAuthState = AuthShellUiState.Login()
+                    is AuthAppState.MfaRequired -> publishedAuthState = AuthShellUiState.Mfa(result.session, result.factor)
+                    is AuthAppState.Unconfigured -> publishedAuthState = AuthShellUiState.Unconfigured(
                         "Η έκδοση της εφαρμογής δεν έχει έγκυρη public client configuration.",
                     )
                     is AuthAppState.Locked -> {
                         val locked = lockedState(result.session)
-                        if (stillCurrent()) mutableState.value = locked
+                        if (stillCurrent()) publishedAuthState = locked
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (stillCurrent()) {
-                    mutableState.value = current.copy(message = "Η επαλήθευση δεν ολοκληρώθηκε.")
+                    publishedAuthState = current.copy(message = "Η επαλήθευση δεν ολοκληρώθηκε.")
                     mutableNotices.emit(
                         unexpectedUserNotice(
                             operation = "Επαλήθευση δύο παραγόντων",
@@ -409,7 +456,7 @@ class AuthShellViewModel(
         // Block first; the server revocation is best effort and serialized with
         // verification/touch so a later local verification cannot race an old lock.
         dropSharedAuthority(session, rememberDisabled = true)
-        mutableState.value = AuthShellUiState.Locked(
+        publishedAuthState = AuthShellUiState.Locked(
             session = session,
             showPin = false,
             // Provisional UI only; PIN verification consults persisted throttle.
@@ -420,14 +467,14 @@ class AuthShellViewModel(
             val currentThrottle = pinLimiter.status(System.currentTimeMillis())
             val locked = mutableState.value as? AuthShellUiState.Locked ?: return@launch
             if (authTransitionEpoch == epoch && locked.session == session) {
-                mutableState.value = locked.copy(pinStatus = currentThrottle)
+                publishedAuthState = locked.copy(pinStatus = currentThrottle)
             }
         }
     }
 
     fun requestPinFallback() {
         val current = mutableState.value as? AuthShellUiState.Locked ?: return
-        mutableState.value = current.copy(showPin = true, message = null)
+        publishedAuthState = current.copy(showPin = true, message = null)
     }
 
     fun biometricSucceeded() {
@@ -458,7 +505,7 @@ class AuthShellViewModel(
                 val status = pinLimiter.status(now)
                 if (!stillLocked()) return@launch
                 if (!status.allowed) {
-                    mutableState.value = current.copy(
+                    publishedAuthState = current.copy(
                         showPin = true,
                         pinStatus = status,
                         message = lockMessage(status),
@@ -474,7 +521,7 @@ class AuthShellViewModel(
                     if (!stillLocked()) return@launch
                     val next = pinLimiter.recordFailure(now)
                     if (stillLocked()) {
-                        mutableState.value = current.copy(
+                        publishedAuthState = current.copy(
                             showPin = true,
                             pinStatus = next,
                             message = if (next.allowed) {
@@ -489,7 +536,7 @@ class AuthShellViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 if (stillLocked()) {
-                    mutableState.value = current.copy(showPin = true, message = "Το τοπικό ξεκλείδωμα δεν ολοκληρώθηκε.")
+                    publishedAuthState = current.copy(showPin = true, message = "Το τοπικό ξεκλείδωμα δεν ολοκληρώθηκε.")
                     mutableNotices.emit(
                         unexpectedUserNotice(
                             operation = "Έλεγχος τοπικού PIN",
@@ -522,11 +569,11 @@ class AuthShellViewModel(
             try {
                 if (!stillEnrolling()) return@launch
                 if (!pinCopy.contentEquals(confirmationCopy)) {
-                    mutableState.value = current.copy(message = "Τα PIN δεν ταιριάζουν.")
+                    publishedAuthState = current.copy(message = "Τα PIN δεν ταιριάζουν.")
                     return@launch
                 }
                 if (pinCopy.size !in 4..12 || pinCopy.any { !it.isDigit() }) {
-                    mutableState.value = current.copy(message = "Το PIN πρέπει να έχει 4–12 ψηφία.")
+                    publishedAuthState = current.copy(message = "Το PIN πρέπει να έχει 4–12 ψηφία.")
                     return@launch
                 }
                 pinVerifier.enroll(pinCopy)
@@ -537,7 +584,7 @@ class AuthShellViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 if (stillEnrolling()) {
-                    mutableState.value = current.copy(message = "Η ασφαλής αποθήκευση του PIN δεν ολοκληρώθηκε.")
+                    publishedAuthState = current.copy(message = "Η ασφαλής αποθήκευση του PIN δεν ολοκληρώθηκε.")
                     mutableNotices.emit(
                         unexpectedUserNotice(
                             operation = "Ρύθμιση τοπικού PIN",
@@ -554,10 +601,7 @@ class AuthShellViewModel(
     }
 
     fun logout() {
-        try {
-            app.myfinhub.android.feature.bankalert.BankSmsInboxStore(getApplication<Application>()).disable()
-            app.myfinhub.android.feature.bankalert.clearBankSmsNotification(getApplication<Application>())
-        } catch (_: Exception) { /* Local sign-out must still proceed. */ }
+        reconcileBankSmsOwner(null)
         val session = when (val current = mutableState.value) {
             is AuthShellUiState.Ready -> current.session
             is AuthShellUiState.Locked -> current.session
@@ -570,7 +614,7 @@ class AuthShellViewModel(
         // Cancel the reconnect check: its stale result must not restore Ready after logout.
         invalidateOfflineRevalidation()
         if (session != null) dropSharedAuthority(session) else sharedAuthority.clear()
-        mutableState.value = AuthShellUiState.Loading
+        publishedAuthState = AuthShellUiState.Loading
         viewModelScope.launch {
             try {
                 coordinator.logout(session)
@@ -585,7 +629,7 @@ class AuthShellViewModel(
                     ),
                 )
             } finally {
-                mutableState.value = AuthShellUiState.Login()
+                publishedAuthState = AuthShellUiState.Login()
             }
         }
     }
@@ -596,7 +640,7 @@ class AuthShellViewModel(
         invalidateOfflineRevalidation()
         val epoch = authTransitionEpoch
         validatingUnlockSession = session
-        mutableState.value = AuthShellUiState.Loading
+        publishedAuthState = AuthShellUiState.Loading
         initialUnlockJob = viewModelScope.launch {
             fun stillCurrent() = mayPublishInitialUnlock(
                 mutableState.value, epoch, authTransitionEpoch,
@@ -618,7 +662,7 @@ class AuthShellViewModel(
                 if (!stillCurrent()) return@launch
                 when (result) {
                     is AuthAppState.Ready -> routeReady(result.session, ::stillCurrent)
-                    AuthAppState.LoginRequired -> mutableState.value = AuthShellUiState.Login(
+                    AuthAppState.LoginRequired -> publishedAuthState = AuthShellUiState.Login(
                         "Η προηγούμενη συνεδρία έληξε. Συνδέσου ξανά.",
                     )
                     is AuthAppState.Failure -> {
@@ -627,13 +671,13 @@ class AuthShellViewModel(
                             offlineAfterLocalUnlock(result.recoverableSession ?: session)
                         }
                     }
-                    is AuthAppState.MfaRequired -> mutableState.value = AuthShellUiState.Mfa(result.session, result.factor)
-                    is AuthAppState.Unconfigured -> mutableState.value = AuthShellUiState.Unconfigured(
+                    is AuthAppState.MfaRequired -> publishedAuthState = AuthShellUiState.Mfa(result.session, result.factor)
+                    is AuthAppState.Unconfigured -> publishedAuthState = AuthShellUiState.Unconfigured(
                         "Η έκδοση της εφαρμογής δεν έχει έγκυρη public client configuration.",
                     )
                     is AuthAppState.Locked -> {
                         val locked = lockedState(result.session)
-                        if (stillCurrent()) mutableState.value = locked
+                        if (stillCurrent()) publishedAuthState = locked
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -673,16 +717,16 @@ class AuthShellViewModel(
                 if (!stillCurrent()) return@launch
                 when (result) {
                     is AuthAppState.Ready -> routeReady(result.session, ::stillCurrent)
-                    AuthAppState.LoginRequired -> mutableState.value = AuthShellUiState.Login(
+                    AuthAppState.LoginRequired -> publishedAuthState = AuthShellUiState.Login(
                         "Η προηγούμενη συνεδρία έληξε. Συνδέσου ξανά.",
                     )
-                    is AuthAppState.MfaRequired -> mutableState.value = AuthShellUiState.Mfa(result.session, result.factor)
-                    is AuthAppState.Unconfigured -> mutableState.value = AuthShellUiState.Unconfigured(
+                    is AuthAppState.MfaRequired -> publishedAuthState = AuthShellUiState.Mfa(result.session, result.factor)
+                    is AuthAppState.Unconfigured -> publishedAuthState = AuthShellUiState.Unconfigured(
                         "Η έκδοση της εφαρμογής δεν έχει έγκυρη public client configuration.",
                     )
                     is AuthAppState.Locked -> {
                         val locked = lockedState(result.session)
-                        if (stillCurrent()) mutableState.value = locked
+                        if (stillCurrent()) publishedAuthState = locked
                     }
                     is AuthAppState.Failure -> {
                         reportAuthFailure(result.failure, "Επαλήθευση συνεδρίας μετά την επανασύνδεση")
@@ -720,10 +764,10 @@ class AuthShellViewModel(
         val pinEnrolled = pinVerifier.isEnrolled()
         if (!stillAuthorized()) return
         if (!pinEnrolled) {
-            mutableState.value = AuthShellUiState.PinEnrollment(session)
+            publishedAuthState = AuthShellUiState.PinEnrollment(session)
         } else if (!appForeground) {
             val locked = lockedState(session)
-            if (stillAuthorized()) mutableState.value = locked
+            if (stillAuthorized()) publishedAuthState = locked
         } else routeSharedReady(session, stillAuthorized)
     }
 
@@ -731,11 +775,11 @@ class AuthShellViewModel(
     // for the exact previously validated bearer. A cold/offline start must reconnect.
     private fun offlineAfterLocalUnlock(session: AuthSession): Boolean {
         if (appForeground && sharedAuthority.publishOfflineDisabled(session)) {
-            mutableState.value = AuthShellUiState.Ready(session, offline = true)
+            publishedAuthState = AuthShellUiState.Ready(session, offline = true)
             return true
         }
         sharedAuthority.clear()
-        mutableState.value = AuthShellUiState.SharedLocked(
+        publishedAuthState = AuthShellUiState.SharedLocked(
             session, message = "Συνδέσου στο διαδίκτυο για έλεγχο του κοινού PIN.",
         )
         return false
@@ -748,23 +792,23 @@ class AuthShellViewModel(
         if (!appForeground || !stillAuthorized()) return
         val checking = AuthShellUiState.SharedLocked(session, busy = true)
         val epoch = authTransitionEpoch
-        mutableState.value = checking
+        publishedAuthState = checking
         sharedAuthority.clear()
         val result = sharedMutex.withLock { sharedLockApi.status(session) }
         if (!stillShared(checking, epoch)) return
         when (result) {
             is SharedAppLockResult.Success -> {
                 if (result.value.enabled) {
-                    mutableState.value = checking.copy(
+                    publishedAuthState = checking.copy(
                         busy = false, requiresPin = true,
                         retryAfterMillis = result.value.retryAfterMs,
                     )
                 } else {
                     sharedAuthority.publishDisabled(session)
-                    mutableState.value = AuthShellUiState.Ready(session)
+                    publishedAuthState = AuthShellUiState.Ready(session)
                 }
             }
-            is SharedAppLockResult.Failure -> mutableState.value = checking.copy(
+            is SharedAppLockResult.Failure -> publishedAuthState = checking.copy(
                 busy = false, message = sharedFailureMessage(result.kind),
             )
         }
@@ -775,25 +819,25 @@ class AuthShellViewModel(
         if (!appForeground || current.busy) return
         val checking = current.copy(busy = true, message = null)
         val epoch = authTransitionEpoch
-        mutableState.value = checking
+        publishedAuthState = checking
         sharedJob = viewModelScope.launch {
             try {
                 when (val auth = coordinator.afterLocalUnlock(current.session)) {
                     is AuthAppState.Ready -> routeSharedReady(auth.session) { stillShared(checking, epoch) }
                     AuthAppState.LoginRequired -> if (stillShared(checking, epoch)) {
-                        mutableState.value = AuthShellUiState.Login("Η προηγούμενη συνεδρία έληξε. Συνδέσου ξανά.")
+                        publishedAuthState = AuthShellUiState.Login("Η προηγούμενη συνεδρία έληξε. Συνδέσου ξανά.")
                     }
                     is AuthAppState.MfaRequired -> if (stillShared(checking, epoch)) {
-                        mutableState.value = AuthShellUiState.Mfa(auth.session, auth.factor)
+                        publishedAuthState = AuthShellUiState.Mfa(auth.session, auth.factor)
                     }
                     else -> if (stillShared(checking, epoch)) {
-                        mutableState.value = checking.copy(busy = false, message = "Δεν ήταν δυνατός ο έλεγχος συνεδρίας.")
+                        publishedAuthState = checking.copy(busy = false, message = "Δεν ήταν δυνατός ο έλεγχος συνεδρίας.")
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (stillShared(checking, epoch)) mutableState.value = checking.copy(
+                if (stillShared(checking, epoch)) publishedAuthState = checking.copy(
                     busy = false, message = "Δεν ήταν δυνατός ο έλεγχος συνεδρίας.",
                 )
             }
@@ -810,7 +854,7 @@ class AuthShellViewModel(
         pin.fill('\u0000')
         val checking = current.copy(busy = true, message = null)
         val epoch = authTransitionEpoch
-        mutableState.value = checking
+        publishedAuthState = checking
         sharedJob = viewModelScope.launch {
             try {
                 val verified = sharedMutex.withLock {
@@ -823,15 +867,15 @@ class AuthShellViewModel(
                     is SharedAppLockResult.Success -> when (val value = result.value) {
                         is SharedAppLockVerification.Verified -> {
                             if (sharedAuthority.publishVerified(current.session, value, verified.second)) {
-                                mutableState.value = AuthShellUiState.Ready(current.session)
+                                publishedAuthState = AuthShellUiState.Ready(current.session)
                                 watchSharedLease(current.session)
                             } else {
-                                mutableState.value = checking.copy(busy = false, message = "Απαιτείται νέο ξεκλείδωμα.")
+                                publishedAuthState = checking.copy(busy = false, message = "Απαιτείται νέο ξεκλείδωμα.")
                             }
                         }
                         is SharedAppLockVerification.Rejected -> {
                             val reason = value.reason
-                            mutableState.value = checking.copy(
+                            publishedAuthState = checking.copy(
                                 busy = false, requiresPin = value.status.enabled,
                                 retryAfterMillis = value.status.retryAfterMs,
                                 message = when (reason) {
@@ -842,7 +886,7 @@ class AuthShellViewModel(
                             )
                         }
                     }
-                    is SharedAppLockResult.Failure -> mutableState.value = checking.copy(
+                    is SharedAppLockResult.Failure -> publishedAuthState = checking.copy(
                         busy = false, message = sharedFailureMessage(result.kind),
                     )
                 }
@@ -864,7 +908,7 @@ class AuthShellViewModel(
         password.fill('\u0000'); code.fill('\u0000'); newPin.fill('\u0000')
         val checking = current.copy(busy = true, message = null)
         val epoch = authTransitionEpoch
-        mutableState.value = checking
+        publishedAuthState = checking
         sharedJob = viewModelScope.launch {
             try {
                 val result = sharedMutex.withLock {
@@ -874,7 +918,7 @@ class AuthShellViewModel(
                 if (!stillShared(checking, epoch)) return@launch
                 // Recovery revokes server tickets; it is never an unlock.
                 sharedAuthority.clear()
-                mutableState.value = when (result) {
+                publishedAuthState = when (result) {
                     is SharedAppLockResult.Success -> checking.copy(
                         busy = false, retryAfterMillis = 0L,
                         message = "Το κοινό PIN άλλαξε. Ξεκλείδωσε με το νέο PIN.",
@@ -919,7 +963,7 @@ class AuthShellViewModel(
     private fun lockAfterSharedLoss(session: AuthSession) {
         if ((mutableState.value as? AuthShellUiState.Ready)?.session != session) return
         invalidateOfflineRevalidation()
-        mutableState.value = AuthShellUiState.SharedLocked(
+        publishedAuthState = AuthShellUiState.SharedLocked(
             session, message = "Απαιτείται νέος έλεγχος του κοινού PIN.",
         )
     }
