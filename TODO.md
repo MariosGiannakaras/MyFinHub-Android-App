@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Verify access/visual PR exact head Android CI and both full emulator shards, obtain and inspect three official candidate renders, preserve 110 unchanged references and all 29 public mirrors, adopt only verified new PNGs; rerun all six gates on final immutable head and merge only if green and stable base/clean reviews.
+- [ ] Verify #572 final exact head with all six mandatory gates after adopting the three reviewed official references; merge only if green and stable base/clean reviews.
 - [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569, #570, #571 and follow-on accessibility fixes and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Verify access/visual PR exact head Android CI and both full emulator shards, obtain and inspect three official candidate renders, preserve 110 unchanged references and all 29 public mirrors, adopt only verified new PNGs; rerun all six gates on final immutable head and merge only if green and stable base/clean reviews. Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569, #570, #571 and follow-on accessibility fixes and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
+Next: Verify #572 final exact head with all six mandatory gates after adopting the three reviewed official references; merge only if green and stable base/clean reviews. Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569, #570, #571 and follow-on accessibility fixes and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress
