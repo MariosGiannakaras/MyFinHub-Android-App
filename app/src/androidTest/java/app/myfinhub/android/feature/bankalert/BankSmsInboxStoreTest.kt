@@ -70,12 +70,12 @@ class BankSmsInboxStoreTest {
         val store = BankSmsInboxStore(context, directory)
         fun rows() = MatrixCursor(arrayOf("address", "date_sent", "date", "body")).apply {
             // Deliberately distinct sent/received times, as on a real device.
-            addRow(arrayOf("Piraeus", 100L, 150L, message))
-            addRow(arrayOf("PIRAEUS", 101L, 151L, message))
-            addRow(arrayOf("Other", 102L, 152L, message))
-            addRow(arrayOf("Piraeus", 103L, 9L, message))
-            addRow(arrayOf("Piraeus", 0L, 153L, message))
-            addRow(arrayOf("Piraeus", 104L, 154L, "PIRAEUS OTP 123456"))
+            addRow(arrayOf<Any>("Piraeus", 100L, 150L, message))
+            addRow(arrayOf<Any>("PIRAEUS", 101L, 151L, message))
+            addRow(arrayOf<Any>("Other", 102L, 152L, message))
+            addRow(arrayOf<Any>("Piraeus", 103L, 9L, message))
+            addRow(arrayOf<Any>("Piraeus", 0L, 153L, message))
+            addRow(arrayOf<Any>("Piraeus", 104L, 154L, "PIRAEUS OTP 123456"))
         }
         try {
             store.disable()
@@ -129,15 +129,15 @@ class BankSmsInboxStoreTest {
             assertTrue(store.enableRecovery(owner))
             val consent = requireNotNull(store.recoveryConsent(owner))
             val cursor = MatrixCursor(arrayOf("address", "date_sent", "date", "body")).apply {
-                repeat(BANK_SMS_MAX_SCAN + 1) { addRow(arrayOf("Piraeus", 100L, 150L, "OTP")) }
+                repeat(BANK_SMS_MAX_SCAN + 1) { addRow(arrayOf<Any>("Piraeus", 100L, 150L, "OTP")) }
             }
             val result = cursor.use { scanBankSmsRows(it, owner, store, consent, 1, 200) { true } }
             assertTrue(result.limited)
             assertEquals(BANK_SMS_MAX_SCAN, result.unsupported)
             assertTrue(store.list(owner).isEmpty())
             val two = MatrixCursor(arrayOf("address", "date_sent", "date", "body")).apply {
-                addRow(arrayOf("Piraeus", 101L, 150L, message))
-                addRow(arrayOf("Piraeus", 102L, 150L, message))
+                addRow(arrayOf<Any>("Piraeus", 101L, 150L, message))
+                addRow(arrayOf<Any>("Piraeus", 102L, 150L, message))
             }
             var checks = 0
             val revoked = two.use { scanBankSmsRows(it, owner, store, consent, 1, 200) {
