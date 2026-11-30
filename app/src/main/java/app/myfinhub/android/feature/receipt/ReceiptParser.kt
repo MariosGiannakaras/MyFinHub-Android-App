@@ -44,7 +44,7 @@ private val excludedWords = listOf(
 private val merchantNoise = listOf("αποδειξη", "λιανικης", "receipt", "ευχαριστ", "thank you", "τηλ", "tel", "αφμ", "vat", "δ.ο.υ", "ημερομηνια", "date", "ωρα", "time")
 private val foreignCurrency = Regex("""(?i)(?<!\p{L})(USD|GBP|CAD|AUD|CHF|JPY|TRY|BGN|PLN|RON|SEK|NOK|DKK|CZK|HUF|RSD|AED|CNY|INR|RUB)(?!\p{L})|[$£¥₹₽₺]""")
 private val euroCurrency = Regex("""(?iu)€|(?<!\p{L})EUR(?!\p{L})|ΕΥΡ[ΩΏ]""")
-private val moneyToken = Regex("""(?<![\d.,-])(?:\d{1,3}(?:[. ,]\d{3})+|\d+)[,.]\d{2}(?![\d.,])""")
+private val moneyToken = Regex("""(?<![\d.,])(?:\d{1,3}(?:[. ,]\d{3})+|\d+)[,.]\d{2}(?![\d.,])""")
 private val receiptDate = Regex("""(?<!\d)([0-3]?\d)[./-]([01]?\d)[./-](\d{4}|\d{2})(?!\d)""")
 
 private fun String.foldReceipt(): String =
@@ -69,6 +69,15 @@ private fun tokenCents(token: String): Long? {
     return receiptReviewedCents(whole.replace(Regex("""[., ]"""), "") + "." + fraction)
 }
 
+private fun validMoneyMatch(line: String, match: MatchResult): Long? {
+    val before = line.substring(0, match.range.first).replace(euroCurrency, "").trimEnd().lastOrNull()
+    val after = line.substring(match.range.last + 1).replace(euroCurrency, "").trimStart().firstOrNull()
+    fun fragment(c: Char?) = c != null && (c.isDigit() || c == '+' || c == '−' ||
+        Character.getType(c) == Character.DASH_PUNCTUATION.toInt())
+    if (fragment(before) || fragment(after)) return null
+    return tokenCents(match.value)
+}
+
 private fun parseDate(text: String): LocalDate? = receiptDate.find(text)?.let { match ->
     val (d, m, rawYear) = match.destructured
     val year = rawYear.toInt().let { if (it < 100) 2000 + it else it }
@@ -87,22 +96,30 @@ internal fun parseReceiptText(rawText: String): ReceiptProposal {
         else -> ReceiptCurrency.UNKNOWN
     }
     val dates = lines.mapNotNull(::parseDate).distinct()
+    var invalidTotal = false
     val candidates = lines.mapIndexedNotNull { index, line ->
         val folded = line.foldReceipt()
         // Only explicit totals: never choose the largest item, cash tender or VAT.
         if (totalWords.none { folded.contains(it.foldReceipt()) } ||
             excludedWords.any { folded.contains(it.foldReceipt()) } ||
             folded.contains("επιμερουσ")) return@mapIndexedNotNull null
-        val tokens = moneyToken.findAll(line).mapNotNull { tokenCents(it.value) }.toList()
+        val matches = moneyToken.findAll(line).toList()
         val next = lines.getOrNull(index + 1)?.let { nextLine ->
             // Common wrapped total, only on a standalone numeric currency line.
             if (nextLine.replace(euroCurrency, "").trim().matches(moneyToken))
-                tokenCents(moneyToken.find(nextLine)?.value.orEmpty()) else null
+                moneyToken.find(nextLine)?.let { validMoneyMatch(nextLine, it) } else null
         }
-        (tokens.singleOrNull() ?: next?.takeIf { tokens.isEmpty() })?.let { index to it }
+        val amount = if (matches.isEmpty() && line.none(Char::isDigit)) next
+            else matches.singleOrNull()?.let { validMoneyMatch(line, it) }
+        if (amount == null && (line.any(Char::isDigit) ||
+                lines.getOrNull(index + 1)?.let {
+                    val content = it.replace(euroCurrency, "").trim()
+                    content.any(Char::isDigit) && content.none(Char::isLetter)
+                } == true)) invalidTotal = true
+        amount?.let { index to it }
     }
     val distinctTotals = candidates.map { it.second }.distinct()
-    val total = distinctTotals.singleOrNull()
+    val total = distinctTotals.singleOrNull().takeUnless { invalidTotal }
     val firstTotal = candidates.firstOrNull()?.first ?: lines.size
     val merchant = lines.take(8).firstOrNull { line ->
         val key = line.foldReceipt()
@@ -121,11 +138,11 @@ internal fun parseReceiptText(rawText: String): ReceiptProposal {
         val label = line.substring(0, match.range.first).trim().take(90)
         val remainder = line.substring(match.range.last + 1).replace(euroCurrency, "").trim()
         if (label.count(Char::isLetter) < 2 || remainder.isNotBlank()) return@mapNotNull null
-        val cents = tokenCents(match.value) ?: return@mapNotNull null
+        val cents = validMoneyMatch(line, match) ?: return@mapNotNull null
         ReceiptLine(label, cents)
     }
     return ReceiptProposal(merchant, dates.singleOrNull(), total, currency, items.take(40),
-        ocrAmbiguous = dates.size > 1 || distinctTotals.size > 1)
+        ocrAmbiguous = dates.size > 1 || distinctTotals.size > 1 || invalidTotal)
 }
 
 internal fun reviewedReceiptSplit(

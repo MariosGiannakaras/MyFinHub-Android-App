@@ -5,7 +5,8 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Run independent actual signed APK audit and required exact-head gates; merge only on green. Owner physical update to rc28, Settings bank SMS opt-in, check receive and notification status, optionally enable separate recent-message recovery, test genuine bank alert with normally closed app and pending review after reopening. No stable promotion, production finance test writes, global PIN activation or Play Protect bypass.
+- [ ] Verify PR #569 final immutable head all required Android CI, Project Tracking, screenshot regression and both complete representative API35 instrumentation shards/aggregate. Merge only on green and unchanged base/clean reviews.
+- [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569 fixes and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 ## Completed foundations
 
@@ -72,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Run independent actual signed APK audit and required exact-head gates; merge only on green. Owner physical update to rc28, Settings bank SMS opt-in, check receive and notification status, optionally enable separate recent-message recovery, test genuine bank alert with normally closed app and pending review after reopening. No stable promotion, production finance test writes, global PIN activation or Play Protect bypass.
+Next: Verify PR #569 final immutable head all required Android CI, Project Tracking, screenshot regression and both complete representative API35 instrumentation shards/aggregate. Merge only on green and unchanged base/clean reviews. Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569 fixes and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress

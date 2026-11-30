@@ -38,6 +38,8 @@ import app.myfinhub.android.BuildConfig
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.myfinhub.android.feature.utilities.amountVisibilityText
+import app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,7 @@ internal fun BankSmsInboxDialog(
     scanning: Boolean = false,
     onCheckNow: () -> Unit = {},
 ) {
+    val amountsVisible = rememberAmountVisibilityPreference()
     val activityContext = LocalContext.current
     val context = activityContext.applicationContext
     val scope = rememberCoroutineScope()
@@ -218,7 +221,7 @@ internal fun BankSmsInboxDialog(
                     val recorded = row.eventId in existingEventIds
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(names[merchantAliasKey(row.merchant)] ?: row.merchant, style = MaterialTheme.typography.titleSmall)
-                        Text("${row.date} ${row.time} · ${BigDecimal.valueOf(row.cents, 2).toPlainString()} €")
+                        Text("${row.date} ${row.time} · " + amountVisibilityText("${BigDecimal.valueOf(row.cents, 2).toPlainString()} €", amountsVisible))
                         if (row.lastFour.isNotEmpty()) Text("Πιστωτική • ${row.lastFour}") else Text("Αγορά με κάρτα")
                         if (recorded) Text("Έχει ήδη καταχωριστεί ή περιμένει συγχρονισμό.")
                         else Row {

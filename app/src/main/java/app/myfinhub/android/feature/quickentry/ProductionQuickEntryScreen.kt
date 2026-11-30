@@ -232,7 +232,14 @@ fun ProductionQuickEntryScreen(
                 ) { Text("Εισαγωγή απόδειξης / SMS") }
             }
             Text("Τύπος", style = MaterialTheme.typography.labelLarge)
-            if (state.kind in FastKinds) {
+            if (state.bankAlertDraft) {
+                Text(state.kind.label, modifier = Modifier.testTag("quick_entry_bank_fixed_kind"))
+                Text(
+                    "Ο τύπος προέρχεται από το SMS. Για άλλη κίνηση, απόρριψε την καταχώριση και ξεκίνησε νέα.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (state.kind in FastKinds) {
                 val quickKindChip: @Composable (QuickEntryKind, Modifier) -> Unit = { kind, modifier ->
                     FilterChip(
                         selected = state.kind == kind,
@@ -604,7 +611,7 @@ fun ProductionQuickEntryScreen(
         }
     }
 
-    if (advancedMenuOpen) {
+    if (advancedMenuOpen && !state.bankAlertDraft) {
         AdvancedKindSheet(
             selectedKind = state.kind,
             onDismiss = { advancedMenuOpen = false },
