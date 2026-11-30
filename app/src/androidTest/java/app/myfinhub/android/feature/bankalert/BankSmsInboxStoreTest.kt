@@ -3,9 +3,19 @@ package app.myfinhub.android.feature.bankalert
 import android.database.MatrixCursor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.myfinhub.android.core.security.AndroidKeystoreCipher
+import app.myfinhub.android.core.security.EncryptedPayload
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -149,4 +159,121 @@ class BankSmsInboxStoreTest {
         } finally { store.disable(); directory.deleteRecursively() }
     }
 
+    @Test fun pendingFingerprintsSurviveReplayHistoryEvictionAndResolution() {
+        exerciseHistoryEviction(legacy = false)
+    }
+
+    @Test fun upgradingLegacyQueuePreservesKnownPendingReplayHistory() {
+        exerciseHistoryEviction(legacy = true)
+    }
+
+    @Test fun invalidPendingFingerprintCannotReplaceOrAdmitIntoCorruptQueue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "synthetic-corrupt-pin-${UUID.randomUUID()}"
+        val directory = File(context.noBackupFilesDir, "inbox-corrupt-pin-test-${UUID.randomUUID()}")
+        val store = BankSmsInboxStore(context, directory)
+        try {
+            store.disable()
+            assertTrue(store.enable(owner))
+            val consent = requireNotNull(store.captureConsent())
+            assertEquals(BankSmsAdmission.ADDED, store.admit(consent, "Piraeus", 100, message))
+            rewriteSyntheticEnvelope(directory) { envelope ->
+                JsonObject(envelope.toMutableMap().apply {
+                    // A valid-shaped fingerprint bound to a nonexistent pending ID.
+                    put("pendingFingerprints", JsonObject(mapOf(
+                        UUID.randomUUID().toString() to JsonPrimitive("a".repeat(64)),
+                    )))
+                })
+            }
+            val file = directory.listFiles().orEmpty().single { it.extension == "bin" }
+            val corrupt = file.readBytes()
+            val reopened = BankSmsInboxStore(context, directory)
+            assertTrue(runCatching { reopened.list(owner) }.isFailure)
+            assertTrue(runCatching { reopened.enable(owner) }.isFailure)
+            assertTrue(runCatching { reopened.admit(consent, "Piraeus", 101, message) }.isFailure)
+            assertArrayEquals(corrupt, file.readBytes())
+        } finally { store.disable(); directory.deleteRecursively() }
+    }
+
+    private fun exerciseHistoryEviction(legacy: Boolean) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "synthetic-eviction-${UUID.randomUUID()}"
+        val directory = File(context.noBackupFilesDir, "inbox-eviction-test-${UUID.randomUUID()}")
+        val store = BankSmsInboxStore(context, directory)
+        try {
+            store.disable()
+            assertTrue(store.enable(owner))
+            assertTrue(store.enableRecovery(owner))
+            val consent = requireNotNull(store.recoveryConsent(owner))
+            assertEquals(BankSmsAdmission.ADDED, store.admit(consent, "Piraeus", 100, message))
+            assertEquals(BankSmsAdmission.ADDED, store.receiveRecovered(owner, consent, "Piraeus", 101, message))
+            val originals = store.list(owner)
+            assertEquals(2, originals.size)
+
+            // Seed 1022 already-resolved synthetic history entries. The next two
+            // actual admissions must naturally evict the oldest two seen hashes.
+            var originalHashes = emptyList<String>()
+            rewriteSyntheticEnvelope(directory) { envelope ->
+                originalHashes = envelope.getValue("seen").jsonArray.map { it.jsonPrimitive.content }
+                assertEquals(2, originalHashes.size)
+                val filler = (1..1022).map { it.toString(16).padStart(64, '0') }
+                assertTrue(originalHashes.none { it in filler })
+                JsonObject(envelope.toMutableMap().apply {
+                    put("seen", JsonArray((originalHashes + filler).map { JsonPrimitive(it) }))
+                    if (legacy) {
+                        remove("pendingFingerprints")
+                        remove("legacyPendingSeen")
+                    }
+                })
+            }
+            val reopened = BankSmsInboxStore(context, directory)
+            assertEquals(BankSmsAdmission.ADDED, reopened.admit(consent, "Piraeus", 102, message))
+            assertEquals(BankSmsAdmission.ADDED, reopened.receiveRecovered(owner, consent, "Piraeus", 103, message))
+            rewriteSyntheticEnvelope(directory) { envelope ->
+                val history = envelope.getValue("seen").jsonArray.map { it.jsonPrimitive.content }
+                assertEquals(1024, history.size)
+                assertTrue(originalHashes.none { it in history })
+                if (legacy) assertTrue(originalHashes.all { original ->
+                    envelope.getValue("legacyPendingSeen").jsonArray.any { it.jsonPrimitive.content == original }
+                })
+                envelope
+            }
+
+            val afterEviction = BankSmsInboxStore(context, directory)
+            assertEquals(BankSmsAdmission.DUPLICATE, afterEviction.admit(consent, "Piraeus", 100, message))
+            assertEquals(BankSmsAdmission.DUPLICATE, afterEviction.receiveRecovered(owner, consent, "Piraeus", 101, message))
+            assertEquals(4, afterEviction.list(owner).size)
+            assertEquals(originals, afterEviction.list(owner).takeLast(2))
+            afterEviction.discard(owner, originals.first().id)
+            afterEviction.reconcileConfirmed(owner, setOf(originals.last().eventId))
+            assertEquals(2, afterEviction.list(owner).size)
+            // Resolving a pinned row must not make it immediately admissible again.
+            assertEquals(BankSmsAdmission.DUPLICATE, afterEviction.admit(consent, "Piraeus", 100, message))
+            assertEquals(BankSmsAdmission.DUPLICATE, afterEviction.receiveRecovered(owner, consent, "Piraeus", 101, message))
+            if (legacy) {
+                assertEquals(BankSmsAdmission.ADDED, afterEviction.admit(consent, "Piraeus", 104, message))
+                rewriteSyntheticEnvelope(directory) { envelope ->
+                    assertEquals(1023, envelope.getValue("legacyPendingSeen").jsonArray.size)
+                    envelope
+                }
+            }
+        } finally { store.disable(); directory.deleteRecursively() }
+    }
+
+    /** Test-only encrypted storage fixture; no real inbox or owner data is read. */
+    private fun rewriteSyntheticEnvelope(directory: File, transform: (JsonObject) -> JsonObject) {
+        val file = directory.listFiles().orEmpty().single { it.extension == "bin" }
+        val cipher = AndroidKeystoreCipher("myfinhub_bank_sms_inbox_v1")
+        val raw = ByteBuffer.wrap(file.readBytes())
+        assertEquals(12, raw.int)
+        val iv = ByteArray(12).also { raw.get(it) }
+        val encrypted = ByteArray(raw.remaining()).also { raw.get(it) }
+        val plaintext = cipher.decrypt(EncryptedPayload(iv, encrypted))
+        val decoded = try { Json.parseToJsonElement(plaintext.toString(Charsets.UTF_8)).jsonObject }
+            finally { plaintext.fill(0) }
+        val updated = transform(decoded).toString().toByteArray(Charsets.UTF_8)
+        val payload = try { cipher.encrypt(updated) } finally { updated.fill(0) }
+        file.writeBytes(ByteBuffer.allocate(4 + payload.initializationVector.size + payload.ciphertext.size)
+            .putInt(payload.initializationVector.size).put(payload.initializationVector).put(payload.ciphertext).array())
+    }
 }
