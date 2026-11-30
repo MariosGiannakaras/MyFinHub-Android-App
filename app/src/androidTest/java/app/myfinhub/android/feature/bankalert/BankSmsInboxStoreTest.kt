@@ -8,6 +8,10 @@ import app.myfinhub.android.core.security.EncryptedPayload
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -30,6 +34,187 @@ class BankSmsInboxStoreTest {
         ΑΠΟ: SYNTHETIC SMS STORE
         ΧΩΡΑ: ΕΛΛΑΔΑ
     """.trimIndent()
+
+
+    @Test fun genericNotificationTracksCurrentConsentAndDurablePendingQueue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "synthetic-notice-${UUID.randomUUID()}"
+        val other = "other-notice-${UUID.randomUUID()}"
+        val directory = File(context.noBackupFilesDir, "inbox-notice-test-${UUID.randomUUID()}")
+        val gateway = RecordingBankNotification()
+        val store = BankSmsInboxStore(context, directory, notificationGateway = gateway)
+        val worker = BankSmsInboxStore(context, directory, notificationGateway = gateway)
+        try {
+            store.disable()
+            assertTrue(store.enable(owner))
+            val consent = requireNotNull(store.captureConsent())
+            store.publishPendingNotification(consent)
+            assertFalse(gateway.visible)
+            assertEquals(0, gateway.posts)
+            assertEquals(BankSmsAdmission.ADDED, worker.admit(consent, "Piraeus", 100, message))
+            worker.publishPendingNotification(consent)
+            assertTrue(gateway.visible)
+            assertEquals(1, gateway.posts)
+            assertEquals(BankSmsAdmission.ADDED, worker.admit(consent, "Piraeus", 101, message))
+            val rows = store.list(owner)
+            store.discard(owner, rows.first().id)
+            assertTrue(gateway.visible) // a different pending row remains
+            store.reconcileConfirmed(owner, setOf(rows.last().eventId))
+            assertFalse(gateway.visible)
+            worker.publishPendingNotification(consent)
+            assertEquals(1, gateway.posts) // delayed publication cannot resurrect an empty queue
+
+            assertTrue(store.enableRecovery(owner))
+            val recovery = requireNotNull(store.recoveryConsent(owner))
+            assertEquals(BankSmsAdmission.ADDED, worker.receiveRecovered(owner, recovery, "Piraeus", 102, message))
+            store.disableRecovery(owner)
+            worker.publishPendingNotification(recovery)
+            assertFalse(gateway.visible) // a delayed recovery cannot post after its own consent is revoked
+            val receiveOnly = requireNotNull(store.captureConsent())
+            worker.publishPendingNotification(receiveOnly)
+            assertTrue(gateway.visible)
+            store.disable()
+            assertFalse(gateway.visible)
+            worker.publishPendingNotification(receiveOnly)
+            assertFalse(gateway.visible)
+            assertTrue(store.enable(owner))
+            val fresh = requireNotNull(store.captureConsent())
+            assertNotEquals(receiveOnly, fresh)
+            worker.publishPendingNotification(receiveOnly)
+            assertFalse(gateway.visible)
+            worker.publishPendingNotification(fresh)
+            assertTrue(gateway.visible)
+            assertTrue(store.enable(other)) // replacement without relying on a separate auth effect
+            assertFalse(gateway.visible)
+            worker.publishPendingNotification(fresh)
+            assertFalse(gateway.visible)
+            val otherConsent = requireNotNull(store.captureConsent())
+            assertEquals(BankSmsAdmission.ADDED, worker.admit(otherConsent, "Piraeus", 103, message))
+            worker.publishPendingNotification(otherConsent)
+            assertTrue(gateway.visible)
+            store.discard(owner, store.list(owner).single().id) // inactive owner must not cancel another owner's alert
+            assertTrue(gateway.visible)
+            store.reconcileOwner(null)
+            assertFalse(gateway.visible)
+            worker.publishPendingNotification(otherConsent)
+            assertFalse(gateway.visible)
+        } finally { store.disable(); directory.deleteRecursively() }
+    }
+
+    @Test fun notificationPublicationAndConsentRevocationAreOrderedAcrossStoreInstances() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "synthetic-notice-race-${UUID.randomUUID()}"
+        val directory = File(context.noBackupFilesDir, "inbox-notice-race-test-${UUID.randomUUID()}")
+        val enteredPost = CountDownLatch(1)
+        val finishPost = CountDownLatch(1)
+        val gateway = RecordingBankNotification {
+            enteredPost.countDown()
+            check(finishPost.await(5, TimeUnit.SECONDS))
+        }
+        val store = BankSmsInboxStore(context, directory, notificationGateway = gateway)
+        val worker = BankSmsInboxStore(context, directory, notificationGateway = gateway)
+        val executor = Executors.newSingleThreadExecutor()
+        var revoker: Thread? = null
+        try {
+            store.disable()
+            assertTrue(store.enable(owner))
+            val consent = requireNotNull(store.captureConsent())
+            assertEquals(BankSmsAdmission.ADDED, worker.admit(consent, "Piraeus", 100, message))
+            val publishing = executor.submit { worker.publishPendingNotification(consent) }
+            assertTrue(enteredPost.await(5, TimeUnit.SECONDS))
+            val revoking = FutureTask<Unit> { store.disable() }
+            val revocationThread = Thread(revoking, "bank-sms-test-revocation")
+            revoker = revocationThread
+            revocationThread.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (revocationThread.state != Thread.State.BLOCKED &&
+                !revoking.isDone && System.nanoTime() < deadline) Thread.sleep(5)
+            // While the gateway is deliberately suspended, revocation must be
+            // blocked at the shared monitor, not allowed to clear ahead of post.
+            assertEquals(Thread.State.BLOCKED, revocationThread.state)
+            assertFalse(revoking.isDone)
+            finishPost.countDown()
+            publishing.get(5, TimeUnit.SECONDS)
+            revoking.get(5, TimeUnit.SECONDS)
+            assertEquals(1, gateway.posts)
+            assertFalse(gateway.visible)
+            assertNull(store.captureConsent())
+            // Conversely, any publication reaching the lock only after revocation is suppressed.
+            worker.publishPendingNotification(consent)
+            assertEquals(1, gateway.posts)
+            assertFalse(gateway.visible)
+        } finally {
+            finishPost.countDown()
+            executor.shutdownNow()
+            revoker?.join(5000)
+            store.disable()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun oldNotificationIsClearedOnlyForTheCurrentEmptyQueue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "synthetic-notice-upgrade-${UUID.randomUUID()}"
+        val other = "other-notice-upgrade-${UUID.randomUUID()}"
+        val directory = File(context.noBackupFilesDir, "inbox-notice-upgrade-test-${UUID.randomUUID()}")
+        val gateway = RecordingBankNotification()
+        val store = BankSmsInboxStore(context, directory, notificationGateway = gateway)
+        try {
+            store.disable()
+            assertTrue(store.enable(owner))
+            // Simulate an existing system notification from a pre-fix installation.
+            gateway.post()
+            store.clearNotificationIfEmpty(other)
+            assertTrue(gateway.visible)
+            store.clearNotificationIfEmpty(owner)
+            assertFalse(gateway.visible)
+            val consent = requireNotNull(store.captureConsent())
+            assertEquals(BankSmsAdmission.ADDED, store.admit(consent, "Piraeus", 100, message))
+            store.publishPendingNotification(consent)
+            store.clearNotificationIfEmpty(owner)
+            assertTrue(gateway.visible)
+        } finally { store.disable(); directory.deleteRecursively() }
+    }
+
+    @Test fun notificationServiceFailureDoesNotRollBackDurableAdmissionsOrRevocation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "synthetic-notice-failure-${UUID.randomUUID()}"
+        val directory = File(context.noBackupFilesDir, "inbox-notice-failure-test-${UUID.randomUUID()}")
+        val gateway = object : BankSmsNotificationGateway {
+            override fun post() { error("synthetic notification service failure") }
+            override fun clear() { error("synthetic notification service failure") }
+        }
+        val store = BankSmsInboxStore(context, directory, notificationGateway = gateway)
+        try {
+            store.disable()
+            assertTrue(store.enable(owner))
+            val consent = requireNotNull(store.captureConsent())
+            assertEquals(BankSmsAdmission.ADDED, store.admit(consent, "Piraeus", 100, message))
+            store.publishPendingNotification(consent)
+            val row = store.list(owner).single()
+            store.discard(owner, row.id)
+            assertTrue(store.list(owner).isEmpty())
+            store.disable()
+            assertNull(store.captureConsent())
+        } finally { store.disable(); directory.deleteRecursively() }
+    }
+
+    private class RecordingBankNotification(
+        private val beforePost: () -> Unit = {},
+    ) : BankSmsNotificationGateway {
+        @Volatile var visible = false
+            private set
+        @Volatile var posts = 0
+            private set
+
+        override fun post() {
+            beforePost()
+            posts++
+            visible = true
+        }
+
+        override fun clear() { visible = false }
+    }
 
     @Test fun receiverAdmissionDedupOwnerIsolationAndConfirmation() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

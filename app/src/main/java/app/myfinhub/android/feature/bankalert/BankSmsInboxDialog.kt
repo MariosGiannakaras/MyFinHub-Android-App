@@ -218,7 +218,7 @@ internal fun BankSmsInboxDialog(
                     if (optedIn) TextButton(onClick = {
                         if (mayEdit()) {
                             // Synchronous consent revocation precedes any further broadcasts.
-                            try { store.disable(); clearBankSmsNotification(context); retry++ }
+                            try { store.disable(); retry++ }
                             catch (_: Exception) { failed = true }
                         }
                     }) { Text("Απενεργοποίηση λήψης") }

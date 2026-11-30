@@ -5,8 +5,8 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Verify new pending replay identity PR exact head all six required gates, including the three encrypted storage migration/eviction/corruption regressions; merge only if green and stable base/clean reviews.
-- [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#572 integrated corrections and pending replay identity fix and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
+- [ ] Verify new SMS notification lifecycle PR exact head all six required gates, including the four synthetic notification lifecycle/concurrency/failure regressions; merge only on green with stable base/clean reviews.
+- [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#573 integrated corrections and notification lifecycle fix and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 ## Completed foundations
 
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Verify new pending replay identity PR exact head all six required gates, including the three encrypted storage migration/eviction/corruption regressions; merge only if green and stable base/clean reviews. Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#572 integrated corrections and pending replay identity fix and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
+Next: Verify new SMS notification lifecycle PR exact head all six required gates, including the four synthetic notification lifecycle/concurrency/failure regressions; merge only on green with stable base/clean reviews. Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#573 integrated corrections and notification lifecycle fix and subsequent final owner acceptance need an explicitly authorized updated artifact. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress

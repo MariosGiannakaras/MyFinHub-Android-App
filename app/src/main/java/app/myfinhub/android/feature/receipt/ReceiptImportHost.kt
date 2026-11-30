@@ -55,7 +55,6 @@ import app.myfinhub.android.feature.bankalert.BankSmsInboxDialog
 import app.myfinhub.android.feature.bankalert.BankSmsScanResult
 import app.myfinhub.android.feature.bankalert.recoverRecentBankSms
 import app.myfinhub.android.feature.bankalert.hasBankSmsReadPermission
-import app.myfinhub.android.feature.bankalert.notifyBankSms
 import app.myfinhub.android.feature.bankalert.BankAlertParser
 import app.myfinhub.android.feature.bankalert.BankMerchantAliasStore
 import app.myfinhub.android.feature.bankalert.BankMerchantAliasesDialog
@@ -255,7 +254,9 @@ internal fun ReceiptImportHost(
             if (mayEdit(owner) && bankSmsInbox.recoveryConsent(owner) == consent) {
                 scanResult = result
                 // Persisted queue and Home badge remain available even without notifications.
-                if (result.added > 0) runCatching { notifyBankSms(context) }
+                if (result.added > 0) withContext(Dispatchers.IO) {
+                    bankSmsInbox.publishPendingNotification(consent)
+                }
             }
         } finally { scanning = false }
     }
@@ -270,11 +271,14 @@ internal fun ReceiptImportHost(
             else -> null
         }
         try {
+            // Revoke mismatched consent synchronously. The bounded encrypted queue
+            // read for upgrade/startup notification cleanup can remain on IO.
             bankSmsInbox.reconcileOwner(owner)
-            if (owner == null || !bankSmsInbox.enabled(owner)) {
-                app.myfinhub.android.feature.bankalert.clearBankSmsNotification(context)
+            if (owner != null) withContext(Dispatchers.IO) {
+                bankSmsInbox.clearNotificationIfEmpty(owner)
             }
-        } catch (_: Exception) { /* Fail closed. */ }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { /* Fail closed. */ }
     }
     LaunchedEffect(bankInboxRequested, readyOwner, request, reviewed) {
         if (bankInboxRequested && readyOwner != null && request == null && reviewed == null && mayEdit(readyOwner)) {
