@@ -1,5 +1,6 @@
 package app.myfinhub.android.feature.money
 
+import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
@@ -11,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -691,4 +693,73 @@ class S6CardSurfaceTest {
         // rendering the secure details must not issue a second onReveal.
         composeRule.runOnIdle { assertEquals(0, loadCalls) }
     }
+    @Test fun backgroundLockRetainsCardProfileDraftButClearsEveryVaultInput() {
+        val unlocked = mutableStateOf(true)
+        var creates = 0
+        var secretWrites = 0
+        composeRule.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                CanonicalCardCreateScreen(
+                    cards = emptyList(),
+                    onCreate = { creates++ },
+                    onSaveCardDetails = { _, pan, expiry, cvv ->
+                        secretWrites++
+                        pan.fill('\u0000'); expiry.fill('\u0000'); cvv.fill('\u0000')
+                    },
+                    onBack = {},
+                )
+            }
+        } }
+        composeRule.onNodeWithText("Όνομα κάρτας").performTextInput("Travel card")
+        composeRule.onNodeWithTag("card_create_pan").performScrollTo().performTextInput("4242424242424242")
+        composeRule.onNodeWithTag("card_create_expiry").performScrollTo().performTextInput("1239")
+        composeRule.onNodeWithTag("card_create_cvv").performScrollTo().performTextInput("123")
+        composeRule.runOnIdle { unlocked.value = false }
+        composeRule.onNodeWithTag("card_create_pan").assertDoesNotExist()
+        composeRule.runOnIdle { unlocked.value = true }
+        composeRule.onNodeWithText("Travel card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Για την ασφάλειά σου, συμπλήρωσε ξανά", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Δημιουργία κάρτας").performScrollTo().performClick()
+        composeRule.onNodeWithText("Ο αριθμός κάρτας πρέπει να έχει ακριβώς 16 ψηφία.").assertIsDisplayed()
+        composeRule.onNodeWithTag("card_create_pan").performScrollTo().performTextInput("4242424242424242")
+        composeRule.onNodeWithText("Δημιουργία κάρτας").performScrollTo().performClick()
+        composeRule.onNodeWithText("Η λήξη πρέπει να είναι μη ληγμένη, σε MM/YY.").assertIsDisplayed()
+        composeRule.onNodeWithTag("card_create_expiry").performScrollTo().performTextInput("1239")
+        composeRule.onNodeWithText("Δημιουργία κάρτας").performScrollTo().performClick()
+        composeRule.onNodeWithText("Το CVV πρέπει να έχει ακριβώς 3 ψηφία.").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(0, creates)
+            assertEquals(0, secretWrites)
+        }
+    }
+
+    @Test fun backgroundLockDoesNotOfferSecondSubmissionOfAnUnconfirmedCard() {
+        val unlocked = mutableStateOf(true)
+        var creates = 0
+        var exits = 0
+        composeRule.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                CanonicalCardCreateScreen(
+                    cards = emptyList(),
+                    onCreate = { creates++ },
+                    onBack = { exits++ },
+                )
+            }
+        } }
+        composeRule.onNodeWithText("Όνομα κάρτας").performTextInput("Travel card")
+        composeRule.onNodeWithTag("card_create_pan").performScrollTo().performTextInput("4242424242424242")
+        composeRule.onNodeWithTag("card_create_expiry").performScrollTo().performTextInput("1239")
+        composeRule.onNodeWithTag("card_create_cvv").performScrollTo().performTextInput("123")
+        composeRule.onNodeWithText("Δημιουργία κάρτας").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(1, creates); unlocked.value = false }
+        composeRule.onNodeWithTag("card_create_pan").assertDoesNotExist()
+        composeRule.runOnIdle { unlocked.value = true }
+        composeRule.onNodeWithText("Έχει ζητηθεί αποθήκευση").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Πίσω").performClick()
+        composeRule.runOnIdle { assertEquals(1, creates); assertEquals(1, exits) }
+    }
+
 }

@@ -789,6 +789,8 @@ internal fun MyFinHubAppContent(
                         onCreate = onCreateCard,
                         onSaveCardDetails = onSaveCardDetails,
                         onBack = { moneyBackStack.removeLastOrNull() },
+                        mutationInFlight = planMutationInFlight,
+                        mutationBlocked = planMutationBlocked,
                     )
                 }
                 entry<AppRoute.CardDetail> { route ->

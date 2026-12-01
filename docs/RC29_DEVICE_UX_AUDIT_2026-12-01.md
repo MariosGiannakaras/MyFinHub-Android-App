@@ -229,3 +229,36 @@ same-scope retention and actual scope reset with unchanged row identities.
 Local compile attempt remains blocked at Gradle distribution download;
 fresh hosted exact-head six-gate validation required. No intentional
 screenshot change or release.
+
+
+#### Background lock continuity — PR #584 merged, follow-up #585
+
+Owner specifically reported that backgrounding the app lost in-progress work.
+PR #584's final head `b1411294083666addb63931ffcbe773fc24c5e49` passed
+all six mandatory checks: Tracking 46649180038, Android CI 46649179934,
+and UI Quality 46649179893 (screenshots, two S24 shards, aggregate).
+Review state clean; merged develop `2e11c1f967ed21c79536b4fcabb68226274fed69`
+has the exact tested tree `fc5729f35123e4aa641d89126758eea85361d7d0`.
+Same-owner product navigation, ledger scope/viewport and unsubmitted Quick
+Entry reproject after local/shared lock; auth and vault stay revoked.
+
+Source audit of secondary editors found ordinary inputs and parent edit
+selections still owned by disposable `remember` slots. #585 restores
+ordinary user inputs in the existing owner-keyed in-memory saveable holder:
+recurring/scheduled, budget period and category/subcategory, loan review,
+card create metadata, card profile/billing/rate, account/counterparty, and
+transaction-rule editor parents. Re-resolve targets against the current
+projection; do not convert an unavailable edit into a new record. The
+scheduled confirmation stores a one-way fingerprint of original source
+fields, and changed sources disable confirmation with explanatory feedback.
+Loan review is disabled while mutations are blocked. Card PAN/expiry/CVV
+remain transient and require re-entry; a stable submitted ID is not a
+second draft, and an unconfirmed request can exit to the card list for
+review when no longer saving. No automatic replay. Seven instrumented
+lifecycle scenarios plus the selected budget-month projection assertion
+cover the highest-risk paths; authored but not locally compiled because
+the Gradle distribution network is unavailable. Hosted final-head checks
+and physical S24 acceptance remain distinct. No new persisted secret or
+canonical-finance snapshot. Android process-death, forecast what-if
+inputs, taxonomy/glyph/device/security editors and external camera/file
+pickers are not claimed covered by this checkpoint.

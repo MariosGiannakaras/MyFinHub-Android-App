@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.myfinhub.android.core.data.CanonicalCounterpartyRow
+import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
 import app.myfinhub.android.designsystem.MyFinHubSectionCard
 import app.myfinhub.android.designsystem.MyFinHubSpacing
 
@@ -39,8 +40,8 @@ fun CanonicalCounterpartyDirectoryPanel(
     mutationBlocked: Boolean,
     onSave: (CanonicalCounterpartyEditRequest) -> Unit,
 ) {
-    var showEditor by remember { mutableStateOf(false) }
-    var editingId by remember { mutableStateOf<String?>(null) }
+    var showEditor by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var count by rememberSaveable { mutableIntStateOf(16) }
     val current = editingId?.let { id -> rows.singleOrNull { it.id == id } }
     MyFinHubSectionCard(modifier = Modifier.fillMaxWidth().testTag("s9_counterparty_directory")) {
@@ -86,7 +87,9 @@ fun CanonicalCounterpartyDirectoryPanel(
             }
         }
     }
-    if (showEditor && (editingId == null || current != null)) {
+    if (showEditor && editingId != null && current == null && !mutationBlocked) {
+        UnavailableEditorTargetDialog { showEditor = false; editingId = null }
+    } else if (showEditor && (editingId == null || current != null)) {
         CanonicalCounterpartyEditDialog(
             initial = current,
             mutationBlocked = mutationBlocked,

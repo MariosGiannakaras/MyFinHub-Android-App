@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -113,21 +114,22 @@ fun CanonicalLoanPaymentDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String, Int, Double?, String?) -> Unit,
     amountsVisible: Boolean? = null,
+    mutationBlocked: Boolean = false,
 ) {
     val revealAmounts = amountsVisible ?: rememberAmountVisibilityPreference()
     val usable = remember(accounts) { eligibleCanonicalLoanPayers(accounts) }
     val savings = usable.filter { it.canonicalKind == "savings" ||
         (it.canonicalKind == "bank" && it.bankAccountCategory == "savings") }
-    var date by remember(loan.id) { mutableStateOf(LocalDate.now().toString()) }
-    var count by remember(loan.id) { mutableStateOf("1") }
-    var amount by remember(loan.id) {
+    var date by rememberSaveable(loan.id) { mutableStateOf(LocalDate.now().toString()) }
+    var count by rememberSaveable(loan.id) { mutableStateOf("1") }
+    var amount by rememberSaveable(loan.id) {
         // An invalid imported loan must not prefill a plausible repayment
         // from NaN/Infinity, even though the guarded confirm remains disabled.
         mutableStateOf(min(loan.remaining, loan.monthlyPayment).let { candidate ->
             if (exactLoanPreviewCents(candidate) == null) "" else candidate.toString()
         })
     }
-    var source by remember(loan.id) {
+    var source by rememberSaveable(loan.id) {
         // Respect a valid explicitly configured payer only; never silently
         // redirect an orphaned or missing default to the first other account.
         mutableStateOf(loan.defaultAccountId.takeIf { id ->
@@ -135,7 +137,7 @@ fun CanonicalLoanPaymentDialog(
         }.orEmpty())
     }
     // Internal transfers always need an explicit savings destination choice.
-    var saving by remember(loan.id) { mutableStateOf("") }
+    var saving by rememberSaveable(loan.id) { mutableStateOf("") }
     val review = canonicalLoanPaymentPreview(loan,accounts,date,source,count,amount,saving)
 
     AlertDialog(
@@ -237,9 +239,10 @@ fun CanonicalLoanPaymentDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = review != null,
+                enabled = !mutationBlocked && review != null,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("loan_payment_confirm"),
                 onClick = {
+                    if (mutationBlocked) return@TextButton
                     // Re-read the current source/target and debt on tap, not
                     // merely the previous preview captured by composition.
                     canonicalLoanPaymentPreview(

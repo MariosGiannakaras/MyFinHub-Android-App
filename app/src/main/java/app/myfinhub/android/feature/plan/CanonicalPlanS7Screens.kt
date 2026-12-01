@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
 import app.myfinhub.android.designsystem.FinanceTone
 import app.myfinhub.android.designsystem.MyFinHubActionCard
 import app.myfinhub.android.designsystem.MyFinHubAmountText
@@ -1084,11 +1085,13 @@ fun CanonicalBudget2026Screen(
     var visibleBudgetCommitmentLimit by rememberSaveable(state.budgetSelectedMonthIso) {
         mutableStateOf(24)
     }
-    var creatingCategoryBudget by remember { mutableStateOf(false) }
-    var editingCategoryBudget by remember { mutableStateOf<CategoryBudget?>(null) }
+    var creatingCategoryBudget by rememberSaveable(state.budgetSelectedMonthIso) { mutableStateOf(false) }
+    var editingCategoryBudgetId by rememberSaveable(state.budgetSelectedMonthIso) { mutableStateOf<String?>(null) }
+    val editingCategoryBudget = editingCategoryBudgetId?.let { id -> state.categoryBudgets.singleOrNull { it.id == id } }
     var deletingCategoryBudget by remember { mutableStateOf<CategoryBudget?>(null) }
-    var creatingSubcategoryBudget by remember { mutableStateOf(false) }
-    var editingSubcategoryBudget by remember { mutableStateOf<CategoryBudget?>(null) }
+    var creatingSubcategoryBudget by rememberSaveable(state.budgetSelectedMonthIso) { mutableStateOf(false) }
+    var editingSubcategoryBudgetId by rememberSaveable(state.budgetSelectedMonthIso) { mutableStateOf<String?>(null) }
+    val editingSubcategoryBudget = editingSubcategoryBudgetId?.let { id -> state.subcategoryBudgets.singleOrNull { it.id == id } }
     var deletingSubcategoryBudget by remember { mutableStateOf<CategoryBudget?>(null) }
     var deletingOverallBudget by rememberSaveable { mutableStateOf(false) }
     var selectBudgetMonthOpen by rememberSaveable { mutableStateOf(false) }
@@ -1562,7 +1565,7 @@ fun CanonicalBudget2026Screen(
                                 state.categoryBudgets.count { it.id == budget.id } == 1
                             BudgetRowActions(
                                 enabled = categoryBudgetWritable,
-                                onEdit = { editingCategoryBudget = budget },
+                                onEdit = { editingCategoryBudgetId = budget.id },
                                 onDelete = { deletingCategoryBudget = budget },
                                 editTag = "s7_category_budget_edit_" + budget.id,
                                 deleteTag = "s7_category_budget_delete_" + budget.id,
@@ -1710,7 +1713,7 @@ fun CanonicalBudget2026Screen(
                                 state.subcategoryBudgets.count { it.id == budget.id } == 1
                             BudgetRowActions(
                                 enabled = subcategoryBudgetWritable,
-                                onEdit = { editingSubcategoryBudget = budget },
+                                onEdit = { editingSubcategoryBudgetId = budget.id },
                                 onDelete = { deletingSubcategoryBudget = budget },
                                 editTag = "s7_subcategory_budget_edit_$index",
                                 deleteTag = "s7_subcategory_budget_delete_$index",
@@ -1869,7 +1872,10 @@ fun CanonicalBudget2026Screen(
             },
         )
     }
-    if (creatingSubcategoryBudget || editingSubcategoryBudget != null) {
+    if (editingSubcategoryBudgetId != null && editingSubcategoryBudget == null &&
+        !mutationInFlight && !mutationBlocked) {
+        UnavailableEditorTargetDialog { editingSubcategoryBudgetId = null; creatingSubcategoryBudget = false }
+    } else if (creatingSubcategoryBudget || editingSubcategoryBudget != null) {
         CanonicalSubcategoryBudgetEditor(
             initial = editingSubcategoryBudget,
             categories = state.ruleSubcategories,
@@ -1877,26 +1883,29 @@ fun CanonicalBudget2026Screen(
             mutationBlocked = mutationInFlight || mutationBlocked || saveRequested,
             onDismiss = {
                 creatingSubcategoryBudget = false
-                editingSubcategoryBudget = null
+                editingSubcategoryBudgetId = null
             },
             onSave = { request ->
                 onSaveSubcategoryBudget(request)
                 creatingSubcategoryBudget = false
-                editingSubcategoryBudget = null
+                editingSubcategoryBudgetId = null
             },
         )
     }
-    if (creatingCategoryBudget || editingCategoryBudget != null) {
+    if (editingCategoryBudgetId != null && editingCategoryBudget == null &&
+        !mutationInFlight && !mutationBlocked) {
+        UnavailableEditorTargetDialog { editingCategoryBudgetId = null; creatingCategoryBudget = false }
+    } else if (creatingCategoryBudget || editingCategoryBudget != null) {
         CanonicalCategoryBudgetEditor(
             initial = editingCategoryBudget,
             existing = state.categoryBudgets,
             categories = state.budgetCategories,
             mutationBlocked = mutationInFlight || mutationBlocked || saveRequested,
-            onDismiss = { creatingCategoryBudget = false; editingCategoryBudget = null },
+            onDismiss = { creatingCategoryBudget = false; editingCategoryBudgetId = null },
             onSave = { request ->
                 onSaveCategoryBudget(request)
                 creatingCategoryBudget = false
-                editingCategoryBudget = null
+                editingCategoryBudgetId = null
             },
         )
     }
@@ -1963,10 +1972,10 @@ private fun CanonicalCategoryBudgetEditor(
     onDismiss: () -> Unit,
     onSave: (CategoryBudgetEditRequest) -> Unit,
 ) {
-    var category by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
+    var category by rememberSaveable(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
     var categoryMenuOpen by remember { mutableStateOf(false) }
-    var amount by remember(initial?.id) { mutableStateOf(initial?.monthlyLimitText.orEmpty()) }
-    var threshold by remember(initial?.id) {
+    var amount by rememberSaveable(initial?.id) { mutableStateOf(initial?.monthlyLimitText.orEmpty()) }
+    var threshold by rememberSaveable(initial?.id) {
         mutableStateOf(initial?.alertThresholdText ?: "80")
     }
     val valid = category.trim().isNotEmpty() && mobileBudgetLimitOrNull(amount) != null &&

@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +39,7 @@ import app.myfinhub.android.core.network.visibleServerFinanceHistoryPoints
 import app.myfinhub.android.core.network.WebAccountSecurityChange
 import app.myfinhub.android.core.update.LocalUpdateController
 import app.myfinhub.android.feature.plan.PlanningRule
+import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
 import app.myfinhub.android.designsystem.MyFinHubBackButton
 import app.myfinhub.android.designsystem.MyFinHubDesignMetrics
 import app.myfinhub.android.designsystem.MyFinHubIcons
@@ -123,8 +125,8 @@ fun ProductionSettingsScreen(
     var appearance by remember { mutableStateOf(AppAppearancePreference.read(context)) }
     var amountsVisible by remember { mutableStateOf(AmountVisibilityPreference.read(context)) }
     var pendingDeviceRevokeId by remember { mutableStateOf<String?>(null) }
-    var creatingRule by remember { mutableStateOf(false) }
-    var editingRuleId by remember { mutableStateOf<String?>(null) }
+    var creatingRule by rememberSaveable { mutableStateOf(false) }
+    var editingRuleId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingRuleId by remember { mutableStateOf<String?>(null) }
     var visibleRuleCount by remember(transactionRules) { mutableStateOf(24) }
     // Read-only history paging is scoped to the exact generation/revision.
@@ -633,7 +635,9 @@ fun ProductionSettingsScreen(
     val editorRule = editingRuleId?.let { id ->
         transactionRules.singleOrNull { it.id == id }
     }
-    if ((creatingRule || editorRule != null) && onSaveTransactionRule != null) {
+    if (editingRuleId != null && editorRule == null && !rulesMutationBlocked) {
+        UnavailableEditorTargetDialog { editingRuleId = null; creatingRule = false }
+    } else if ((creatingRule || editorRule != null) && onSaveTransactionRule != null) {
         CanonicalTransactionRuleEditor(
             initial = editorRule,
             categories = ruleCategories,

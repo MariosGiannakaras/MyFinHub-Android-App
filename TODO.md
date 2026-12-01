@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: PR #584 / #583: repair confirmed native detail→Back viewport loss in-place; primary Activity viewport now shell-owned, native regression retained and root-switch/offscreen-scope test added. Also verify the owner-requested same-owner background lock continuation (route, ledger scope/viewport and unsent Quick Entry; definitive logout clears state and secrets remain locked). Require fresh exact-head Android/Tracking/Screenshot/dual S24 and aggregate; merge only on all six green. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass.
+Next: #584 merged develop exact tested tree. Review draft PR for #585 (android/ux-secondary-lock-drafts-20261201): secondary editor restoration and fail-closed target/submission handling. Require fresh exact-head Android/Tracking/Screenshot/dual S24 and aggregate; merge only on all six green. After integration review remaining forecast/settings drafts and lifecycle of external capture/picker actions by evidence; no killed-process guarantee. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress

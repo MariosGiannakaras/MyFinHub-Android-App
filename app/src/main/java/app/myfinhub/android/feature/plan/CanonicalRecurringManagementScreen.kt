@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
 import app.myfinhub.android.designsystem.MyFinHubBackButton
 import app.myfinhub.android.designsystem.LocalRecurringServiceAssets
 import app.myfinhub.android.designsystem.MyFinHubCertifiedRecurringServiceMark
@@ -77,8 +78,8 @@ fun CanonicalRecurringManagementScreen(
         selectablePlanPaymentAccounts(state.scheduledAccounts)
     }
     val serviceAssetCatalog = LocalRecurringServiceAssets.current
-    var creating by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<RecurringManageItem?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var stopCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
     Scaffold(topBar = {
         MyFinHubScreenHeader(
@@ -307,7 +308,7 @@ fun CanonicalRecurringManagementScreen(
                         val editAction: @Composable (Modifier) -> Unit = { modifier ->
                             TextButton(
                                 enabled = !mutationBlocked && uniqueId,
-                                onClick = { editing = item },
+                                onClick = { editingId = item.id },
                                 modifier = modifier
                                     .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                                     .testTag("recurring_edit_" + item.id),
@@ -404,16 +405,20 @@ fun CanonicalRecurringManagementScreen(
             },
         )
     }
-    if (creating || editing != null) {
-        val activeEdit = editing
+    val activeEdit = editingId?.let { id ->
+        state.recurringManageItems.singleOrNull { it.id == id }
+    }
+    if (editingId != null && activeEdit == null && !mutationBlocked) {
+        UnavailableEditorTargetDialog { editingId = null; creating = false }
+    } else if (creating || activeEdit != null) {
         CanonicalRecurringCreateDialog(
             accounts = selectableAccounts,
             initial = activeEdit,
             mutationBlocked = mutationBlocked,
-            onDismiss = { creating = false; editing = null },
+            onDismiss = { creating = false; editingId = null },
             onSave = { request ->
                 if (activeEdit != null) onEdit(activeEdit.id, request) else onCreate(request)
-                creating = false; editing = null
+                creating = false; editingId = null
             },
         )
     }
@@ -431,34 +436,34 @@ private fun CanonicalRecurringCreateDialog(
     onDismiss: () -> Unit,
     onSave: (RecurringCreateRequest) -> Unit,
 ) {
-    var name by remember(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
-    var amountText by remember(initial?.id) {
+    var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
+    var amountText by rememberSaveable(initial?.id) {
         mutableStateOf(initial?.amount?.toString().orEmpty())
     }
-    var category by remember(initial?.id) { mutableStateOf(initial?.category ?: "Πάγια") }
-    var subcategory by remember(initial?.id) { mutableStateOf(initial?.subcategory.orEmpty()) }
-    var accountId by remember(initial?.id) {
+    var category by rememberSaveable(initial?.id) { mutableStateOf(initial?.category ?: "Πάγια") }
+    var subcategory by rememberSaveable(initial?.id) { mutableStateOf(initial?.subcategory.orEmpty()) }
+    var accountId by rememberSaveable(initial?.id) {
         // Existing orphaned payer stays unresolved until explicitly replaced.
         mutableStateOf(initial?.accountId.orEmpty())
     }
     var accountMenu by remember { mutableStateOf(false) }
-    var mode by remember(initial?.id) {
+    var mode by rememberSaveable(initial?.id) {
         // The record stays lossless on read, but repair starts from a valid choice.
         mutableStateOf(initial?.amountMode?.takeIf { it in setOf("fixed", "variable") } ?: "fixed")
     }
-    var estimateMin by remember(initial?.id) { mutableStateOf(initial?.estimateMin?.toString().orEmpty()) }
-    var estimateMax by remember(initial?.id) { mutableStateOf(initial?.estimateMax?.toString().orEmpty()) }
-    var unit by remember(initial?.id) { mutableStateOf(initial?.recurrenceUnit ?: "month") }
-    var intervalText by remember(initial?.id) {
+    var estimateMin by rememberSaveable(initial?.id) { mutableStateOf(initial?.estimateMin?.toString().orEmpty()) }
+    var estimateMax by rememberSaveable(initial?.id) { mutableStateOf(initial?.estimateMax?.toString().orEmpty()) }
+    var unit by rememberSaveable(initial?.id) { mutableStateOf(initial?.recurrenceUnit ?: "month") }
+    var intervalText by rememberSaveable(initial?.id) {
         mutableStateOf(initial?.recurrenceInterval?.toString() ?: "1")
     }
-    var dayText by remember(initial?.id) { mutableStateOf(initial?.day?.toString().orEmpty()) }
-    var firstDate by remember(initial?.id) {
+    var dayText by rememberSaveable(initial?.id) { mutableStateOf(initial?.day?.toString().orEmpty()) }
+    var firstDate by rememberSaveable(initial?.id) {
         // Editing a legacy monthly bill must not invent a missing cadence anchor.
         mutableStateOf(initial?.firstExpectedDateIso
             ?: if (initial == null) LocalDate.now().toString() else "")
     }
-    var endDate by remember(initial?.id) { mutableStateOf(initial?.endDateIso.orEmpty()) }
+    var endDate by rememberSaveable(initial?.id) { mutableStateOf(initial?.endDateIso.orEmpty()) }
     fun parseMoney(raw: String) = raw.replace(',', '.').toDoubleOrNull()
     fun validMoney(value: Double?) = value != null && value.isFinite() && value > 0.0 &&
         abs(value * 100.0 - kotlin.math.round(value * 100.0)) < 0.000001
