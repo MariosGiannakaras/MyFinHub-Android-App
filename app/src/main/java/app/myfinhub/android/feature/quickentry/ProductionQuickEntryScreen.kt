@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -137,6 +138,8 @@ fun ProductionQuickEntryScreen(
     var noteVisibilityChosen by rememberSaveable { mutableStateOf(false) }
     var advancedMenuOpen by remember { mutableStateOf(false) }
     val amountFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val amountsVisible = rememberAmountVisibilityPreference()
     val receiptImport = LocalReceiptImportController.current
     val savedLocally = state.awaitingSync
@@ -226,7 +229,13 @@ fun ProductionQuickEntryScreen(
                 !state.persisted && !savedLocally && !state.receiptDraft
             ) {
                 OutlinedButton(
-                    onClick = receiptImport.open,
+                    onClick = {
+                        // The chooser is a separate task: release the numeric IME
+                        // rather than leaving it underneath the import dialog.
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        receiptImport.open()
+                    },
                     enabled = !mutationInFlight && !mutationBlocked,
                     modifier = Modifier.fillMaxWidth().testTag("quick_entry_receipt"),
                 ) { Text("Εισαγωγή απόδειξης / SMS") }
@@ -263,22 +272,37 @@ fun ProductionQuickEntryScreen(
                         FastKinds.forEach { quickKindChip(it, Modifier) }
                     }
                 }
-                if (showCreditPurchaseShortcut(state.kind, state.creditCards.isNotEmpty())) {
-                    TextButton(
-                        onClick = { onAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PURCHASE)) },
-                        modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
-                            .testTag("quick_entry_credit_purchase_shortcut"),
-                    ) {
-                        Text("Αγορά με πιστωτική")
+                // Related secondary choices share one line at ordinary font sizes
+                // and wrap naturally when accessibility font size needs more space.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs)) {
+                    if (showCreditPurchaseShortcut(state.kind, state.creditCards.isNotEmpty())) {
+                        TextButton(
+                            onClick = { onAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PURCHASE)) },
+                            modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("quick_entry_credit_purchase_shortcut"),
+                        ) {
+                            Text("Αγορά με πιστωτική")
+                        }
                     }
-                }
-                TextButton(onClick = { advancedMenuOpen = true }) {
-                    Text("Περισσότεροι τύποι")
+                    TextButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            advancedMenuOpen = true
+                        },
+                        modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
+                    ) {
+                        Text("Περισσότεροι τύποι")
+                    }
                 }
             } else {
                 // One visible selection, with all kinds available in the same picker.
                 OutlinedButton(
-                    onClick = { advancedMenuOpen = true },
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        advancedMenuOpen = true
+                    },
                     modifier = Modifier.testTag("quick_entry_selected_special_kind"),
                 ) {
                     Text("${state.kind.label} · Αλλαγή τύπου")

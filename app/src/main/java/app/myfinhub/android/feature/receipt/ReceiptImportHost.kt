@@ -426,46 +426,31 @@ internal fun ReceiptImportHost(
             onDismissRequest = { clear() },
             title = { Text("Εισαγωγή απόδειξης ή SMS") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Η αναγνώριση γίνεται στη συσκευή. Θα ελέγξεις τα στοιχεία πριν από την καταχώριση.")
-                    TextButton(
-                        onClick = { beginCamera(active, qrOnly = true) },
-                        modifier = Modifier.fillMaxWidth().testTag("receipt_scan_qr"),
-                    ) { Text("Σάρωση QR Code") }
-                    Text("Ή φωτογράφισε ολόκληρη την απόδειξη για κατάστημα και είδη.")
-                    TextButton(
-                        onClick = {
-                            if (mayEdit(active.ownerId) && request == active) {
-                                request = active.copy(phase = ReceiptPhase.BANK_INBOX)
+                ReceiptImportChoices(
+                    onScanQr = { beginCamera(active, qrOnly = true) },
+                    onCamera = { beginCamera(active, qrOnly = false) },
+                    onGallery = {
+                        if (mayEdit(active.ownerId) && request == active) {
+                            request = active.copy(phase = ReceiptPhase.PICKER)
+                            try { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                            catch (_: Exception) {
+                                request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.PICKER_LAUNCH)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("bank_sms_inbox"),
-                    ) { Text("Εισερχόμενα τραπεζικά SMS") }
-                    TextButton(
-                        onClick = { if (mayEdit(active.ownerId) && request == active) request = active.copy(phase = ReceiptPhase.BANK_ALIASES) },
-                        modifier = Modifier.fillMaxWidth().testTag("bank_alert_aliases"),
-                    ) { Text("Τοπικά ονόματα εμπόρων") }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { beginCamera(active, qrOnly = false) },
-                    modifier = Modifier.testTag("receipt_camera"),
-                ) { Text("Κάμερα") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        if (!mayEdit(active.ownerId)) return@TextButton
-                        request = active.copy(phase = ReceiptPhase.PICKER)
-                        try { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                        catch (_: Exception) {
-                            request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.PICKER_LAUNCH)
                         }
                     },
-                    modifier = Modifier.testTag("receipt_gallery"),
-                ) { Text("Φωτογραφία") }
+                    onBankInbox = {
+                        if (mayEdit(active.ownerId) && request == active) {
+                            request = active.copy(phase = ReceiptPhase.BANK_INBOX)
+                        }
+                    },
+                    onAliases = {
+                        if (mayEdit(active.ownerId) && request == active) {
+                            request = active.copy(phase = ReceiptPhase.BANK_ALIASES)
+                        }
+                    },
+                )
             },
+            confirmButton = { TextButton(onClick = { clear() }) { Text("Ακύρωση") } },
         )
         ReceiptPhase.BANK_INBOX -> BankSmsInboxDialog(
             owner = active.ownerId, store = bankSmsInbox, aliases = merchantAliases,

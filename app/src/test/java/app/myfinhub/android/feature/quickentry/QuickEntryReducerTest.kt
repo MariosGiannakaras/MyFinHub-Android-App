@@ -8,6 +8,36 @@ import org.junit.Test
 
 class QuickEntryReducerTest {
     @Test
+    fun blankRouteDefaultsArePristineAndDoNotLeakIntoGenericEntry() {
+        val existing = QuickEntryUiState(
+            kind = QuickEntryKind.INCOME, amountText = "12", note = "old",
+            category = "Μισθός", accountId = "acc-cash", dirty = true,
+        )
+        val contextual = reduceQuickEntry(existing, QuickEntryAction.StartBlank(accountId = "acc-cash"))
+        assertEquals("acc-cash", contextual.accountId)
+        assertFalse(contextual.dirty)
+        assertTrue(contextual.contextualStart)
+        assertEquals("", contextual.amountText)
+        assertEquals("", contextual.note)
+        assertEquals(existing.expenseCategories.first().name, contextual.category)
+        val edited = reduceQuickEntry(contextual, QuickEntryAction.AmountChanged("5"))
+        assertTrue(edited.dirty)
+        val generic = reduceQuickEntry(edited, QuickEntryAction.StartBlank())
+        assertEquals(existing.defaultExpenseAccountId, generic.accountId)
+        assertFalse(generic.dirty)
+        assertFalse(generic.contextualStart)
+        assertEquals("", generic.amountText)
+        val purchase = reduceQuickEntry(generic, QuickEntryAction.StartBlank(
+            QuickEntryKind.CARD_PURCHASE, cardId = "card-credit",
+        ))
+        assertEquals("card-credit", purchase.cardId)
+        assertFalse(purchase.dirty)
+        assertTrue(purchase.contextualStart)
+        assertTrue(reduceQuickEntry(purchase, QuickEntryAction.NoteChanged("manual")).dirty)
+        assertFalse(reduceQuickEntry(purchase, QuickEntryAction.Reset).contextualStart)
+    }
+
+    @Test
     fun cardPaymentCopyCoversPartialAsWellAsFullPayment() {
         assertEquals("Μερική ή πλήρης πληρωμή", QuickEntryKind.CARD_PAYMENT.description)
         assertEquals("Ποσό πληρωμής", QuickEntryKind.CARD_PAYMENT.amountHeading)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +30,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -187,6 +189,11 @@ fun ActivityLedgerScreen(
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
     var monthOverviewExpanded by rememberSaveable { mutableStateOf(false) }
     val analyticsScope = state.isAnalyticsScope
+    val listState = rememberLazyListState()
+    // The full-size entry/filter controls live in the initial ledger content.
+    // Once the user is deep in history, keep equivalent actions within reach.
+    val showHeaderActions = !analyticsScope && listState.firstVisibleItemIndex >
+        (if (financeCacheMode) 3 else 2)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -197,10 +204,33 @@ fun ActivityLedgerScreen(
                     "${formatActivityDate(state.dateFrom)} – ${formatActivityDate(state.dateTo)}"
                 } else null,
                 navigation = onBack?.let { back -> { MyFinHubBackButton(back) } },
+                trailing = if (showHeaderActions) {
+                    {
+                        IconButton(
+                            onClick = onOpenQuickEntry,
+                            modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("activity_header_new_entry"),
+                        ) {
+                            Icon(MyFinHubIcons.Add, contentDescription = "Νέα κίνηση")
+                        }
+                        IconButton(
+                            onClick = { filterSheetOpen = true },
+                            modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("activity_header_filters"),
+                        ) {
+                            Icon(
+                                MyFinHubIcons.Filter,
+                                contentDescription = if (state.activeFilterCount == 0) "Φίλτρα"
+                                    else "Φίλτρα (${state.activeFilterCount})",
+                            )
+                        }
+                    }
+                } else null,
             )
         },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)

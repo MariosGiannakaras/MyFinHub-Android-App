@@ -89,9 +89,9 @@ class ReceiptLaunchComposeTest {
     private fun startReceipt(tag: String) {
         composeRule.onNodeWithTag("quick_entry_receipt").performClick()
         if (tag == "bank_alert_import") {
-            composeRule.onNodeWithTag("bank_sms_inbox").performClick()
+            composeRule.onNodeWithTag("bank_sms_inbox").performScrollTo().performClick()
             composeRule.onNodeWithTag(tag).performScrollTo().performClick()
-        } else composeRule.onNodeWithTag(tag).performClick()
+        } else composeRule.onNodeWithTag(tag).performScrollTo().performClick()
     }
 
     @Test
@@ -183,7 +183,7 @@ class ReceiptLaunchComposeTest {
             }
             composeRule.onNodeWithTag("bank_alias_status").performScrollTo().assertTextContains("Αποθηκεύτηκε μόνο στη συσκευή.")
             composeRule.onNodeWithText("Κλείσιμο").performClick()
-            composeRule.onNodeWithTag("bank_alert_aliases").performClick()
+            composeRule.onNodeWithTag("bank_alert_aliases").performScrollTo().performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 runCatching { composeRule.onNodeWithText(nickname).assertExists() }.isSuccess
             }

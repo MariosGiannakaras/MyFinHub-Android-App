@@ -21,6 +21,25 @@ import org.junit.Test
 
 class QuickEntryCanonicalProjectionTest {
     @Test
+    fun pristineContextualEntryDoesNotSwitchToAnotherAccountOrCardOnRefresh() {
+        val document = projectionFixture()
+        val date = LocalDate.parse("2026-09-02")
+        val initial = projectQuickEntryState(document, date, null)
+        val expense = reduceQuickEntry(initial, QuickEntryAction.StartBlank(accountId = "removed-account"))
+        assertFalse(expense.dirty)
+        val refreshed = projectQuickEntryState(document, date, expense)
+        assertEquals("removed-account", refreshed.accountId)
+        assertFalse(reduceQuickEntry(refreshed, QuickEntryAction.AmountChanged("12")).canSubmitDraft())
+        val credit = reduceQuickEntry(initial, QuickEntryAction.StartBlank(
+            QuickEntryKind.CARD_PURCHASE, cardId = "removed-card",
+        ))
+        val refreshedCredit = projectQuickEntryState(document, date, credit)
+        assertEquals("removed-card", refreshedCredit.cardId)
+        assertFalse(refreshedCredit.dirty)
+        assertFalse(reduceQuickEntry(refreshedCredit, QuickEntryAction.AmountChanged("12")).canSubmitDraft())
+    }
+
+    @Test
     fun bankAlertDraftCannotChangeKindOrLoseStableInboxIdentityUntilDiscarded() {
         val date = LocalDate.parse("2026-09-02")
         val initial = projectQuickEntryState(projectionFixture(), date, QuickEntryUiState())

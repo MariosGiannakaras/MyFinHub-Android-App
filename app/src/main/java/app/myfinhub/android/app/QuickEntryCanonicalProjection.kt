@@ -107,7 +107,8 @@ internal fun projectQuickEntryState(
     }.orEmpty()
     // A remote refresh must not silently move a dirty transaction to another
     // source card or account. Keep the old ID invalid until the owner reselects.
-    val preserveDirty = previous?.dirty == true && !previous.persisted && !previous.pendingSync
+    val preserveDirty = previous != null && (previous.dirty || previous.contextualStart) &&
+        !previous.persisted && !previous.pendingSync
     val selectedAccount = base.accountId.takeIf(accountIds::contains)
         ?: base.accountId.takeIf { base.debitExpenseRequiresAccountChoice || base.bankAlertDraft }
         ?: base.accountId.takeIf { preserveDirty && base.kind.needsPrimaryAccount && it.isNotBlank() }
@@ -217,6 +218,7 @@ internal fun reduceQuickEntryWithCanonicalStatements(
     val reduced = app.myfinhub.android.feature.quickentry.reduceQuickEntry(state, action)
     return when (action) {
         is app.myfinhub.android.feature.quickentry.QuickEntryAction.ReceiptPrefilled,
+        is app.myfinhub.android.feature.quickentry.QuickEntryAction.StartBlank,
         is app.myfinhub.android.feature.quickentry.QuickEntryAction.CardChanged,
         is app.myfinhub.android.feature.quickentry.QuickEntryAction.DateChanged,
         is app.myfinhub.android.feature.quickentry.QuickEntryAction.PersonChanged,

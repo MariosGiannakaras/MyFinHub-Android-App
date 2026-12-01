@@ -330,7 +330,7 @@ fun CanonicalCardDetailScreen(
                     fullStatementIdCounts = fullStatementIdCounts,
                 )
                 }
-                CardActivitySection(
+                if (!companionMode) CardActivitySection(
                     card = card,
                     amountsVisible = amountsVisible,
                     showAll = showAllActivity,
@@ -364,6 +364,16 @@ fun CanonicalCardDetailScreen(
                         onClick = { removeDialogOpen = true },
                     )
                 }
+            }
+            if (isCredit && companionMode) {
+                CardActivitySection(
+                    card = card,
+                    amountsVisible = amountsVisible,
+                    showAll = showAllActivity,
+                    onToggleAll = { showAllActivity = !showAllActivity },
+                    onOpenActivity = onOpenActivity,
+                    fullActivityIdCounts = fullActivityIdCounts,
+                )
             }
         }
     }
