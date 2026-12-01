@@ -16,7 +16,7 @@ import sys
 
 PACKAGE = "app.myfinhub.android"
 # Public GitHub prerelease metadata, rechecked 2026-11-30 against
-# tag v1.0.0-rc28 (published 2026-11-30).
+# tag v1.0.0-rc29 (published 2026-12-01).
 # These code/name pairs are only a read-only consistency allowlist: neither the
 # release listing nor an ADB-reported version proves APK signer, Play Protect
 # clearance, safe in-place update, source trust, or physical owner acceptance.
@@ -40,8 +40,9 @@ PUBLISHED_RELEASE_VERSION_NAMES = {
     10025: "1.0.0-rc26",
     10026: "1.0.0-rc27",
     10027: "1.0.0-rc28",
+    10028: "1.0.0-rc29",
 }
-LATEST_PUBLISHED_VERSION_CODE = 10027
+LATEST_PUBLISHED_VERSION_CODE = 10028
 LATEST_PUBLISHED_VERSION_NAME = PUBLISHED_RELEASE_VERSION_NAMES[LATEST_PUBLISHED_VERSION_CODE]
 LATEST_PUBLISHED_RELEASE_LABEL = LATEST_PUBLISHED_VERSION_NAME.rsplit("-", 1)[-1]
 LAST_KNOWN_SIGNED_VERSION_CODE = 10011  # rc12 lower bound; old candidates remain inspectable

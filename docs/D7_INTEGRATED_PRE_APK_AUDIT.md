@@ -600,7 +600,7 @@ Android source-only mitigation on branch `android/d7-device-session-400-read-ret
 
 ## D8 final general source audit before authorized rc29 (2026-12-01)
 
-Base `develop` `b002da1feaa65ad53ae3ce7f97e69dcf77adfea8` was the integrated #576 reviewed bank handoff fix; its Git tree is `b2ca49de4754bc76064c8d87496cf3674aabcca9`. Prior exact-head CI covered both nonempty hosted shards (475/476 tests). The owner explicitly authorized another general audit and the protected signed test candidate, not promotion to stable.
+Base `develop` `b002da1feaa65ad53ae3ce7f97e69dcf77adfea8` was the integrated #576 reviewed bank handoff fix; its Git tree is `b2ca49de4754bc76064c8d87496cf3674aabcca9`. Prior exact-head CI covered both nonempty hosted shards (247+229; 476 tests total). The owner explicitly authorized another general audit and the protected signed test candidate, not promotion to stable.
 
 | Domain | Source/previous hosted evidence and remaining boundary |
 |---|---|
@@ -614,3 +614,10 @@ Base `develop` `b002da1feaa65ad53ae3ce7f97e69dcf77adfea8` was the integrated #57
 | Physical S24 | **Not executed.** Genuine in-place upgrade, data/queue continuity, permission/delivery, Play Protect and functional acceptance remain separate. |
 
 The updater discarded volatile state on background lock as required, but failed to recover verified cached bytes and could erase a terminal platform block on resume without a matching current release. The generic install retry and install-time permission-recovery callbacks could be no-ops. The correction restores cache only from fresh authenticated metadata/full digest, size, package, version and signer verification; persists exact-version terminal failure (especially non-retryable block); makes explicit retry/permission controls actionable; fences stale session progress and installer commit; uses unique partial files and handles missing/unlaunchable OS confirmation without crashing. Added focused JVM cache/outcome/cancellation and real Android status receiver regression cases. No new permissions, backend changes, finance writes, visual baseline changes, signing identity changes or relaxed gates. Locally the 130 Python script tests, canonical tracker, 29 reference mirrors and Git whitespace checks are available; execution of new Kotlin/Android regressions requires GitHub CI. Release availability is not inferred until protected publisher and independent artifact inspection actually succeed.
+
+
+### D8 rc29 protected release checkpoint
+
+2026-12-01 PR #577 exact head ffac4037964b59613962f678e26fe6841d7b4243 passed all six checks: Android CI #46541123373, tracking #46541123364, screenshot, S24 shards 247+230=477 and aggregate #46541123332. #576 prior total was 476 (247+229), not per-shard counts. Guarded request 4ae8dc666c3aa7051df891f0cf83b2b589b937de changed only production.json. Protected publisher #46543468209 succeeded after retry of transient Maven HTTP 429; source-gate exact source, production tests, build, same-enrolled signer, private publication and public checksum verified. Product PR #577 squash-merged develop 4f8854df578d2076e6be88a086318d1eb6fa9429; runtime tree matches exact release source apart from guarded request file. Public versioned prerelease v1.0.0-rc29 published 2026-12-01T00:24:50Z; APK 37141609 bytes, SHA-256 af03b3ed9dfb2a28994fa65e7855c11a1f215b6968be2cc849f0a5a91430c399, package app.myfinhub.android, code 10028, storage production/10028/MyFinHub-10028.apk, enrolled signer 4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53. Local actual downloaded bytes/hash/ZIP verified; independent hosted apksigner/manifest/16 KiB/receipt asset audit added by this checkpoint, mandatory for merge. No physical S24/Play Protect acceptance inferred.
+
+The independently verified physical device remains the eighth audit domain; no stable promotion.
