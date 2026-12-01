@@ -262,3 +262,40 @@ and physical S24 acceptance remain distinct. No new persisted secret or
 canonical-finance snapshot. Android process-death, forecast what-if
 inputs, taxonomy/glyph/device/security editors and external camera/file
 pickers are not claimed covered by this checkpoint.
+
+#### External receipt and device settings continuation — #587
+
+PR #586 passed all six gates at exact head
+`fcb5039f03666f5cff6797f5702612cb35504bb2` (Tracking 46654714692,
+Android CI 46654714745, UI Quality 46654714894). Review/base verified;
+merged develop `14005d7f288a224b37f9fd90bd4f99f5a4cc0d9f` with
+tested tree `c07507b1724b653c85931ab70bb4b58af23566bb`.
+
+The receipt host already outlives the product subtree. Its review dialog
+did not: edited amount, merchant, date, currency and split inputs are now
+held by the exact ordinary in-memory receipt request. The camera, Android
+photo picker and permission launches are correlated with opaque request
+tokens even after cancellation/exit; an outstanding result must be
+drained before another external request can launch. Same-owner shared/local
+lock and explicit revalidation keep the request; definitive exit or owner
+change clears it. Duplicate/conflict and bank confirmation choices are
+rechecked rather than restored. Bank inbox navigation alone can resume;
+the secure inbox rereads its current queue/consent/permissions. No raw SMS,
+bank review, live QR preview or alias editor survives authority loss.
+
+The normal mobile Settings screen now retains only the unsubmitted device
+nickname and target/expansion state in the owner-keyed in-memory holder.
+The restored editor waits for fresh metadata; a missing/ambiguous target,
+real registry loss after loading, busy state or missing capability clears
+the draft. No server state is changed before explicit Save.
+
+Auth owner tests and pure external-result token tests accompany instrumented
+receipt review, same-owner and exit, actual registered photo-picker callback
+during modeled lock, bank inbox, and device nickname scenarios. Local
+Gradle 9.7.0 distribution download fails (network unreachable); these
+Android tests are authored, not locally executed. Fresh exact-head hosted
+six-gate validation required. Legacy forecast, taxonomy/glyph and backup
+screens are not reachable through normal product navigation; their hidden
+editors are not claimed covered. Sensitive IBAN/security dialogs and Android
+process-death are not claimed covered. No additional persistence, API or
+production financial changes, release, or physical acceptance.

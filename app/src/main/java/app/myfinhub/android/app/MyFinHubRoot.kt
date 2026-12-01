@@ -458,6 +458,7 @@ fun MyFinHubRoot(
         CompositionLocalProvider(LocalUpdateController provides updateController) {
             ReceiptImportHost(
                 auth = authState,
+                continuationOwner = continuationOwner,
                 bankInboxRequested = bankInboxRequested,
                 onBankInboxOpened = onBankInboxOpened,
                 existingBankEventIds = (financeState as? FinanceProductState.Ready)?.projection?.document

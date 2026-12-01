@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -201,12 +202,10 @@ fun MobileDeviceSettingsScreen(
                 }
             }
 
-            if (deviceSessions.loaded && deviceSessions.devices.any { it.defaultLabel != null }) {
-                DeviceNicknameSettings(
-                    snapshot = deviceSessions,
-                    onRename = onRenameDeviceSession,
-                )
-            }
+            DeviceNicknameSettings(
+                snapshot = deviceSessions,
+                onRename = onRenameDeviceSession,
+            )
 
             if (BuildConfig.SELF_UPDATE_ENABLED) {
                 UpdateSettingsCard(
@@ -276,12 +275,18 @@ private fun DeviceNicknameSettings(
     onRename: ((String, String) -> Unit)?,
 ) {
     val busy = snapshot.renamingSessionId != null || snapshot.revokingSessionId != null
-    var expanded by remember { mutableStateOf(false) }
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf("") }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var draft by rememberSaveable { mutableStateOf("") }
+    // A new mount after a same-owner lock can start without the server's
+    // device metadata. Keep draft text hidden until revalidation returns.
+    // Losing an already loaded registry while mounted remains a real revocation.
+    var hasLoadedThisMount by remember { mutableStateOf(snapshot.loaded) }
     val editing = snapshot.devices.singleOrNull { it.sessionId == editingId && it.defaultLabel != null }
     LaunchedEffect(snapshot.loaded, snapshot.devices, busy, onRename == null) {
-        if (!snapshot.loaded || editing == null || busy || onRename == null) {
+        if (snapshot.loaded) hasLoadedThisMount = true
+        if ((!snapshot.loaded && hasLoadedThisMount) ||
+            (snapshot.loaded && editing == null) || busy || onRename == null) {
             editingId = null
             draft = ""
         }
@@ -324,6 +329,7 @@ private fun DeviceNicknameSettings(
             },
         )
     }
+    if (!snapshot.loaded || snapshot.devices.none { it.defaultLabel != null }) return
     MyFinHubSettingsSection(title = "Συνδεδεμένες συσκευές") {
         // Long-lived browser sessions must not bury updates, support or sign-out.
         // Opening the group is explicit; current-session entries appear first.
