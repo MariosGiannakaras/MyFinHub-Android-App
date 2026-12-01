@@ -87,7 +87,7 @@ class ReceiptLaunchComposeTest {
     }
 
     private fun startReceipt(tag: String) {
-        composeRule.onNodeWithTag("quick_entry_receipt").performClick()
+        composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().performClick()
         if (tag == "bank_alert_import") {
             composeRule.onNodeWithTag("bank_sms_inbox").performScrollTo().performClick()
             composeRule.onNodeWithTag(tag).performScrollTo().performClick()
@@ -493,7 +493,7 @@ class ReceiptLaunchComposeTest {
             assertEquals(flags, intent.flags and flags)
             assertEquals(1, intent.clipData?.itemCount)
             composeRule.onNodeWithTag("receipt_error_title").assertDoesNotExist()
-            composeRule.onNodeWithTag("quick_entry_receipt").assertIsDisplayed()
+            composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().assertIsDisplayed()
             assertTrue(File(instrumentation.targetContext.cacheDir, "receipt-capture").listFiles().orEmpty().isEmpty())
         } finally {
             instrumentation.removeMonitor(monitor)

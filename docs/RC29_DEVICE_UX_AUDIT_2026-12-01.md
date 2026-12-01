@@ -106,3 +106,30 @@ No physical interaction/TalkBack acceptance inferred. Adopted only the
 43 reviewed official PNGs, with all public mirrors synchronized from the
 goldens; the final baseline commit requires fresh exact-head CI before
 integration. No release or production finance writes.
+
+## Structural daily-workspace redesign — owner follow-up #581
+
+PR #580 final head `b520a5b27b94b7b935b464a9b26aeafd12b6ddcf`
+passed all six required checks (Tracking 46609666459, Android CI
+46609666510, UI Quality 46609666460, both emulator shards, screenshots
+and aggregate). Squash merged develop
+`7a2dc77f61fcb8be372a0bc38a960ee5632411bc`. The owner requested
+a broader rearrangement beyond icons. This next source checkpoint
+reorganizes daily-use tasks rather than restyling each component:
+
+| Surface | Observed problem | New interaction hierarchy |
+|---|---|---|
+| Home | Available balance and creation competed with separate headings; only two attention rows shown and source truncated at three | One balance/action group; count every due expense, show the oldest first, disclose all remaining via separately lazy-composed rows and collapse control. Preserve the three main Web-style account cards with full history/metadata/actions. |
+| Activity | Creation and filters duplicated/relocated as scrolling crossed an arbitrary list position | One persistent header with creation and filter count, accessible compact controls on narrow/large-font screens; search leads the ledger, clear scope remains available, true empty state directs users to creation. Read-only analytics retains its own scope. |
+| Cards | Generic or card-specific transaction button appeared before the card it applied to | Put the deck first. Group selected identity, actionable debt/debit context, eligible purchase/payment and secondary generic entry under it. A missing/ambiguous card keeps only generic entry; no unsafe routing. |
+| Quick Entry | Import preceded the type; 150% forced every fast type into a separate row; amount was not distinct from secondary fields | Responsive wrapping of everyday types, prominent amount, import as alternate entry after amount, visibly separate transaction details. Preserve validation, pending state, draft guards and reducer contracts. |
+
+Validation: regression sources verify all eligible overdue items (oldest
+first and distinct from future/nonexpense/closed rows), disclosure and
+opening the eighth attention item, header creation before/deep into
+history, accessible filter count and changed card action placement while
+retaining debit/account and credit target checks. Local Gradle 9.7.0
+distribution download is unavailable (network unreachable before
+compilation). Hosted tests and fresh official render review are required;
+do not adopt the old goldens or infer physical S24 usability. No
+finance persistence, auth, vault, root navigation or release changes.

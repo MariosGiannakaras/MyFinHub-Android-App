@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.home.syntheticHomeUiState
 import app.myfinhub.android.feature.money.CanonicalCardSecureDetailsScreen
@@ -54,7 +56,10 @@ class CardCompanionJourneyNavigationTest {
 
         compose.onNodeWithText("Κάρτες").performClick()
         compose.onNodeWithTag("credit_card_dot_${credit.id}").performClick()
-        compose.onNodeWithText("Γενική καταχώριση κίνησης").assertIsDisplayed()
+        compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_generic_transaction"))
+        compose.onNodeWithTag("cards_generic_transaction").assertIsDisplayed()
+        compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_primary_action"))
+        compose.onNodeWithTag("cards_primary_action").assertIsDisplayed()
         compose.onNodeWithText("Αγορά με πιστωτική").performClick()
         compose.onNodeWithText("Νέα κίνηση").assertIsDisplayed()
         compose.runOnIdle {
@@ -86,7 +91,8 @@ class CardCompanionJourneyNavigationTest {
         }
 
         compose.onNodeWithText("Κάρτες").performClick()
-        compose.onNodeWithText("Έξοδο με χρεωστική").performClick()
+        compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_primary_action"))
+        compose.onNodeWithText("Έξοδο με χρεωστική").assertIsDisplayed().performClick()
         compose.onNodeWithText("Νέα κίνηση").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(QuickEntryKind.EXPENSE, draft.kind)
@@ -119,6 +125,7 @@ class CardCompanionJourneyNavigationTest {
         }
 
         compose.onNodeWithText("Κάρτες").performClick()
+        compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_primary_action"))
         compose.onNodeWithText("Αγορά με πιστωτική").assertDoesNotExist()
         compose.onNodeWithTag("card_companion_payment").assertDoesNotExist()
         compose.onNodeWithText("Γενική καταχώριση κίνησης").assertIsNotEnabled()

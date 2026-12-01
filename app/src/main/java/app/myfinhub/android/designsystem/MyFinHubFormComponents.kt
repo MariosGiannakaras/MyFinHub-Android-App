@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 
 /**
@@ -46,6 +47,7 @@ fun MyFinHubOutlinedField(
     trailingIcon: (@Composable () -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     enabled: Boolean = true,
+    textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
 ) {
     var fieldModifier = modifier
         .fillMaxWidth()
@@ -75,7 +77,7 @@ fun MyFinHubOutlinedField(
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         shape = MaterialTheme.shapes.extraSmall,
-        textStyle = MaterialTheme.typography.bodyLarge,
+        textStyle = textStyle,
     )
 }
 

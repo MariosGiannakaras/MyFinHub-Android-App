@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -21,7 +22,7 @@ class ActivityS3NavigationTest {
     @Test
     fun activity_filterSheet_exposesExactScopeControls() {
         composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithText("Φίλτρα").performClick()
+        composeRule.onNodeWithTag("activity_header_filters").assertIsDisplayed().performClick()
 
         composeRule.onNodeWithText("Φίλτρα κινήσεων").assertIsDisplayed()
         composeRule.onNodeWithText("Τύπος κίνησης").assertIsDisplayed()

@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,9 +49,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -190,10 +194,8 @@ fun ActivityLedgerScreen(
     var monthOverviewExpanded by rememberSaveable { mutableStateOf(false) }
     val analyticsScope = state.isAnalyticsScope
     val listState = rememberLazyListState()
-    // The full-size entry/filter controls live in the initial ledger content.
-    // Once the user is deep in history, keep equivalent actions within reach.
-    val showHeaderActions = !analyticsScope && listState.firstVisibleItemIndex >
-        (if (financeCacheMode) 3 else 2)
+    val compactHeader = LocalDensity.current.fontScale >= 1.3f ||
+        LocalConfiguration.current.screenWidthDp < 360
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -204,25 +206,40 @@ fun ActivityLedgerScreen(
                     "${formatActivityDate(state.dateFrom)} – ${formatActivityDate(state.dateTo)}"
                 } else null,
                 navigation = onBack?.let { back -> { MyFinHubBackButton(back) } },
-                trailing = if (showHeaderActions) {
+                trailing = if (!analyticsScope) {
                     {
-                        IconButton(
-                            onClick = onOpenQuickEntry,
-                            modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget)
-                                .testTag("activity_header_new_entry"),
-                        ) {
-                            Icon(MyFinHubIcons.Add, contentDescription = "Νέα κίνηση")
+                        if (compactHeader) {
+                            IconButton(
+                                onClick = onOpenQuickEntry,
+                                modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget)
+                                    .testTag("activity_header_new_entry"),
+                            ) { Icon(MyFinHubIcons.Add, contentDescription = "Νέα κίνηση") }
+                        } else {
+                            MyFinHubPrimaryAction(
+                                label = "Νέα κίνηση",
+                                icon = MyFinHubIcons.Add,
+                                onClick = onOpenQuickEntry,
+                                modifier = Modifier.testTag("activity_header_new_entry"),
+                            )
                         }
                         IconButton(
                             onClick = { filterSheetOpen = true },
                             modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget)
                                 .testTag("activity_header_filters"),
                         ) {
-                            Icon(
-                                MyFinHubIcons.Filter,
-                                contentDescription = if (state.activeFilterCount == 0) "Φίλτρα"
-                                    else "Φίλτρα (${state.activeFilterCount})",
-                            )
+                            BadgedBox(badge = {
+                                if (state.activeFilterCount > 0) {
+                                    Badge(modifier = Modifier.clearAndSetSemantics {}) {
+                                        Text(state.activeFilterCount.toString())
+                                    }
+                                }
+                            }) {
+                                Icon(
+                                    MyFinHubIcons.Filter,
+                                    contentDescription = if (state.activeFilterCount == 0) "Φίλτρα"
+                                        else "Φίλτρα (${state.activeFilterCount})",
+                                )
+                            }
                         }
                     }
                 } else null,
@@ -261,24 +278,6 @@ fun ActivityLedgerScreen(
                     )
                 }
             } else {
-                item(key = "new-transaction") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = MyFinHubSpacing.sm),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        Button(
-                            onClick = onOpenQuickEntry,
-                            modifier = Modifier.semantics {
-                                contentDescription = "Δημιουργία νέας κίνησης"
-                            },
-                        ) {
-                            Text("Νέα κίνηση")
-                        }
-                    }
-                }
-
                 item(key = "search") {
                     MyFinHubSearchField(
                         value = state.query,
@@ -286,33 +285,14 @@ fun ActivityLedgerScreen(
                         placeholder = "Αναζήτηση κινήσεων",
                     )
                 }
-                item(key = "filter-button") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = MyFinHubSpacing.xs, bottom = MyFinHubSpacing.xxs),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(
-                            onClick = { filterSheetOpen = true },
-                            modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
-                        ) {
-                            Text(
-                                if (state.activeFilterCount == 0) "Φίλτρα"
-                                else "Φίλτρα (${state.activeFilterCount})",
-                            )
-                        }
-                        if (state.hasActiveListScope && (state.visibleItems.isNotEmpty() || state.showingOverviewMonth)) {
-                            TextButton(
-                                onClick = { onAction(ActivityAction.ClearFilters) },
-                                modifier = Modifier
-                                    .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
-                                    .testTag("activity_clear_all"),
-                            ) {
-                                Text("Καθαρισμός")
-                            }
-                        }
+                if (state.hasActiveListScope && (state.visibleItems.isNotEmpty() || state.showingOverviewMonth)) {
+                    item(key = "clear-filters") {
+                        TextButton(
+                            onClick = { onAction(ActivityAction.ClearFilters) },
+                            modifier = Modifier.fillMaxWidth()
+                                .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("activity_clear_all"),
+                        ) { Text("Καθαρισμός") }
                     }
                 }
                 // A source month is independent of ordinary filters. Make the
@@ -498,12 +478,15 @@ fun ActivityLedgerScreen(
                             title = if (state.showingOverviewMonth) {
                                 "Δεν υπάρχουν συναλλαγές σε αυτή την περίοδο."
                             } else "Δεν υπάρχουν καταχωρισμένες κινήσεις.",
+                            supporting = if (!analyticsScope && !state.hasActiveListScope && !state.showingOverviewMonth) {
+                                "Χρησιμοποίησε τη Νέα κίνηση για την πρώτη καταχώριση."
+                            } else null,
                             actionLabel = when {
                                 analyticsScope -> null
                                 // Resetting filters retains the selected source; exit an empty month.
                                 state.showingOverviewMonth -> "Όλο το ιστορικό"
                                 state.hasActiveListScope -> "Καθαρισμός αναζήτησης και φίλτρων"
-                                else -> "Νέα κίνηση"
+                                else -> null
                             },
                             onAction = when {
                                 analyticsScope -> null
@@ -511,7 +494,7 @@ fun ActivityLedgerScreen(
                                     { onAction(ActivityAction.ClearSearchAndFilters) }
                                 }
                                 state.hasActiveListScope -> { { onAction(ActivityAction.ClearFilters) } }
-                                else -> onOpenQuickEntry
+                                else -> null
                             },
                         )
                     }
@@ -877,6 +860,7 @@ private fun ActivityEmptyState(
     title: String,
     actionLabel: String?,
     onAction: (() -> Unit)?,
+    supporting: String? = null,
 ) {
     Column(
         modifier = Modifier
@@ -890,6 +874,9 @@ private fun ActivityEmptyState(
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        supporting?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (actionLabel != null && onAction != null) {
             OutlinedButton(
                 onClick = onAction,

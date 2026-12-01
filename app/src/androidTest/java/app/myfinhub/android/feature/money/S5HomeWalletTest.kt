@@ -16,8 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.ActivityKind
-import app.myfinhub.android.feature.home.HomeAttentionItem
-import app.myfinhub.android.feature.home.HomeAttentionTone
 import app.myfinhub.android.feature.home.ProductionHomeScreen
 import app.myfinhub.android.feature.home.syntheticHomeUiState
 import java.time.LocalDate
@@ -42,6 +40,7 @@ class S5HomeWalletTest {
             }
         }
         // Web dashboard uses account title and wallet fallback, not the same title twice.
+        composeRule.onNodeWithTag("home_list").performScrollToNode(hasText("Πορτοφόλι"))
         composeRule.onAllNodesWithText("Μετρητά", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onNodeWithText("Πορτοφόλι").assertIsDisplayed()
     }
@@ -141,22 +140,19 @@ class S5HomeWalletTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun compactHome_limitsAttentionAndShowsAccountsWithoutAdminShortcut() {
-        val thirdAttention = HomeAttentionItem(
-            id = "third",
-            title = "Δεν πρέπει να εμφανίζεται",
-            reason = "Τρίτη προτεραιότητα",
-            dueLabel = "Αύριο",
-            tone = HomeAttentionTone.INFO,
-        )
-        val state = syntheticHomeUiState().let { it.copy(attentionItems = it.attentionItems + thirdAttention) }
+    fun compactHome_disclosesEveryObligationAndKeepsAccountsReachable() {
+        val original = syntheticHomeUiState()
+        val state = original.copy(attentionItems = List(8) { index ->
+            original.attentionItems.first().copy(id = "attention-$index", title = "Εκκρεμότητα $index")
+        })
+        var opened: String? = null
 
         composeRule.setContent {
             MyFinHubTheme {
                 ProductionHomeScreen(
                     state = state,
                     onAction = {},
-                    onOpenAttention = {},
+                    onOpenAttention = { opened = it },
                     onOpenSettings = {},
                     onOpenQuickEntry = {},
                     amountsVisibleOverride = true,
@@ -167,9 +163,20 @@ class S5HomeWalletTest {
         composeRule.onNodeWithText("Διαθέσιμα τώρα").assertIsDisplayed()
         composeRule.onNodeWithTag("home_global_quick_entry").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Ρυθμίσεις").assertIsDisplayed()
-        composeRule.onNodeWithText("Δεν πρέπει να εμφανίζεται").assertDoesNotExist()
-        composeRule.onNodeWithTag("home_list")
-            .performScrollToNode(hasText("Λοιποί λογαριασμοί"))
+        val list = composeRule.onNodeWithTag("home_list")
+        list.performScrollToNode(hasTestTag("home_attention_show_more"))
+        composeRule.onNodeWithTag("home_attention_row_0").assertExists()
+        composeRule.onNodeWithText("Χρειάζεται προσοχή · 8").assertExists()
+        composeRule.onNodeWithText("Όλες οι εκκρεμότητες · 7 ακόμη").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_attention_row_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_attention_show_more").performClick()
+        list.performScrollToNode(hasTestTag("home_attention_row_7"))
+        composeRule.onNodeWithTag("home_attention_row_7").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertTrue(opened == "attention-7") }
+        list.performScrollToNode(hasTestTag("home_attention_collapse"))
+        composeRule.onNodeWithTag("home_attention_collapse").performClick()
+        composeRule.onNodeWithTag("home_attention_row_1").assertDoesNotExist()
+        list.performScrollToNode(hasText("Λοιποί λογαριασμοί"))
         composeRule.onNodeWithText("Λοιποί λογαριασμοί").assertIsDisplayed()
         composeRule.onNodeWithText("Όλοι οι λογαριασμοί").assertDoesNotExist()
     }

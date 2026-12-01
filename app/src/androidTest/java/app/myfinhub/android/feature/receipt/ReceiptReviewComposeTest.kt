@@ -71,7 +71,7 @@ class ReceiptReviewComposeTest {
                 }
             }
         }
-        composeRule.onNodeWithTag("quick_entry_receipt").performClick()
+        composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().performClick()
         composeRule.runOnIdle { assertTrue(opened) }
     }
 

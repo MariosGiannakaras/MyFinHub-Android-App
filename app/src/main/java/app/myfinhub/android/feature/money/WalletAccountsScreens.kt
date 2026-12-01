@@ -569,6 +569,48 @@ private fun WalletAccountMark(account: MoneyAccount) {
     }
 }
 
+@Composable
+private fun CardCompanionEntryActions(
+    card: MoneyCard?,
+    onOpenQuickEntry: () -> Unit,
+    onAddCreditPurchase: (String) -> Unit,
+    onAddDebitExpense: (String) -> Unit,
+    transactionEntryEnabled: Boolean,
+    contextAction: @Composable () -> Unit = {},
+) {
+    val creditPurchase = canOpenCreditCardQuickEntry(card, payment = false)
+    val debitExpense = canOpenDebitCardQuickEntry(card)
+    Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs)) {
+        MyFinHubPrimaryAction(
+            label = when {
+                creditPurchase -> "Αγορά με πιστωτική"
+                debitExpense -> "Έξοδο με χρεωστική"
+                else -> "Γενική καταχώριση κίνησης"
+            },
+            icon = MyFinHubIcons.Add,
+            onClick = {
+                when {
+                    card != null && creditPurchase -> onAddCreditPurchase(card.id)
+                    card != null && debitExpense -> onAddDebitExpense(card.id)
+                    else -> onOpenQuickEntry()
+                }
+            },
+            enabled = transactionEntryEnabled,
+            modifier = Modifier.fillMaxWidth().testTag("cards_primary_action"),
+        )
+        contextAction()
+        if (creditPurchase || debitExpense) {
+            TextButton(
+                onClick = onOpenQuickEntry,
+                enabled = transactionEntryEnabled,
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                    .testTag("cards_generic_transaction"),
+            ) { Text("Γενική καταχώριση κίνησης") }
+        }
+    }
+}
+
 private fun LazyListScope.walletCardsContent(
     state: MoneyUiState,
     cardSecretState: CardSecretUiState,
@@ -601,38 +643,8 @@ private fun LazyListScope.walletCardsContent(
     val displayedCard = if (selectedCardId == null) state.cards.firstOrNull()
         else state.cards.firstOrNull { it.id == selectedCardId }
     val contextualCard = displayedCard?.let { state.uniqueActiveCardForRoute(it.id) }
-    item("cards-action") {
-        if (companionMode) {
-            val purchase = when {
-                canOpenCreditCardQuickEntry(contextualCard, payment = false) -> "Αγορά με πιστωτική"
-                canOpenDebitCardQuickEntry(contextualCard) -> "Έξοδο με χρεωστική"
-                else -> null
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                MyFinHubPrimaryAction(
-                    label = purchase ?: "Γενική καταχώριση κίνησης",
-                    icon = MyFinHubIcons.Add,
-                    onClick = {
-                        when {
-                            purchase == null -> onOpenQuickEntry()
-                            contextualCard != null && canUseCreditCardActions(contextualCard) ->
-                                onAddCreditPurchase(contextualCard.id)
-                            contextualCard != null -> onAddDebitExpense(contextualCard.id)
-                        }
-                    },
-                    enabled = transactionEntryEnabled,
-                    modifier = Modifier.fillMaxWidth().testTag("cards_primary_action"),
-                )
-                if (purchase != null) {
-                    TextButton(
-                        onClick = onOpenQuickEntry,
-                        enabled = transactionEntryEnabled,
-                        modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
-                            .testTag("cards_generic_transaction"),
-                    ) { Text("Γενική καταχώριση κίνησης") }
-                }
-            }
-        } else if (state.cards.isEmpty()) {
+    if (!companionMode) item("cards-action") {
+        if (state.cards.isEmpty()) {
             MyFinHubPrimaryAction(
                 label = "Προσθήκη κάρτας",
                 icon = MyFinHubIcons.Add,
@@ -655,7 +667,13 @@ private fun LazyListScope.walletCardsContent(
     }
     if (state.cards.isEmpty()) {
         item("cards-empty") {
-            Text("Δεν υπάρχουν ενεργές κάρτες στο MyFinHub.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
+                Text("Δεν υπάρχουν ενεργές κάρτες στο MyFinHub.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (companionMode) {
+                    CardCompanionEntryActions(null, onOpenQuickEntry, onAddCreditPurchase,
+                        onAddDebitExpense, transactionEntryEnabled)
+                }
+            }
         }
     } else {
         item("cards-stack") {
@@ -672,7 +690,18 @@ private fun LazyListScope.walletCardsContent(
         }
         if (companionMode) {
             item("card-companion-summary") {
-                val active = displayedCard ?: return@item
+                val active = displayedCard
+                if (active == null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
+                        Text(
+                            "Επίλεξε ενεργή κάρτα για ενέργειες κάρτας.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        CardCompanionEntryActions(null, onOpenQuickEntry, onAddCreditPurchase,
+                            onAddDebitExpense, transactionEntryEnabled)
+                    }
+                    return@item
+                }
                 val isCredit = canUseCreditCardActions(active)
                 val creditSnapshot = if (isCredit) creditWorkspaceFinancialSnapshot(active) else null
                 val safeCardIdentity = contextualCard != null
@@ -680,6 +709,8 @@ private fun LazyListScope.walletCardsContent(
                     modifier = Modifier.fillMaxWidth().testTag("card_companion_summary"),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
+                        Text("Επιλεγμένη κάρτα", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(active.nickname, style = MaterialTheme.typography.titleMedium)
                         if (!safeCardIdentity) {
                             Text(
@@ -697,27 +728,6 @@ private fun LazyListScope.walletCardsContent(
                                     ?: "Μη διαθέσιμο ποσό",
                                 style = MaterialTheme.typography.titleLarge,
                             )
-                            if (canOpenCreditCardQuickEntry(contextualCard, payment = true)) {
-                                FilledTonalButton(
-                                    onClick = { onPayCreditCard(active.id) },
-                                    enabled = transactionEntryEnabled,
-                                    modifier = Modifier.fillMaxWidth()
-                                        .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
-                                        .testTag("card_companion_payment"),
-                                ) { Text("Πληρωμή κάρτας") }
-                            } else {
-                                if (safeCardIdentity) {
-                                    Text(
-                                        if (creditSnapshot?.outstanding == null)
-                                            "Η οφειλή δεν είναι διαθέσιμη."
-                                        else
-                                            "Δεν υπάρχει οφειλή προς εξόφληση.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.testTag("card_companion_payment_unavailable_reason"),
-                                    )
-                                }
-                            }
                         } else {
                             Text(
                                 if (canOpenDebitCardQuickEntry(contextualCard))
@@ -726,6 +736,32 @@ private fun LazyListScope.walletCardsContent(
                                     "Οι αγορές χρεωστικής ή προπληρωμένης καταχωρίζονται ως κινήσεις λογαριασμού.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        CardCompanionEntryActions(contextualCard, onOpenQuickEntry, onAddCreditPurchase,
+                            onAddDebitExpense, transactionEntryEnabled) {
+                            if (isCredit) {
+                                if (canOpenCreditCardQuickEntry(contextualCard, payment = true)) {
+                                    FilledTonalButton(
+                                        onClick = { onPayCreditCard(active.id) },
+                                        enabled = transactionEntryEnabled,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                            .testTag("card_companion_payment"),
+                                    ) { Text("Πληρωμή κάρτας") }
+                                } else {
+                                    if (safeCardIdentity) {
+                                        Text(
+                                            if (creditSnapshot?.outstanding == null)
+                                                "Η οφειλή δεν είναι διαθέσιμη."
+                                            else
+                                                "Δεν υπάρχει οφειλή προς εξόφληση.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("card_companion_payment_unavailable_reason"),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: #580 / #579 reviewed UX source and screenshot-baseline checkpoint: require fresh exact-head Android/Tracking/Screenshot/dual S24 gates plus aggregate; merge to develop on green. Owner physical rc29 S24 in-place upgrade (preserve data/PIN/biometrics/queue), normally closed/reopened SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect; record actual results. Independent published APK audit introduced by previous checkpoint remains mandatory. No stable promotion, production finance writes, global PIN activation or bypass.
+Next: Issue #581 / android/ux-workspace-restructure-20261201: run hosted Kotlin/Compose/official screenshot generation, review actual layout deltas in light/dark/large font, adopt only approved official candidates and pass all six exact final-head gates before develop merge. Physical rc29 S24 in-place upgrade, data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production finance writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress

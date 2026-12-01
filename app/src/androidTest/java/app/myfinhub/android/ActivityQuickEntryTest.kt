@@ -36,7 +36,7 @@ class ActivityQuickEntryTest {
             composeRule.onNodeWithText("Αναζήτηση κινήσεων", useUnmergedTree = true).assertIsDisplayed()
         }
 
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
         composeRule.onNodeWithText("Ποσό εξόδου").assertIsDisplayed()
         composeRule.onNodeWithText("Περισσότεροι τύποι").assertIsDisplayed()
         // Check the transfer journey independently of the calendar/IME animation.
@@ -56,7 +56,7 @@ class ActivityQuickEntryTest {
     @Test
     fun activityDatePicker_opensAndCancelsWithoutChangingQuickEntryKind() {
         composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
         composeRule.onNodeWithText("Ποσό εξόδου").assertIsDisplayed()
 
         // The amount editor auto-focuses, so the IME can obscure the date
@@ -94,7 +94,7 @@ class ActivityQuickEntryTest {
     @Test
     fun splitEditor_exposesAccountingPartsInsteadOfPeopleCount() {
         composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
 
         composeRule.onNodeWithText("Περισσότεροι τύποι").performClick()
         composeRule.onNodeWithTag("quick_entry_kind_list")
@@ -115,7 +115,7 @@ class ActivityQuickEntryTest {
     @Test
     fun systemAndToolbarBackUseIdenticalDiscardActionsForAnUnsavedDraft() {
         composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
         composeRule.onNodeWithText("Έσοδο").performClick()
         // Exercise the Activity's registered system Back callback directly.
         // Espresso root-focus lookup can time out during IME transitions on
@@ -135,7 +135,7 @@ class ActivityQuickEntryTest {
     @Test
     fun dirtyTransactionDraft_requiresExplicitDiscardOnBack() {
         composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
 
         composeRule.onNodeWithText("Έσοδο").performClick()
         composeRule.onNodeWithContentDescription("Πίσω").performClick()
