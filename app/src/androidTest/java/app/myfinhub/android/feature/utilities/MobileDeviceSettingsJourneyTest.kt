@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.app.DeviceSessionsUiSnapshot
+import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import app.myfinhub.android.core.network.DeviceSessionRecord
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.platform.app.InstrumentationRegistry
@@ -194,4 +195,40 @@ class MobileDeviceSettingsJourneyTest {
         compose.onNodeWithText("Αποσύνδεση από αυτή τη συσκευή").assertDoesNotExist()
         compose.onNodeWithText("Ασφάλεια και ειδοποιήσεις").performScrollTo().assertIsDisplayed()
     }
+    @Test fun sameOwnerLockRetainsDeviceNicknameButWaitsForFreshDeviceRegistry() {
+        val id = "5b90719d-65c1-4abc-8299-3e07b192ac00"
+        val row = DeviceSessionRecord(
+            id, "android", "Work phone", null,
+            "2026-10-01T09:00:00Z", "2026-10-16T09:00:00Z", true,
+            nickname = "Work phone", defaultLabel = "Galaxy S24 Ultra", systemName = "Android",
+        )
+        val unlocked = mutableStateOf(true)
+        val snapshot = mutableStateOf(DeviceSessionsUiSnapshot(loaded = true, devices = listOf(row)))
+        val calls = mutableListOf<Pair<String, String>>()
+        compose.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                MobileDeviceSettingsScreen(
+                    onBack = {}, onLogout = {}, deviceSessions = snapshot.value,
+                    onRenameDeviceSession = { target, nickname -> calls += target to nickname },
+                )
+            }
+        } }
+        compose.onNodeWithTag("mobile_settings_device_sessions").performScrollTo().performClick()
+        compose.onNodeWithTag("device_nickname_$id").performScrollTo().performClick()
+        compose.onNodeWithTag("device_nickname_field").performTextReplacement("Travel phone")
+        compose.runOnIdle { unlocked.value = false }
+        compose.onNodeWithTag("device_nickname_confirm").assertDoesNotExist()
+        compose.runOnIdle {
+            snapshot.value = DeviceSessionsUiSnapshot()
+            unlocked.value = true
+        }
+        compose.onNodeWithTag("device_nickname_confirm").assertDoesNotExist()
+        compose.runOnIdle {
+            snapshot.value = DeviceSessionsUiSnapshot(loaded = true, devices = listOf(row))
+        }
+        compose.onNodeWithTag("device_nickname_confirm").performClick()
+        compose.runOnIdle { assertEquals(listOf(id to "Travel phone"), calls) }
+    }
+
 }

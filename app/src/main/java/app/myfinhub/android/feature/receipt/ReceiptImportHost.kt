@@ -80,7 +80,7 @@ internal data class ReceiptImportController(
 internal val LocalReceiptImportController = staticCompositionLocalOf<ReceiptImportController?> { null }
 
 private enum class ReceiptPhase { CHOOSE, BANK_INBOX, BANK_TEXT, BANK_LOOKUP, BANK_ALIASES, CAMERA_PERMISSION, CAMERA_READY, CAMERA, QR_SCAN, PICKER, RECOGNIZE, REVIEW, ERROR }
-private enum class ReceiptFailure { CAMERA_PERMISSION, CAMERA_LAUNCH, QR_LAUNCH, PICKER_LAUNCH, RECOGNITION }
+private enum class ReceiptFailure { CAMERA_PERMISSION, CAMERA_LAUNCH, QR_LAUNCH, PICKER_LAUNCH, RECOGNITION, EXTERNAL_PENDING }
 private data class ReceiptRequest(
     val ownerId: String,
     val phase: ReceiptPhase,
@@ -98,12 +98,18 @@ private data class ReceiptRequest(
 internal fun receiptOwner(auth: AuthShellUiState): String? = when (auth) {
     is AuthShellUiState.Ready -> auth.session.userId
     is AuthShellUiState.Locked -> auth.session.userId
-    // Loading can be same-owner authentication returning from an external activity.
+    is AuthShellUiState.SharedLocked -> auth.session.userId
     else -> null
 }
 
-internal fun mayKeepReceiptRequest(ownerId: String, auth: AuthShellUiState): Boolean =
-    auth == AuthShellUiState.Loading || receiptOwner(auth) == ownerId
+internal fun mayKeepReceiptRequest(
+    ownerId: String,
+    auth: AuthShellUiState,
+    continuationOwner: String? = receiptOwner(auth),
+): Boolean = if (auth == AuthShellUiState.Loading) {
+    // Only the auth controller knows whether Loading is an actual same-owner unlock.
+    continuationOwner == ownerId
+} else receiptOwner(auth) == ownerId
 
 private fun cameraDirectory(context: Context) = File(context.cacheDir, "receipt-capture")
 
@@ -133,6 +139,7 @@ internal fun ReceiptImportHost(
     existingBankEventIds: Set<String> = emptySet(),
     activeBankDraftId: String? = null,
     currentBankSmsMayHandle: (PendingBankSms) -> Boolean = { true },
+    continuationOwner: String? = receiptOwner(auth),
     qrScanner: @Composable ((ReceiptQrRead) -> Unit, () -> Unit, () -> Unit) -> Unit = { read, failure, dismiss ->
         ReceiptQrScanner(read, failure, dismiss)
     },
@@ -144,6 +151,8 @@ internal fun ReceiptImportHost(
     var request by remember { mutableStateOf<ReceiptRequest?>(null) }
     var reviewed by remember { mutableStateOf<Pair<String, ReceiptPrefill>?>(null) }
     val liveAuth by rememberUpdatedState(auth)
+    val liveContinuationOwner by rememberUpdatedState(continuationOwner)
+    val externalResults = remember { ReceiptExternalResultGate() }
     val mayEdit by rememberUpdatedState(currentOwnerMayEdit)
     val liveBankEventIds by rememberUpdatedState(existingBankEventIds)
     val liveBankDraftId by rememberUpdatedState(activeBankDraftId)
@@ -175,16 +184,18 @@ internal fun ReceiptImportHost(
     val pickerContract = remember { ActivityResultContracts.PickVisualMedia() }
     val camera = rememberLauncherForActivityResult(cameraContract) { success ->
         val active = request
-        if (active?.phase == ReceiptPhase.CAMERA) {
-            if (success && active.image != null && mayKeepReceiptRequest(active.ownerId, liveAuth)) {
+        if (externalResults.consume(ReceiptExternalKind.CAMERA, active?.token) &&
+            active?.phase == ReceiptPhase.CAMERA) {
+            if (success && active.image != null && mayKeepReceiptRequest(active.ownerId, liveAuth, liveContinuationOwner)) {
                 request = active.copy(phase = ReceiptPhase.RECOGNIZE)
             } else clear()
         }
     }
     val picker = rememberLauncherForActivityResult(pickerContract) { uri ->
         val active = request
-        if (active?.phase == ReceiptPhase.PICKER) {
-            if (uri != null && uri.scheme == "content" && mayKeepReceiptRequest(active.ownerId, liveAuth)) {
+        if (externalResults.consume(ReceiptExternalKind.PICKER, active?.token) &&
+            active?.phase == ReceiptPhase.PICKER) {
+            if (uri != null && uri.scheme == "content" && mayKeepReceiptRequest(active.ownerId, liveAuth, liveContinuationOwner)) {
                 request = active.copy(phase = ReceiptPhase.RECOGNIZE, image = uri)
             } else clear()
         }
@@ -192,8 +203,9 @@ internal fun ReceiptImportHost(
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val pending = request
-        if (pending?.phase == ReceiptPhase.CAMERA_PERMISSION) {
-            if (!mayKeepReceiptRequest(pending.ownerId, liveAuth)) clear()
+        if (externalResults.consume(ReceiptExternalKind.PERMISSION, pending?.token) &&
+            pending?.phase == ReceiptPhase.CAMERA_PERMISSION) {
+            if (!mayKeepReceiptRequest(pending.ownerId, liveAuth, liveContinuationOwner)) clear()
             else request = pending.copy(
                 phase = if (granted) ReceiptPhase.CAMERA_READY else ReceiptPhase.ERROR,
                 failure = if (granted) null else ReceiptFailure.CAMERA_PERMISSION,
@@ -207,9 +219,14 @@ internal fun ReceiptImportHost(
             PackageManager.PERMISSION_GRANTED) {
             request = active.copy(phase = ReceiptPhase.CAMERA_READY, qrOnly = qrOnly)
         } else {
+            if (!externalResults.begin(ReceiptExternalKind.PERMISSION, active.token)) {
+                request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.EXTERNAL_PENDING)
+                return
+            }
             request = active.copy(phase = ReceiptPhase.CAMERA_PERMISSION, qrOnly = qrOnly)
             try { permission.launch(Manifest.permission.CAMERA) }
             catch (_: Exception) {
+                externalResults.abort(ReceiptExternalKind.PERMISSION, active.token)
                 request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.CAMERA_PERMISSION)
             }
         }
@@ -289,12 +306,19 @@ internal fun ReceiptImportHost(
     }
     val active = request
     val requestOwner = active?.ownerId ?: reviewed?.first
-    LaunchedEffect(auth, requestOwner) {
-        if (requestOwner != null && !mayKeepReceiptRequest(requestOwner, auth)) clear()
+    LaunchedEffect(auth, continuationOwner, requestOwner) {
+        if (requestOwner != null && !mayKeepReceiptRequest(requestOwner, auth, continuationOwner)) clear()
+    }
+    // Ordinary edited receipt values belong to the exact in-memory request, not the
+    // disposable review dialog. Sensitive bank review state is still cleared below.
+    val reviewInputs = remember(active?.token, active?.proposal) {
+        active?.proposal?.let(::ReceiptReviewInputs)
     }
     LaunchedEffect(active, readyOwner) {
-        // A live preview is never resumed automatically after lock/authority loss.
-        if (active != null && (active.phase in setOf(ReceiptPhase.QR_SCAN, ReceiptPhase.BANK_INBOX, ReceiptPhase.BANK_TEXT, ReceiptPhase.BANK_LOOKUP, ReceiptPhase.BANK_ALIASES) ||
+        // Live QR, pasted SMS, lookup and bank review must not survive authority loss.
+        // The inbox navigation alone may resume after an authorized same-owner unlock;
+        // it re-reads current rows, consent and Android permissions, not a saved preview.
+        if (active != null && (active.phase in setOf(ReceiptPhase.QR_SCAN, ReceiptPhase.BANK_TEXT, ReceiptPhase.BANK_LOOKUP, ReceiptPhase.BANK_ALIASES) ||
                 active.proposal?.bankAlert != null) && active.ownerId != readyOwner) {
             if (request == active) clear()
             return@LaunchedEffect
@@ -326,6 +350,10 @@ internal fun ReceiptImportHost(
             if (active.qrOnly) {
                 request = active.copy(phase = ReceiptPhase.QR_SCAN)
             } else {
+                if (!externalResults.begin(ReceiptExternalKind.CAMERA, active.token)) {
+                    request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.EXTERNAL_PENDING)
+                    return@LaunchedEffect
+                }
                 var file: File? = null
                 try {
                     val directory = cameraDirectory(context)
@@ -335,6 +363,7 @@ internal fun ReceiptImportHost(
                     request = active.copy(phase = ReceiptPhase.CAMERA, image = uri, cameraFile = file)
                     camera.launch(uri)
                 } catch (_: Exception) {
+                    externalResults.abort(ReceiptExternalKind.CAMERA, active.token)
                     file?.delete()
                     request = active.copy(phase = ReceiptPhase.ERROR, image = null, cameraFile = null,
                         failure = ReceiptFailure.CAMERA_LAUNCH)
@@ -431,10 +460,15 @@ internal fun ReceiptImportHost(
                     onCamera = { beginCamera(active, qrOnly = false) },
                     onGallery = {
                         if (mayEdit(active.ownerId) && request == active) {
-                            request = active.copy(phase = ReceiptPhase.PICKER)
-                            try { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                            catch (_: Exception) {
-                                request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.PICKER_LAUNCH)
+                            if (externalResults.begin(ReceiptExternalKind.PICKER, active.token)) {
+                                request = active.copy(phase = ReceiptPhase.PICKER)
+                                try { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                                catch (_: Exception) {
+                                    externalResults.abort(ReceiptExternalKind.PICKER, active.token)
+                                    request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.PICKER_LAUNCH)
+                                }
+                            } else {
+                                request = active.copy(phase = ReceiptPhase.ERROR, failure = ReceiptFailure.EXTERNAL_PENDING)
                             }
                         }
                     },
@@ -525,6 +559,7 @@ internal fun ReceiptImportHost(
         ReceiptPhase.REVIEW -> active.proposal?.let { proposal ->
             ReceiptReviewDialog(
                 proposal = proposal,
+                retainedInputs = reviewInputs,
                 activityItems = activityItems,
                 categoryOptions = categoryOptions,
                 onDismiss = { clear() },
@@ -566,6 +601,7 @@ internal fun ReceiptImportHost(
                 ReceiptFailure.QR_LAUNCH -> "Δεν άνοιξε η σάρωση QR"
                 ReceiptFailure.CAMERA_LAUNCH -> "Δεν άνοιξε η κάμερα"
                 ReceiptFailure.PICKER_LAUNCH -> "Δεν άνοιξε η επιλογή φωτογραφίας"
+                ReceiptFailure.EXTERNAL_PENDING -> "Εκκρεμεί προηγούμενη εξωτερική ενέργεια"
                 else -> "Δεν έγινε αναγνώριση"
             }, modifier = Modifier.testTag("receipt_error_title")) },
             text = { Text(when (active.failure) {
@@ -573,6 +609,7 @@ internal fun ReceiptImportHost(
                 ReceiptFailure.QR_LAUNCH -> "Δοκίμασε ξανά ή εισήγαγε φωτογραφία της απόδειξης."
                 ReceiptFailure.CAMERA_LAUNCH -> "Δοκίμασε ξανά ή επίλεξε φωτογραφία. Δεν έγινε αναγνώριση εικόνας."
                 ReceiptFailure.PICKER_LAUNCH -> "Δοκίμασε ξανά ή χρησιμοποίησε την κάμερα. Δεν έγινε αναγνώριση εικόνας."
+                ReceiptFailure.EXTERNAL_PENDING -> "Περίμενε να ολοκληρωθεί η προηγούμενη επιλογή ή άδεια και δοκίμασε ξανά. Δεν συσχετίζεται παλιό αποτέλεσμα με νέα απόδειξη."
                 else -> "Χρησιμοποίησε καθαρή φωτογραφία JPEG ή PNG έως 12 MB, ή συνέχισε χειροκίνητα."
             }) },
             confirmButton = { TextButton(onClick = { request = ReceiptRequest(active.ownerId, ReceiptPhase.CHOOSE) }) { Text("Ξανά") } },
@@ -630,6 +667,17 @@ internal fun BankAlertTextDialog(
     )
 }
 
+/** In-memory editable values only. Duplicate, QR and bank confirmations stay dialog-local. */
+internal class ReceiptReviewInputs(proposal: ReceiptProposal) {
+    val amount = mutableStateOf(proposal.totalCents?.takeIf { proposal.currency == ReceiptCurrency.EUR }
+        ?.let(::receiptAmountText).orEmpty())
+    val merchant = mutableStateOf(proposal.merchant)
+    val date = mutableStateOf(proposal.date?.toString().orEmpty())
+    val confirmedEuro = mutableStateOf(proposal.currency == ReceiptCurrency.EUR)
+    val useSplit = mutableStateOf(false)
+    val lines = mutableStateOf(proposal.items.map { receiptAmountText(it.cents) })
+}
+
 @Composable
 internal fun ReceiptReviewDialog(
     proposal: ReceiptProposal,
@@ -638,20 +686,19 @@ internal fun ReceiptReviewDialog(
     onApply: (ReceiptPrefill) -> Unit,
     categoryOptions: List<ActivityCategoryOption> = emptyList(),
     onSaveAlias: (suspend (String) -> Boolean)? = null,
+    retainedInputs: ReceiptReviewInputs? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     val aliasScope = rememberCoroutineScope()
     var aliasBusy by remember(proposal) { mutableStateOf(false) }
     var aliasStatus by remember(proposal) { mutableStateOf<String?>(null) }
-    var amount by remember(proposal) {
-        mutableStateOf(proposal.totalCents?.takeIf { proposal.currency == ReceiptCurrency.EUR }
-            ?.let(::receiptAmountText).orEmpty())
-    }
-    var merchant by remember(proposal) { mutableStateOf(proposal.merchant) }
-    var date by remember(proposal) { mutableStateOf(proposal.date?.toString().orEmpty()) }
-    var confirmedEuro by remember(proposal) { mutableStateOf(proposal.currency == ReceiptCurrency.EUR) }
-    var useSplit by remember(proposal) { mutableStateOf(false) }
-    var lines by remember(proposal) { mutableStateOf(proposal.items.map { receiptAmountText(it.cents) }) }
+    val inputs = retainedInputs ?: remember(proposal) { ReceiptReviewInputs(proposal) }
+    var amount by inputs.amount
+    var merchant by inputs.merchant
+    var date by inputs.date
+    var confirmedEuro by inputs.confirmedEuro
+    var useSplit by inputs.useSplit
+    var lines by inputs.lines
     var duplicateConfirmed by remember(amount, date, merchant, activityItems, confirmedEuro) { mutableStateOf(false) }
     val qr = proposal.qrReview
     val fiscal = qr?.fiscal
@@ -771,7 +818,7 @@ internal fun ReceiptReviewDialog(
                 }
                 OutlinedTextField(
                     value = date, onValueChange = { date = it.take(10) },
-                    label = { Text("Ημερομηνία (ΕΕΕΕ-ΜΜ-ΗΗ)") }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Ημερομηνία (ΕΕΕΕ-ΜΜ-ΗΗ)") }, modifier = Modifier.fillMaxWidth().testTag("receipt_review_date"),
                     singleLine = true,
                 )
                 if (suggestion != null && !useSplit) {

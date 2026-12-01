@@ -502,7 +502,16 @@ class ReceiptLaunchComposeTest {
 
     @Test
     fun photoPickerActuallyLaunchesAndReturnsImageThroughRealOcrToReview() {
-        showHost()
+        val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE, "photo-owner", AssuranceLevel.AAL2)
+        val auth = mutableStateOf<AuthShellUiState>(AuthShellUiState.Ready(owner))
+        composeRule.setContent { MyFinHubTheme {
+            ReceiptImportHost(
+                auth = auth.value, authorized = auth.value is AuthShellUiState.Ready,
+                activityItems = emptyList(),
+                currentOwnerMayEdit = { it == owner.userId && auth.value is AuthShellUiState.Ready },
+                continuationOwner = owner.userId,
+            ) { ProductionQuickEntryScreen(QuickEntryUiState(), {}, {}) }
+        } }
         val context = instrumentation.targetContext
         val directory = File(context.cacheDir, "receipt-capture").apply { check(isDirectory || mkdirs()) }
         val fixture = File.createTempFile("synthetic-receipt-", ".png", directory)
@@ -530,6 +539,8 @@ class ReceiptLaunchComposeTest {
                 if (action !in setOf(MediaStore.ACTION_PICK_IMAGES, Intent.ACTION_OPEN_DOCUMENT,
                         "androidx.activity.result.contract.action.SYSTEM_FALLBACK_PICK_IMAGES")) return null
                 captured.set(Intent(intent))
+                // Model ON_STOP before delivery while keeping the real registered launcher.
+                auth.value = AuthShellUiState.Locked(owner, false, PinAttemptStatus(true, 5))
                 return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
             }
         }
@@ -537,6 +548,8 @@ class ReceiptLaunchComposeTest {
         try {
             startReceipt("receipt_gallery")
             assertNotNull("Photo picker never reached the Android activity launch", captured.get())
+            composeRule.onNodeWithTag("receipt_review_amount").assertDoesNotExist()
+            composeRule.runOnIdle { auth.value = AuthShellUiState.Ready(owner) }
             composeRule.waitUntil(timeoutMillis = 45_000) {
                 composeRule.onAllNodesWithTag("receipt_review_amount").fetchSemanticsNodes().isNotEmpty()
             }
@@ -592,4 +605,63 @@ class ReceiptLaunchComposeTest {
         composeRule.runOnIdle { requireNotNull(callback.get())(result) }
         composeRule.onNodeWithTag("receipt_review_amount").assertTextContains("18.35")
     }
+    @Test fun ordinaryReviewedReceiptRetainsEditsAcrossSameOwnerLockButNotLogout() {
+        val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE, "receipt-owner", AssuranceLevel.AAL2)
+        val auth = mutableStateOf<AuthShellUiState>(AuthShellUiState.Ready(owner))
+        val continuation = mutableStateOf<String?>(owner.userId)
+        val callback = AtomicReference<((ReceiptQrRead) -> Unit)?>(null)
+        val result = ReceiptQrRead(ReceiptQrStatus.AADE,
+            FiscalReceiptQr(1835, LocalDateTime.of(2026, 11, 26, 10, 37), "synthetic"))
+        composeRule.setContent { MyFinHubTheme {
+            ReceiptImportHost(
+                auth = auth.value, authorized = auth.value is AuthShellUiState.Ready,
+                activityItems = emptyList(), continuationOwner = continuation.value,
+                currentOwnerMayEdit = { it == owner.userId && auth.value is AuthShellUiState.Ready },
+                qrScanner = { read, _, _ ->
+                    callback.set(read)
+                    Text("Scanner", Modifier.testTag("synthetic_live_scanner"))
+                },
+            ) { ProductionQuickEntryScreen(QuickEntryUiState(), {}, {}) }
+        } }
+        startReceipt("receipt_scan_qr")
+        composeRule.onNodeWithTag("synthetic_live_scanner").assertIsDisplayed()
+        composeRule.runOnIdle { requireNotNull(callback.get())(result) }
+        composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().performTextReplacement("19.45")
+        composeRule.onNodeWithTag("receipt_review_merchant").performScrollTo().performTextReplacement("Synthetic shop")
+        composeRule.onNodeWithTag("receipt_review_date").performScrollTo().performTextReplacement("2026-11-25")
+        composeRule.runOnIdle { auth.value = AuthShellUiState.SharedLocked(owner) }
+        composeRule.onNodeWithTag("receipt_review_amount").assertDoesNotExist()
+        composeRule.runOnIdle { auth.value = AuthShellUiState.Loading }
+        composeRule.onNodeWithTag("receipt_review_amount").assertDoesNotExist()
+        composeRule.runOnIdle { auth.value = AuthShellUiState.Ready(owner) }
+        composeRule.onNodeWithTag("receipt_review_amount").assertTextContains("19.45")
+        composeRule.onNodeWithTag("receipt_review_merchant").assertTextContains("Synthetic shop")
+        composeRule.onNodeWithTag("receipt_review_date").assertTextContains("2026-11-25")
+        composeRule.runOnIdle { continuation.value = null; auth.value = AuthShellUiState.Loading }
+        composeRule.onNodeWithTag("receipt_review_amount").assertDoesNotExist()
+        composeRule.runOnIdle { continuation.value = owner.userId; auth.value = AuthShellUiState.Ready(owner) }
+        composeRule.onNodeWithTag("receipt_review_amount").assertDoesNotExist()
+    }
+
+    @Test fun bankInboxNavigationResumesOnlyForSameOwnerAndRereadsPermissionState() {
+        val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE, "inbox-resume-owner", AssuranceLevel.AAL2)
+        val auth = mutableStateOf<AuthShellUiState>(AuthShellUiState.Ready(owner))
+        val requested = mutableStateOf(true)
+        composeRule.setContent { MyFinHubTheme {
+            ReceiptImportHost(
+                auth = auth.value, authorized = auth.value is AuthShellUiState.Ready,
+                activityItems = emptyList(),
+                currentOwnerMayEdit = { it == owner.userId && auth.value is AuthShellUiState.Ready },
+                bankInboxRequested = requested.value, onBankInboxOpened = { requested.value = false },
+            ) { ProductionQuickEntryScreen(QuickEntryUiState(), {}, {}) }
+        } }
+        composeRule.onNodeWithText("Εισερχόμενα τραπεζικά SMS").assertIsDisplayed()
+        composeRule.runOnIdle { auth.value = AuthShellUiState.Locked(owner, false, PinAttemptStatus(true, 5)) }
+        composeRule.onNodeWithText("Εισερχόμενα τραπεζικά SMS").assertDoesNotExist()
+        composeRule.runOnIdle { auth.value = AuthShellUiState.Ready(owner) }
+        composeRule.onNodeWithText("Εισερχόμενα τραπεζικά SMS").assertIsDisplayed()
+        composeRule.runOnIdle { auth.value = AuthShellUiState.Ready(owner.copy(userId = "different-owner")) }
+        composeRule.onNodeWithText("Εισερχόμενα τραπεζικά SMS").assertDoesNotExist()
+    }
+
 }

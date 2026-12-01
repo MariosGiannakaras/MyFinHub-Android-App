@@ -5,8 +5,8 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] #580 / #579: require six exact-head checks on reviewed screenshot-baseline checkpoint, review clean base and review threads, merge to develop on green; physical rc29 recording is not acceptance of these new source changes.
-- [ ] Verify final reviewed bank handoff correction on android/d8-bank-sms-final-reviewed-handoff-20261201 with all six exact-head checks and the real host/app replacement regression; merge on green with stable base/clean reviews.
+- [ ] #580, #576, #584 and #586 integrated into develop; review #587 external receipt/settings continuation on android/ux-external-lock-continuity-20261201. Require all six exact-head checks and clean review/stable base before merge.
+- [ ] After #587 integration, assess remaining production security/editor lifecycle boundaries by actual routes and owner policy; do not broaden into inaccessible legacy screens or retain sensitive values across revoked authority.
 - [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#575 integrated corrections and final reviewed-handoff correction need an explicitly authorized updated artifact for final owner acceptance. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 ## Completed foundations
@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: #584 merged develop exact tested tree. Review draft PR for #585 (android/ux-secondary-lock-drafts-20261201): secondary editor restoration and fail-closed target/submission handling. Require fresh exact-head Android/Tracking/Screenshot/dual S24 and aggregate; merge only on all six green. After integration review remaining forecast/settings drafts and lifecycle of external capture/picker actions by evidence; no killed-process guarantee. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass.
+Next: #586 merged develop exact tested tree. Review draft PR for #587 (android/ux-external-lock-continuity-20261201): external receipt camera/gallery/permission result correlation, review edit continuity and device nickname restoration after fresh validation. Require exact-head Android/Tracking/Screenshot/dual S24 and aggregate; merge only on all six green. No killed-process guarantee. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress
