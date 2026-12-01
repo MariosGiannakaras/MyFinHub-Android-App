@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Issue #581 / android/ux-workspace-restructure-20261201: run hosted Kotlin/Compose/official screenshot generation, review actual layout deltas in light/dark/large font, adopt only approved official candidates and pass all six exact final-head gates before develop merge. Physical rc29 S24 in-place upgrade, data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production finance writes, global PIN activation or bypass.
+Next: PR #582 / #581: 23 reviewed official screenshot deltas adopted; require all six fresh exact-head checks and stable base/clean reviews before squash merge to develop. Physical S24 rc29 in-place upgrade, data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production finance writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress

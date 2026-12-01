@@ -133,3 +133,44 @@ distribution download is unavailable (network unreachable before
 compilation). Hosted tests and fresh official render review are required;
 do not adopt the old goldens or infer physical S24 usability. No
 finance persistence, auth, vault, root navigation or release changes.
+
+### Structural redesign visual validation — PR #582
+
+Exact source head `defe16527e00cc2eb937261606ac705fa45828ec`:
+Project Tracking 46614381205 and Android CI 46614381938 succeeded.
+UI Quality 46614381236: S24 emulator shard 0 (142527524344,
+250 tests), shard 1 (142527524213, 230 tests), both zero failures
+and zero skips; aggregate 142536440492 succeeded. Screenshot job
+142527523836 failed only at the expected old-reference comparison
+(23 ImageComparisonAssertionErrors of 117), then successfully generated
+official candidates. Artifact 15468659267 downloaded and SHA-256 verified
+`250e6f46440cac1776910ad933ab127db9f7e4be6a58fdba4b925235914f4e45`.
+
+Compared all 117 official PNGs against the prior goldens: 23 changed,
+94 byte-identical, no additions/removals. Reviewed each changed render
+side by side at light/dark and 150% where provided:
+
+- Home: full account renders preserve three primary account curves and
+  account-specific actions; overview is visibly grouped and the counted
+  disclosure makes hidden attention actionable. Snackbar remains above
+  navigation. At 150% the first account gains viewport space.
+- Activity: primary creation and filters are in the header, and the
+  ledger starts earlier. Empty and no-match states remain distinct.
+  The narrow/large-font header uses touch-sized accessible icon actions.
+- Cards: deck precedes contextual identity and debit entry controls.
+  At 150%, the readable active-card label remains useful for users who
+  cannot read the smaller fixed-proportion card face; the summary
+  anchors actions to the selection. Credit routing and payment are
+  separately covered by the hosted journey tests.
+- Quick Entry: daily types fit the natural width even at 150%, amount
+  is visually dominant, and the section label separates details;
+  payment, split and reconciliation retain their actual field semantics.
+  Scrollable lower fields, including split allocation, may extend below
+  the viewport; the persistent save footer remains visible.
+
+Adopted only the 23 inspected official PNGs; verified the entire
+117-image reference tree matches the artifact and synchronized all
+29 public mirrors. A fresh exact-final-head six-gate run remains
+mandatory before integration. Actual device gestures, TalkBack,
+IME and physical S24 acceptance remain unverified. No APK or
+production data change.
