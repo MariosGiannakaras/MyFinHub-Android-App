@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
@@ -45,6 +46,7 @@ import app.myfinhub.android.BuildConfig
 import app.myfinhub.android.app.DeviceSessionsUiSnapshot
 import app.myfinhub.android.core.network.normalizedDeviceNickname
 import app.myfinhub.android.core.network.DeviceSessionRecord
+import app.myfinhub.android.core.network.revocableDeviceSession
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -71,6 +73,7 @@ fun MobileDeviceSettingsScreen(
     onRenameDeviceSession: ((String, String) -> Unit)? = null,
     onOpenBankSms: (() -> Unit)? = null,
     pendingBankSmsCount: Int = 0,
+    onRevokeDeviceSession: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val updater = LocalUpdateController.current
@@ -202,9 +205,10 @@ fun MobileDeviceSettingsScreen(
                 }
             }
 
-            DeviceNicknameSettings(
+            ConnectedDeviceSettings(
                 snapshot = deviceSessions,
                 onRename = onRenameDeviceSession,
+                onRevoke = onRevokeDeviceSession,
             )
 
             if (BuildConfig.SELF_UPDATE_ENABLED) {
@@ -270,14 +274,47 @@ private fun showAndroidSettingsUnavailable(context: Context) {
 
 /** Only server-confirmed, uniquely identified devices from the current authenticated frame. */
 @Composable
-private fun DeviceNicknameSettings(
+private fun ConnectedDeviceSettings(
     snapshot: DeviceSessionsUiSnapshot,
     onRename: ((String, String) -> Unit)?,
+    onRevoke: ((String) -> Unit)?,
 ) {
     val busy = snapshot.renamingSessionId != null || snapshot.revokingSessionId != null
     var expanded by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf("") }
+    // A destructive confirmation must never survive a lock or route recreation.
+    var pendingRevoke by remember { mutableStateOf<DeviceSessionRecord?>(null) }
+    val confirmRevoke = pendingRevoke?.takeIf { reviewed ->
+        snapshot.loaded && !busy && onRevoke != null &&
+            revocableDeviceSession(reviewed.sessionId, snapshot.devices) == reviewed
+    }
+    LaunchedEffect(pendingRevoke, confirmRevoke) {
+        if (pendingRevoke != null && confirmRevoke == null) pendingRevoke = null
+    }
+    if (confirmRevoke != null && onRevoke != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRevoke = null },
+            title = { Text("Αποσύνδεση συσκευής;") },
+            text = { Text("Η συσκευή «${confirmRevoke.label}» θα αποσυνδεθεί. Τα συγχρονισμένα οικονομικά δεδομένα δεν διαγράφονται.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val reviewed = pendingRevoke
+                        pendingRevoke = null
+                        val target = revocableDeviceSession(reviewed?.sessionId, snapshot.devices)
+                        if (reviewed != null && target != null && target == reviewed && snapshot.loaded && !busy) {
+                            onRevoke(target.sessionId)
+                        }
+                    },
+                    modifier = Modifier.testTag("device_revoke_confirm"),
+                ) { Text("Αποσύνδεση", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRevoke = null }) { Text("Ακύρωση") }
+            },
+        )
+    }
     // A new mount after a same-owner lock can start without the server's
     // device metadata. Keep draft text hidden until revalidation returns.
     // Losing an already loaded registry while mounted remains a real revocation.
@@ -329,7 +366,9 @@ private fun DeviceNicknameSettings(
             },
         )
     }
-    if (!snapshot.loaded || snapshot.devices.none { it.defaultLabel != null }) return
+    if (!snapshot.loaded || snapshot.devices.none {
+            it.defaultLabel != null || onRevoke != null
+        }) return
     MyFinHubSettingsSection(title = "Συνδεδεμένες συσκευές") {
         // Long-lived browser sessions must not bury updates, support or sign-out.
         // Opening the group is explicit; current-session entries appear first.
@@ -379,22 +418,48 @@ private fun DeviceNicknameSettings(
                 details.takeIf(String::isNotBlank) ?: device.platform,
                 lastSeen?.let { "Τελευταία δραστηριότητα: $it" },
             ).joinToString("\n")
-            if (device.defaultLabel != null && onRename != null && !busy) {
-                MyFinHubSettingsLinkRow(
-                    label = device.label,
-                    leadingIcon = MyFinHubIcons.Edit,
-                    supporting = supporting,
-                    onClick = {
-                        draft = device.nickname.orEmpty()
-                        editingId = device.sessionId
-                    },
-                    modifier = Modifier.testTag("device_nickname_" + device.sessionId),
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs)) {
-                    Text(device.label, style = MaterialTheme.typography.bodyMedium)
-                    Text(supporting, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    if (device.defaultLabel != null && onRename != null && !busy) {
+                        MyFinHubSettingsLinkRow(
+                            label = device.label,
+                            leadingIcon = MyFinHubIcons.Edit,
+                            supporting = supporting,
+                            onClick = {
+                                draft = device.nickname.orEmpty()
+                                editingId = device.sessionId
+                            },
+                            modifier = Modifier.testTag("device_nickname_" + device.sessionId),
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs)) {
+                            Text(device.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(supporting, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (snapshot.revokingSessionId == device.sessionId) {
+                        Text("Αποσύνδεση σε εξέλιξη…", style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("device_revoking_${device.sessionId}"))
+                    }
+                }
+                if (onRevoke != null && revocableDeviceSession(device.sessionId, snapshot.devices) != null) {
+                    IconButton(
+                        enabled = !busy,
+                        onClick = {
+                            if (!busy && snapshot.loaded) {
+                                pendingRevoke = revocableDeviceSession(device.sessionId, snapshot.devices)
+                            }
+                        },
+                        modifier = Modifier.testTag("device_revoke_${device.sessionId}"),
+                    ) {
+                        Icon(MyFinHubIcons.Clear, contentDescription = "Αποσύνδεση ${device.label}",
+                            tint = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }

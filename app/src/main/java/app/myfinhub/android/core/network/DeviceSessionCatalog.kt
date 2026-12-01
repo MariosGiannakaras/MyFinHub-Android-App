@@ -37,6 +37,15 @@ private val deviceSessionId = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+/** Only a unique, valid UUID, non-current server session can be revoked. */
+internal fun revocableDeviceSession(
+    sessionId: String?,
+    deviceSessions: List<DeviceSessionRecord>,
+): DeviceSessionRecord? = sessionId
+    ?.takeIf(deviceSessionId::matches)
+    ?.let { id -> deviceSessions.singleOrNull { it.sessionId == id } }
+    ?.takeUnless(DeviceSessionRecord::current)
+
 internal fun parseDeviceSessions(body: String, json: Json = Json): List<DeviceSessionRecord>? {
     val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
     val rows = root["devices"] as? JsonArray ?: return null

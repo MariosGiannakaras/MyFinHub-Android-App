@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import app.myfinhub.android.BuildConfig
 import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.network.DeviceSessionRecord
+import app.myfinhub.android.core.network.revocableDeviceSession
 import app.myfinhub.android.core.network.ServerFinanceHistorySummary
 import app.myfinhub.android.core.network.visibleServerFinanceHistoryPoints
 import app.myfinhub.android.core.network.WebAccountSecurityChange
@@ -47,15 +48,6 @@ import app.myfinhub.android.designsystem.MyFinHubOutlinedAction
 import app.myfinhub.android.designsystem.MyFinHubScreenHeader
 import app.myfinhub.android.designsystem.MyFinHubSectionCard
 import app.myfinhub.android.designsystem.MyFinHubSpacing
-
-/** Only a unique, nonblank, non-current server session can be revoked. */
-internal fun revocableDeviceSession(
-    sessionId: String?,
-    deviceSessions: List<DeviceSessionRecord>,
-): DeviceSessionRecord? = sessionId
-    ?.takeIf(String::isNotBlank)
-    ?.let { id -> deviceSessions.singleOrNull { it.sessionId == id } }
-    ?.takeUnless(DeviceSessionRecord::current)
 
 /** Production settings expose only controls that change real application behavior. */
 @Composable

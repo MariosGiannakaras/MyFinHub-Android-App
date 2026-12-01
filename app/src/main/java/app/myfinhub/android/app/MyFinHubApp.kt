@@ -479,6 +479,7 @@ internal fun MyFinHubAppContent(
                         onLogout = onLogout,
                         deviceSessions = deviceSessions,
                         onRenameDeviceSession = onRenameDeviceSession,
+                        onRevokeDeviceSession = onRevokeDeviceSession,
                         noticeHistoryCount = noticeHistory.size,
                         onOpenBankSms = receiptImport?.openBankInbox?.takeIf { app.myfinhub.android.BuildConfig.BANK_SMS_CAPTURE_ENABLED },
                         pendingBankSmsCount = receiptImport?.pendingBankSmsCount ?: 0,
