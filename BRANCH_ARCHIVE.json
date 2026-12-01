@@ -1,0 +1,202 @@
+{
+  "archive_ref": "refs/tags/archive/2026-12-01-retained-branches",
+  "branches": [
+    {
+      "branch": "android/ci-pr540-reviewed-goldens-20261125",
+      "sha": "9f0973ead3c03a8df18beeffb08433964e0d548a"
+    },
+    {
+      "branch": "android/d6-auth-durable-session-boundary-20261101",
+      "sha": "2a45e9a0dd5d48c61955936b9dbef50fff48b9c8"
+    },
+    {
+      "branch": "android/d7-finance-cache-biometric-on-background-20261112",
+      "sha": "bd012e7ffb52f15b80d37b676c62dfac8ffeb698"
+    },
+    {
+      "branch": "android/d7-s24-readonly-device-preflight-20261103",
+      "sha": "c4c9443d0f11fb02e3bdaa851ef1741596ef44de"
+    },
+    {
+      "branch": "android/mobile-plan-recurring-readable-20261028",
+      "sha": "afbe970e2850c4e31bb93786b2c43fd3eca559dc"
+    },
+    {
+      "branch": "android/prep-w3-2-ambiguous-loan-mutation-guard-20261017",
+      "sha": "541221a8e0709e52a48fdef3c320c82816c1aa42"
+    },
+    {
+      "branch": "android/prep-w3-2-locale-rule-tie-order-20261018",
+      "sha": "ff77e8b3da32a4d265a3d6c651525dabdc0fb1df"
+    },
+    {
+      "branch": "android/prep-w3-2-settings-rules-overview-20261018",
+      "sha": "0269f59c57b6ef2f9111cc97e1e1ee01ed74782c"
+    },
+    {
+      "branch": "android/prep-w4-1-cadence-service-metadata-20261017",
+      "sha": "caea3ac00e5a15af4be7b2897719b04010e85f4e"
+    },
+    {
+      "branch": "android/prep-w4-1-duplicate-recurring-identity-guard-20261017",
+      "sha": "8eb70f8cf6a4a04b79e2a3b9ee52c09c2deca283"
+    },
+    {
+      "branch": "android/prep-w4-1-linked-recurring-payments-20261017",
+      "sha": "9e3fe8dedd42f1a05ddc298bc92286ad4d4f5582"
+    },
+    {
+      "branch": "android/prep-w4-1-recurring-pay-through-quickentry-20261017",
+      "sha": "eb9d6cfef7eebb02a7bd8192ee1f8f313229deb7"
+    },
+    {
+      "branch": "android/prep-w4-1-recurring-payment-account-choice-20261018",
+      "sha": "82afaaf1ac05843051fca9d255a501edd552492f"
+    },
+    {
+      "branch": "android/prep-w4-2-forecast-next-movements-account-risks-20261019",
+      "sha": "c28c1ee0d754b9c0329bb0cd4e4ccfaa0536b1cb"
+    },
+    {
+      "branch": "android/prep-w4-2-scheduled-native-confirmation-20261017",
+      "sha": "58fe213a46bf72a3ffa952d10ec072b9a993db3f"
+    },
+    {
+      "branch": "android/prep-w4-3-loan-payment-dialog-20261017",
+      "sha": "f7e1360321887d76d5920ae243b49d64514cac53"
+    },
+    {
+      "branch": "android/prep-w4-3-savings-trend-20261018",
+      "sha": "4f97dbf346ae5c14e3ae0a575b3c8b1b36c8c541"
+    },
+    {
+      "branch": "android/prep-w4-3-web-loan-burden-20261019",
+      "sha": "f10f6ccb3676dfe17d21e0718c319d2417882ec7"
+    },
+    {
+      "branch": "android/prep-w4-4-activity-linear-day-grouping-20261020",
+      "sha": "bc4c9fd0b6775a26296b4573f0ddb76c257b9f33"
+    },
+    {
+      "branch": "android/prep-w4-4-operational-home-flow-20261018",
+      "sha": "f14c41b8fe364ff969c3a2224c4dca5b119051d2"
+    },
+    {
+      "branch": "android/prep-w4-4-operational-pay-and-save-home-20261017",
+      "sha": "f71c1948987602fd9f8df948f048568436519e0b"
+    },
+    {
+      "branch": "android/prep-w4-4-operational-snapshot-20261020",
+      "sha": "2a7476e3e8f652f1927c05f4a48a25ef791b5147"
+    },
+    {
+      "branch": "android/prep-w4-4-report-insight-rates-20261019",
+      "sha": "46ae521c26321a5a9d1af422f1ee02a171e7c2bd"
+    },
+    {
+      "branch": "android/prep-w4-4-web-credit-portfolio-20261020",
+      "sha": "2632187097987dfcb6a49bf2064eca90d7de5907"
+    },
+    {
+      "branch": "android/prep-w4-4-web-primary-account-series-20261020",
+      "sha": "e1c132e931115f22ac3d6af940d7c04cbe35e843"
+    },
+    {
+      "branch": "android/prep-w4-insights-net-category-20261017",
+      "sha": "95d433b52737384754e29e8c112cb6db7caab6b4"
+    },
+    {
+      "branch": "android/prep-w5-1-iban-unicode-whitespace-20261019",
+      "sha": "1496554d051eb597bf19ffd235b224e4faaaf738"
+    },
+    {
+      "branch": "android/prep-w5-1-provider-card-artwork-20261019",
+      "sha": "1efeada4150cc98c5dee814c02efe22c4ac25243"
+    },
+    {
+      "branch": "android/prep-w5-1-provider-catalog-display-20261019",
+      "sha": "d99e0a5d658f52875df14494924b8489f441a85d"
+    },
+    {
+      "branch": "android/prep-w5-1-trusted-raster-transport-20261019",
+      "sha": "92bc2cd2d942f12da3d173c74afec43a308a98df"
+    },
+    {
+      "branch": "android/prep-w5-4-service-asset-catalog-20261020",
+      "sha": "ab3cca44eab0721bbc4038650dc7bf503b6d4cf8"
+    },
+    {
+      "branch": "android/ui-ux-interaction-refresh-20261119",
+      "sha": "75a40a2654a32b737bca5ef8c355fd32146d955b"
+    },
+    {
+      "branch": "android/ux-iban-metadata-guard-20261201-prep",
+      "sha": "f7341acd8aeb8de6bc44be1438050cb427c63147"
+    },
+    {
+      "branch": "android/ux-quickentry-safe-source-identities-20261121",
+      "sha": "2e0dd4c510e990b11716124d9d5423257ff998c9"
+    },
+    {
+      "branch": "android/w3-2-settings-transaction-rules-overview-20261018",
+      "sha": "36ccb2ea60c8fc3e5dbd7af24e0b118773dc639f"
+    },
+    {
+      "branch": "android/w3-2-web-legacy-review-triage-20261020",
+      "sha": "6fe5f26c327395427fed5ae8c2b833897267f952"
+    },
+    {
+      "branch": "android/w4-2-canonical-forecast-batch-20261015",
+      "sha": "8063f64eb291a96782ead334383cb0be6b254091"
+    },
+    {
+      "branch": "android/w4-3-lending-history-web-parity-20261018",
+      "sha": "1d12b1bf186d84f940f390b279dd8711300819ed"
+    },
+    {
+      "branch": "android/w4-budget-cent-precision-parity-20261025",
+      "sha": "9bc66e9499184a15e2ea8309aea9bdcaf03c8ee0"
+    },
+    {
+      "branch": "android/w4-forecast-recurring-identity-20261106",
+      "sha": "5fb2ecce035c3da6f6b7707b7cf03e4804b49a6d"
+    },
+    {
+      "branch": "android/w43-confirmed-lending-readonly-staging-20261026",
+      "sha": "483ad76121eac86b65c0f218700f49b1d947baca"
+    },
+    {
+      "branch": "android/w44-insights-full-category-momentum-20261025",
+      "sha": "4253438f20c6ff044b54f259b924e72ce6ff485b"
+    },
+    {
+      "branch": "android/w5-4-native-transaction-rules-readonly-20261016",
+      "sha": "bc61c5e2445684090acc62dffbb59c02aa0ccb7e"
+    },
+    {
+      "branch": "android/wallet-statement-quick-entry-20261030",
+      "sha": "32c3e5e82a987d55b37057c7db755e2b335e17d2"
+    },
+    {
+      "branch": "android/web-parity-card-archive-integration-20261015",
+      "sha": "71ee04b88c332f95ea315070196cc5309c99ae6f"
+    },
+    {
+      "branch": "android/web-parity-inline-credit-workspace-20261014",
+      "sha": "b49def7aa7d209a568f12b10d6f3feabe0588bc6"
+    },
+    {
+      "branch": "security/d7-rc16-rc17-apk-identity-audit-20261116",
+      "sha": "6d986d921f0833c41786114a7e6e18552141972e"
+    }
+  ],
+  "permanent_refs_at_archive": {
+    "android/protected-release-develop-trigger": "77446c7dfb96669d4b32b8b11ec982eb9dae6fcd",
+    "develop": "59a74c1b4a3226e5997adcce59304f9d3bef5bcc",
+    "extensions": "84625f1ab1534f235dc84f853e60e122df71d637",
+    "main": "1c94d6c8ecd0c519ed451c24b30a2a611245910c"
+  },
+  "purpose": "Non-release archival pointer only. Not an integration or deployable tree.",
+  "restore": "Fetch the archive tag, then git branch ORIGINAL_BRANCH EXACT_SHA from this manifest.",
+  "warning": "Do not merge the archive commit; restore only a reviewed original parent if needed."
+}
