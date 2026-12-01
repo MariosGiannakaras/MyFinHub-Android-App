@@ -35,6 +35,9 @@ import app.myfinhub.android.core.ui.AccountIbanRow
 import app.myfinhub.android.core.network.AccountMetadataRecord
 import app.myfinhub.android.core.network.isValidIban
 import app.myfinhub.android.core.network.normalizeIban
+import app.myfinhub.android.core.network.reviewableAccountIbanRevision
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import app.myfinhub.android.designsystem.FinanceTone
 import app.myfinhub.android.designsystem.MyFinHubAmountText
 import app.myfinhub.android.designsystem.MyFinHubBackButton
@@ -92,7 +95,7 @@ fun CanonicalAccountDetailScreen(
     amountsVisibleOverride: Boolean? = null,
     ibanRecord: AccountMetadataRecord? = null,
     accountMetadataLoaded: Boolean = false,
-    onSaveAccountIban: ((String, String?) -> Unit)? = null,
+    onSaveAccountIban: ((String, String?, Long) -> Unit)? = null,
     accountMetadataSaving: Boolean = false,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -101,9 +104,17 @@ fun CanonicalAccountDetailScreen(
     }
     var storedAmountsVisible by remember(context) { mutableStateOf(AmountVisibilityPreference.read(context)) }
     val amountsVisible = amountsVisibleOverride ?: storedAmountsVisible
-    var deletingIban by remember(account?.id) { mutableStateOf(false) }
-    var editingIban by remember(account?.id) { mutableStateOf(false) }
-    var newIban by remember(account?.id) { mutableStateOf("") }
+    val reviewedRevision = reviewableAccountIbanRevision(
+        account?.id, account?.canonicalKind, ibanRecord, accountMetadataLoaded,
+        amountsVisible, onSaveAccountIban != null, accountMetadataSaving,
+    )
+    // Reset the volatile dialog and raw input synchronously when the target or
+    // permission changes. A hidden or invalidated confirmation must never reopen.
+    val reviewKey = listOf(account?.id, account?.canonicalKind, reviewedRevision,
+        ibanRecord?.updatedAt, ibanRecord?.iban != null)
+    var deletingIban by remember(reviewKey) { mutableStateOf(false) }
+    var editingIban by remember(reviewKey) { mutableStateOf(false) }
+    var newIban by remember(reviewKey) { mutableStateOf("") }
     // Save a small UI-only search state across Activity recreation, but reset both
     // selectors when the canonical account ID changes. Do not cache any finance data.
     var historyQuery by rememberSaveable(account?.id) { mutableStateOf("") }
@@ -117,16 +128,17 @@ fun CanonicalAccountDetailScreen(
     val normalizedInput = normalizeIban(newIban)
     val inputValid = normalizedInput != null && isValidIban(normalizedInput)
     if (deletingIban && account != null && ibanRecord?.iban != null &&
-        accountMetadataLoaded && onSaveAccountIban != null && !accountMetadataSaving) {
+        reviewedRevision != null && onSaveAccountIban != null) {
         AlertDialog(
             onDismissRequest = { deletingIban = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text("Επιβεβαίωση αφαίρεσης IBAN") },
             text = { Text("Θα αφαιρεθεί το IBAN αυτού του λογαριασμού από τα ασφαλή metadata. Δεν θα διαγραφούν κινήσεις ή υπόλοιπα.") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         deletingIban = false
-                        onSaveAccountIban(account.id, null)
+                        onSaveAccountIban(account.id, null, reviewedRevision)
                     },
                 ) { Text("Αφαίρεση IBAN") }
             },
@@ -135,10 +147,10 @@ fun CanonicalAccountDetailScreen(
             },
         )
     }
-    if (editingIban && account != null && accountMetadataLoaded &&
-        onSaveAccountIban != null && !accountMetadataSaving) {
+    if (editingIban && account != null && reviewedRevision != null && onSaveAccountIban != null) {
         AlertDialog(
             onDismissRequest = { editingIban = false; newIban = "" },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text("Ενημέρωση IBAN") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
@@ -158,7 +170,7 @@ fun CanonicalAccountDetailScreen(
                 TextButton(
                     enabled = inputValid,
                     onClick = {
-                        onSaveAccountIban(account.id, normalizedInput)
+                        onSaveAccountIban(account.id, normalizedInput, reviewedRevision)
                         editingIban = false
                         newIban = ""
                     },
@@ -222,16 +234,16 @@ fun CanonicalAccountDetailScreen(
                             if (accountMetadataLoaded && amountsVisible && onSaveAccountIban != null) {
                                 val editIbanAction: @Composable () -> Unit = {
                                     TextButton(
-                                        enabled = !accountMetadataSaving,
-                                        onClick = { editingIban = true },
+                                        enabled = reviewedRevision != null,
+                                        onClick = { if (reviewedRevision != null) editingIban = true },
                                         modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
                                     ) { Text(if (ibanRecord?.iban == null) "Προσθήκη IBAN" else "Αλλαγή IBAN") }
                                 }
                                 val removeIbanAction: @Composable () -> Unit = {
                                     if (ibanRecord?.iban != null) {
                                         TextButton(
-                                            enabled = !accountMetadataSaving,
-                                            onClick = { deletingIban = true },
+                                            enabled = reviewedRevision != null,
+                                            onClick = { if (reviewedRevision != null) deletingIban = true },
                                             modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
                                         ) { Text("Αφαίρεση IBAN") }
                                     }
