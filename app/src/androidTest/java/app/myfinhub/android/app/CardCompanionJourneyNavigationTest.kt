@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.home.syntheticHomeUiState
 import app.myfinhub.android.feature.money.CanonicalCardSecureDetailsScreen
@@ -26,6 +28,7 @@ import app.myfinhub.android.feature.quickentry.QuickEntryAccountOption
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
 import app.myfinhub.android.feature.quickentry.reduceQuickEntry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 
@@ -219,6 +222,15 @@ class CardCompanionJourneyNavigationTest {
             assertEquals(QuickEntryKind.CARD_PURCHASE, draft.kind)
             assertEquals("credit", draft.cardId)
         }
+        compose.runOnIdle { assertFalse(draft.dirty) }
+        compose.onNodeWithContentDescription("Πίσω").performClick()
+        compose.onNodeWithText("Απόρριψη νέας κίνησης;").assertDoesNotExist()
+        compose.onNodeWithText("Πιστωτική ταξιδιών").assertIsDisplayed()
+
+        // Actual user input still requires the established discard guard.
+        compose.onNodeWithText("Καταχώριση αγοράς").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("12")
+        compose.runOnIdle { assertEquals("12", draft.amountText) }
         compose.onNodeWithContentDescription("Πίσω").performClick()
         compose.onNodeWithText("Απόρριψη νέας κίνησης;").assertIsDisplayed()
         compose.onNodeWithText("Παραμονή στην επεξεργασία").performClick()

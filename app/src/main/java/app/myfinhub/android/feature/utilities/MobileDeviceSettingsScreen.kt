@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import app.myfinhub.android.designsystem.MyFinHubIcons
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -33,6 +43,11 @@ import androidx.compose.ui.platform.testTag
 import app.myfinhub.android.BuildConfig
 import app.myfinhub.android.app.DeviceSessionsUiSnapshot
 import app.myfinhub.android.core.network.normalizedDeviceNickname
+import app.myfinhub.android.core.network.DeviceSessionRecord
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import app.myfinhub.android.designsystem.MyFinHubOutlinedField
 import app.myfinhub.android.core.update.LocalUpdateController
 import app.myfinhub.android.designsystem.MyFinHubBackButton
@@ -145,6 +160,7 @@ fun MobileDeviceSettingsScreen(
                 )
                 MyFinHubSettingsLinkRow(
                     label = "Ειδοποιήσεις Android",
+                    leadingIcon = MyFinHubIcons.Bell,
                     supporting = "Διαχείριση από τις ρυθμίσεις συσκευής",
                     onClick = {
                         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -157,13 +173,14 @@ fun MobileDeviceSettingsScreen(
                                         Uri.parse("package:" + context.packageName),
                                     ),
                                 )
-                            }
+                            }.onFailure { showAndroidSettingsUnavailable(context) }
                         }
                     },
                 )
                 onOpenBankSms?.let { openInbox ->
                     MyFinHubSettingsLinkRow(
                         label = "Τραπεζικά SMS",
+                        leadingIcon = MyFinHubIcons.Message,
                         supporting = if (pendingBankSmsCount > 0) "Εκκρεμείς κινήσεις: $pendingBankSmsCount"
                             else "Αυτόματη λήψη, ανάκτηση και άδειες",
                         onClick = openInbox,
@@ -172,6 +189,7 @@ fun MobileDeviceSettingsScreen(
                 }
                 onOpenNoticeHistory?.let { openHistory ->
                     MyFinHubSettingsLinkRow(
+                        leadingIcon = MyFinHubIcons.Activity,
                         label = if (noticeHistoryCount > 0) {
                             "Ιστορικό ειδοποιήσεων · $noticeHistoryCount"
                         } else {
@@ -210,12 +228,14 @@ fun MobileDeviceSettingsScreen(
                 onOpenDiagnostics?.let { openDiagnostics ->
                     MyFinHubSettingsLinkRow(
                         label = "Διαγνωστικά και υποστήριξη",
+                        leadingIcon = MyFinHubIcons.Info,
                         onClick = openDiagnostics,
                         modifier = Modifier.testTag("mobile_settings_diagnostics"),
                     )
                 }
                 MyFinHubSettingsLinkRow(
                     label = "Πληροφορίες και άδειες Android",
+                    leadingIcon = MyFinHubIcons.Settings,
                     onClick = {
                         runCatching {
                             context.startActivity(
@@ -224,7 +244,7 @@ fun MobileDeviceSettingsScreen(
                                     Uri.parse("package:" + context.packageName),
                                 ),
                             )
-                        }
+                        }.onFailure { showAndroidSettingsUnavailable(context) }
                     },
                 )
             }
@@ -245,6 +265,10 @@ fun MobileDeviceSettingsScreen(
     }
 }
 
+private fun showAndroidSettingsUnavailable(context: Context) {
+    Toast.makeText(context, "Δεν ήταν δυνατό το άνοιγμα των ρυθμίσεων Android.", Toast.LENGTH_SHORT).show()
+}
+
 /** Only server-confirmed, uniquely identified devices from the current authenticated frame. */
 @Composable
 private fun DeviceNicknameSettings(
@@ -252,6 +276,7 @@ private fun DeviceNicknameSettings(
     onRename: ((String, String) -> Unit)?,
 ) {
     val busy = snapshot.renamingSessionId != null || snapshot.revokingSessionId != null
+    var expanded by remember { mutableStateOf(false) }
     var editingId by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
     val editing = snapshot.devices.singleOrNull { it.sessionId == editingId && it.defaultLabel != null }
@@ -300,22 +325,58 @@ private fun DeviceNicknameSettings(
         )
     }
     MyFinHubSettingsSection(title = "Συνδεδεμένες συσκευές") {
-        if (snapshot.devices.isEmpty()) {
-            Text("Δεν υπάρχουν διαθέσιμες καταγεγραμμένες συσκευές.")
-        } else snapshot.devices.forEach { device ->
+        // Long-lived browser sessions must not bury updates, support or sign-out.
+        // Opening the group is explicit; current-session entries appear first.
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { stateDescription = if (expanded) "Αναπτυγμένη λίστα" else "Συμπτυγμένη λίστα" }
+                .testTag("mobile_settings_device_sessions")
+                .padding(vertical = MyFinHubSpacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    if (expanded) "Απόκρυψη συσκευών" else "Προβολή συσκευών",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    "Καταγεγραμμένες συνεδρίες: ${snapshot.devices.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = MyFinHubIcons.ChevronDown,
+                contentDescription = null,
+                modifier = Modifier.size(MyFinHubDesignMetrics.compactIconSize)
+                    .rotate(if (expanded) 180f else 0f),
+            )
+        }
+        if (expanded) snapshot.devices.sortedWith(
+            compareByDescending<DeviceSessionRecord> { it.current }
+                .thenByDescending { runCatching { Instant.parse(it.lastSeenAt) }.getOrNull() },
+        ).forEach { device ->
             val details = listOfNotNull(
                 device.systemName,
                 device.browserName,
                 device.deviceType,
             ).distinct().joinToString(" · ")
+            val lastSeen = runCatching {
+                Instant.parse(device.lastSeenAt).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("el-GR")))
+            }.getOrNull()
             val supporting = listOfNotNull(
-                device.platform,
-                details.takeIf(String::isNotBlank),
                 "Αυτή η συνεδρία".takeIf { device.current },
-            ).joinToString(" · ")
+                details.takeIf(String::isNotBlank) ?: device.platform,
+                lastSeen?.let { "Τελευταία δραστηριότητα: $it" },
+            ).joinToString("\n")
             if (device.defaultLabel != null && onRename != null && !busy) {
                 MyFinHubSettingsLinkRow(
                     label = device.label,
+                    leadingIcon = MyFinHubIcons.Edit,
                     supporting = supporting,
                     onClick = {
                         draft = device.nickname.orEmpty()

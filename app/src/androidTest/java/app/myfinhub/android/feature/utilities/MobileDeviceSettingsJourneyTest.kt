@@ -120,6 +120,35 @@ class MobileDeviceSettingsJourneyTest {
         }
     }
 
+    @Test fun manySessionsStayCollapsedAndSupportRemainsReachable() {
+        val records = List(16) { index ->
+            DeviceSessionRecord(
+                "synthetic-session-$index", "web", "Συνθετική συσκευή $index", null,
+                "2026-10-01T09:00:00Z", "2026-10-16T09:00:00Z", index == 15,
+                defaultLabel = "Συνθετικό πρόγραμμα περιήγησης",
+            )
+        }
+        var supportOpens = 0
+        compose.setContent {
+            MyFinHubTheme {
+                MobileDeviceSettingsScreen(
+                    onBack = {}, onLogout = {},
+                    deviceSessions = DeviceSessionsUiSnapshot(loaded = true, devices = records),
+                    onRenameDeviceSession = { _, _ -> },
+                    onOpenDiagnostics = { supportOpens++ },
+                )
+            }
+        }
+        compose.onNodeWithText("Καταγεγραμμένες συνεδρίες: 16").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("device_nickname_synthetic-session-15").assertDoesNotExist()
+        compose.onNodeWithText("Διαγνωστικά και υποστήριξη").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, supportOpens) }
+        compose.onNodeWithTag("mobile_settings_device_sessions").performScrollTo().performClick()
+        compose.onNodeWithTag("device_nickname_synthetic-session-15").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("mobile_settings_device_sessions").performScrollTo().performClick()
+        compose.onNodeWithTag("device_nickname_synthetic-session-15").assertDoesNotExist()
+    }
+
     @Test fun modernDeviceNicknameRequiresExplicitSaveAndDoesNotSurviveSessionLoss() {
         val id = "5b90719d-65c1-4abc-8299-3e07b192ac00"
         val row = DeviceSessionRecord(
@@ -138,6 +167,8 @@ class MobileDeviceSettingsJourneyTest {
                 )
             }
         }
+        compose.onNodeWithTag("device_nickname_$id").assertDoesNotExist()
+        compose.onNodeWithTag("mobile_settings_device_sessions").performScrollTo().performClick()
         compose.onNodeWithTag("device_nickname_$id").performScrollTo().performClick()
         compose.onNodeWithTag("device_nickname_field").performTextReplacement(" Home  phone ")
         compose.runOnIdle { assertEquals(emptyList<Pair<String, String>>(), submissions) }

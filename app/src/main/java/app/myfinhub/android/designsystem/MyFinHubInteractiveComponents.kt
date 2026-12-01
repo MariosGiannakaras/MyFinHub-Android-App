@@ -51,9 +51,10 @@ fun MyFinHubActionCard(
 }
 
 @Composable
-fun MyFinHubBackButton(onBack: () -> Unit) {
+fun MyFinHubBackButton(onBack: () -> Unit, enabled: Boolean = true) {
     IconButton(
         onClick = onBack,
+        enabled = enabled,
         modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget),
     ) {
         Icon(

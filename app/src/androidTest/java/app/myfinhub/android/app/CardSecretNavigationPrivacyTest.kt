@@ -7,7 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performClick
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
@@ -52,7 +52,7 @@ class CardSecretNavigationPrivacyTest {
 
         composeRule.runOnIdle { assertEquals(0, redactions) }
         composeRule.onNode(
-            hasClickAction() and hasAnyDescendant(hasContentDescription("Αρχική")),
+            hasClickAction() and hasAnyDescendant(hasTestTag("primary_navigation_HOME")),
             useUnmergedTree = true,
         ).performClick()
         composeRule.runOnIdle {
@@ -71,13 +71,13 @@ class CardSecretNavigationPrivacyTest {
         }
 
         composeRule.onNode(
-            hasClickAction() and hasAnyDescendant(hasContentDescription("Κάρτες")),
+            hasClickAction() and hasAnyDescendant(hasTestTag("primary_navigation_MONEY")),
             useUnmergedTree = true,
         ).performClick()
         composeRule.runOnIdle { assertEquals(2, redactions) }
         composeRule.runOnIdle { secrets = CardSecretUiState.Loading("card-1") }
         composeRule.onNode(
-            hasClickAction() and hasAnyDescendant(hasContentDescription("Κινήσεις")),
+            hasClickAction() and hasAnyDescendant(hasTestTag("primary_navigation_ACTIVITY")),
             useUnmergedTree = true,
         ).performClick()
         composeRule.runOnIdle {

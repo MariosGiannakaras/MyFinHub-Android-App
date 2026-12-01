@@ -107,7 +107,7 @@ class ActivityQuickEntryTest {
             .performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Κατανομή ποσού").assertIsDisplayed()
         composeRule.onNodeWithText("Ποσό μέρους 1").assertIsDisplayed()
-        composeRule.onNodeWithText("+ Προσθήκη μέρους")
+        composeRule.onNodeWithText("Προσθήκη μέρους")
             .performScrollTo()
             .assertIsDisplayed()
     }

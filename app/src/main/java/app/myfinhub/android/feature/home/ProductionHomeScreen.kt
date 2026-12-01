@@ -35,6 +35,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
@@ -277,6 +279,7 @@ private fun HomeAvailableSummary(
         }
         MyFinHubPrimaryAction(
             label = "Νέα κίνηση",
+            icon = MyFinHubIcons.Add,
             onClick = onOpenQuickEntry,
             modifier = Modifier.fillMaxWidth().testTag("home_global_quick_entry"),
         )
@@ -383,7 +386,7 @@ private fun HomeAttentionSection(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)) {
             Column {
                 items.forEachIndexed { index, item ->
                     HomeAttentionRow(
@@ -436,7 +439,8 @@ private fun HomeAttentionRow(
             ) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    item.reason,
+                    item.dueDateLabel?.takeIf(String::isNotBlank)?.let { "Προθεσμία: $it" }
+                        ?: item.reason,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -455,6 +459,15 @@ private fun HomeAttentionRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                )
+            }
+            if (canOpen) {
+                Icon(
+                    imageVector = MyFinHubIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(MyFinHubDesignMetrics.compactIconSize)
+                        .rotate(-90f).align(Alignment.CenterVertically),
                 )
             }
         }

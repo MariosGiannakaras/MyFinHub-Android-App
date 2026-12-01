@@ -1,0 +1,108 @@
+# rc29 physical recording — native UX audit and corrections
+
+Issue #579; reviewed installed **1.0.0-rc29 / 10028** recording and live
+Android `develop` at `975c15cc771e59d75c968a1e3ed9dfa95c7f4fa8`.
+This is a new physical-feedback delta, not a repeat of the completed #536
+audit. The recording contains owner finance/device information and is not
+included in source, tests, screenshots or the public issue.
+
+## Objective and decisions
+
+Daily-use companion: recognize current position, enter transactions quickly,
+inspect the correct account/card, find settings without scrolling through
+unrelated administration, and recover safely. Retain the three-root ADR,
+Home cash/payroll/savings graphs and account-specific actions, canonical
+finance and security contracts, the existing design tokens, and responsive
+native Compose. No new finance feature, backend change or release.
+
+| Area | Finding from recording / source | Correction |
+|---|---|---|
+| Navigation | Selected item's default secondaryContainer matches navigation background; selection too subtle | Explicit primary indicator and matching contrasting icon/label in adaptive bar/rail; same destinations and retained stacks. |
+| Home | Repeated generic pending-obligation reason obscures actionable date; rectangular rows lack a navigation cue | Show known due date without inventing a paid date, retain urgency and reason fallback, group rounded rows and show chevron only on actionable targets. Preserve graph geometry, cash/payroll total and privacy. |
+| Activity | Full-size create/filter controls and search scroll out of reach in a long ledger | Contextual, touch-sized new-entry and filter header actions after scrolling past initial controls; no duplicate actions at the top or on analytics-only scope. |
+| Cards | Secure details are below credit transaction history, requiring unnecessary scrolling | Present existing secure-details section before credit history on companion detail. No change to reveal eligibility, encrypted storage, identity, clipboard or secure capture. |
+| Quick Entry | Opening a contextual blank entry dispatches user-edit actions; Back prompts discard without any typed input. Reset retains previous contextual account, so generic expense can inherit it. | Atomic blank-entry initialization (configured default for generic entry; exact account/destination/card for contextual entry); pristine exit, user edits still dirty; preserve contextual IDs across finance refresh even before editing. Existing amount-prefilled statement and recurring paths retain discard protection. |
+| Quick Entry layout | Common credit/more-type shortcuts occupy two rows while numeric IME is open | Responsive wrapping of related actions; dismiss IME when initiating chooser/type selection, preserving autofocus for ordinary entry. |
+| Receipt/SMS | Action hierarchy mixes QR, camera/gallery as dialog buttons, SMS and alias management; cancel/back not explicit | Group receipt recognition choices and SMS choices with meaningful supporting labels, full-width accessible rows, bounded scroll and explicit cancel. Existing owner/request/permission/review guards remain. |
+| Settings | Every session row is rendered ahead of updates, diagnostics, about and sign-out; identical browser labels hard to distinguish | Collapsed session group with count; expand explicitly, current session first then latest activity, local Greek last-active date when available. Preserve edit target validation, renaming and device-local preferences. |
+| Auth/secure surfaces | Some video portions are black; source explicitly applies secure window/dialog policy for card secrets, bank SMS, aliases and QR scanner | Do not remove protections or infer a blank UI bug from screen recording. Physical touch/recovery and accessibility need independent owner evidence. |
+
+## Validation and release boundary
+
+- New source tests cover pristine contextual and generic starts, stale
+  account/card refreshes, actual edited-draft discard, deep Activity
+  controls, session disclosure/rename, and existing receipt launch routes.
+- Update the production Settings screenshot fixture with synthetic sessions,
+  inbox, notice count and support; add actual chooser content fixtures for
+  light/dark/150%. Existing affected references must be re-rendered and
+  reviewed. Do not copy the owner's video or accept changed/missing PNGs
+  without inspecting the official renderer output.
+- Local Gradle invocation failed before compilation because the Gradle 9.7.0
+  distribution download was unreachable. This is **not** an Android test
+  result. Static diff and canonical tracking checks are separate.
+- Required exact-head hosted Android CI, Project Tracking, screenshot
+  regression, both S24 emulator shards and aggregate must pass before
+  integration. Physical S24 in-place acceptance and secure-screen behavior
+  remain unverified. No new distributable APK or stable promotion.
+
+## Element-level and interaction review — owner follow-up (PR #580)
+
+Review checkpoint: source head `5c78ac273384f95ddf9fad05c4a4d03174f25d62`.
+Project Tracking run 46599551384 and Android CI run 46599551490 passed;
+UI Quality run 46599551454 completed both emulator shards and aggregate
+successfully, but the screenshot comparison failed on the intentionally
+changed/new references. The regenerated official artifact 15463496307
+(SHA-256 `202805bbd5619252315637a0f0574479fdeb959b87a0a4db1429ca1e196aacf3`)
+contained 116 renders. Reviewed contact sheets of 88 daily-use/related
+renders and all 18 changed/new renders, including light, dark and 150% font.
+This is visual overview plus targeted source assessment, not pixel-by-pixel
+acceptance, device touch testing, or a TalkBack run.
+
+| Surface / control | Prior behavior or evidence | Correction or reason to retain |
+|---|---|---|
+| Shared icon vocabulary | Settings resembled a crosshair; savings showed dollar; slider tracks crossed their knobs; hidden eye had disconnected strokes | Replace with gear, currency-neutral piggy bank, separated slider tracks and recognizable slashed eye; maintain 24×24 rounded stroke family. Preserve explicit Web category glyph IDs/provider marks. |
+| Primary action semantics | Implicit plus was used for committing a new transaction | No generic icon default. Explicit plus for create/open-new actions, check for submit/commit, progress indicator rather than plus/check during pending save. Keep text for all primary actions. |
+| Navigation semantics | Icon repeated the adjacent tab label | Decorative icon; label owns accessible name, existing selected semantics remain. Stable test tags decouple navigation assertions from icon description. |
+| Home account cards / privacy / attention | Reviewed 5 Home renders at light/dark/150%, full account variants, snackbar and attention details | Preserve actual charts, financial meaning, amount masking and account-specific links; prior correction to due date and row cues retained. No animation/extra card containers. |
+| Activity search, filters, empty and pending | Reviewed list, account filter, empty/no-match, category, pending detail and edit light/dark/150% fixtures | Keep clear filters, empty-state distinction, read-only pending detail and prior deep-list controls; edit footer now explains no change, invalid fields or blocked/pending sync; progress during save. |
+| Quick Entry | Footer disabled with no actionable cause; fields and toolbar appeared usable during commit though mutation is guarded; date had calendar-with-check | Use the actual reducer validation to explain first blocking condition next to Save; disable editor controls and Back during pending commit, close sheets/IME, preserve editability when sync-blocked and restore after failure; use calendar without check for date selector. Split add uses real plus icon; remaining allocation neutral until overallocated. |
+| Receipt chooser / SMS | Text-only choices were hard to distinguish; reviewed grouped chooser, permission, pending alerts and confirmation at 150% | Add QR/camera/photo/message/tag glyphs with decorative semantics; preserve all action, explicit review and permission guards. Real camera/SMS delivery and screen-reader traversal remain physical QA. |
+| Card stack, detail/create, secure access | Reviewed compact card stack, detail, inline credit workspace, add card, account detail and secure hidden/revealed/loading/offline/failure fixtures | Keep active-card indication, card-specific action context and restricted secure reveal; no visual acceptance of sensitive live capture. User-selected card appearance unchanged. |
+| Settings / notices / diagnostics / updates | Reviewed compact/150%, notice history, diagnostics and update variants; text-only links; Android settings handoff could fail silently | Add distinct bell/message/history/info/gear/edit row icons, show failure message if both Android settings intents fail; existing row-sized controls, collapse and local preferences retained. |
+| Auth / lock | Reviewed login, PIN enrollment, locked fallback, shared PIN prompt and unavailable state | Keep explicit field labels, PIN instructions, error/recovery actions and guarded auth; no change to authentication or protected storage. |
+| Motion & accessibility | Shared press feedback uses Compose 120 ms retargeted scale; disclosures 120/180 ms; card-stack gesture has existing bespoke timing and reduced-motion branch | Add only native pending progress; no decorative motion on high-frequency typing or list actions. Retain existing gesture implementation pending real-device feel check; visual stills cannot verify duration, interruptibility, TalkBack or keyboard/IME interactions. |
+
+Added focused regression coverage for reducer validation/feedback agreement,
+Quick Entry pending field, date, kind, toolbar and save semantics, blocked
+save reason, Activity missing historical payer feedback, and accessible
+navigation test selectors. Added missing-amount 150% production screenshot
+fixture. Fresh exact-head hosted validation is required: previously
+regenerated PNGs are stale after this shared icon/feedback pass; do not
+accept or mirror them. Review fresh official renders, then adopt only
+verified candidates and rerun required gates. No production write or new APK.
+
+## Exact-head visual acceptance checkpoint — PR #580
+
+On source head `dfdffdb15045e8c0c149cc7398e3ba92b4fa6bed`, Project
+Tracking run 46603304655 and Android CI run 46603304640 succeeded.
+UI Quality run 46603304695: both S24 emulator shards and aggregate passed
+(jobs 142489660539, 142489660968, 142495393648); screenshot-regression
+job 142489660914 failed at the comparison with the old references and
+successfully regenerated candidates. Downloaded exact-head artifact
+15465560398 and verified SHA-256
+`bb36cebe142a4900a45b2367ee6623f99585d6943b81c96ad586ca85acbb52df`.
+
+Reviewed all 43 changed/new candidate renders (39 modified, 4 new);
+74 others byte-identical, no removals, total 117. Checked image difference
+bounds and candidate contact sheets for Home graphs/attention and selected
+navigation, Activity edit reason and pending icons, card security section
+placement, savings/legacy retained screens, Quick Entry check/calendar and
+missing-amount footer, receipt chooser and Settings in light/dark/150%
+where provided. Deltas match intended changes; 150% content extending below
+the viewport is intentional scroll content: Quick Entry, Activity, Settings
+and ReceiptImportChoices have vertical scrolling. The receipt preview is
+content-only; production AlertDialog retains explicit Cancel separately.
+No physical interaction/TalkBack acceptance inferred. Adopted only the
+43 reviewed official PNGs, with all public mirrors synchronized from the
+goldens; the final baseline commit requires fresh exact-head CI before
+integration. No release or production finance writes.

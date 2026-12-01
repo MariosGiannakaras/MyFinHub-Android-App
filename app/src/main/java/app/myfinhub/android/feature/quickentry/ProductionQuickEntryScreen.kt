@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -137,15 +138,25 @@ fun ProductionQuickEntryScreen(
     var noteVisibilityChosen by rememberSaveable { mutableStateOf(false) }
     var advancedMenuOpen by remember { mutableStateOf(false) }
     val amountFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val amountsVisible = rememberAmountVisibilityPreference()
     val receiptImport = LocalReceiptImportController.current
     val savedLocally = state.awaitingSync
-    val canSubmit = remember(state, mutationBlocked) {
-        !mutationBlocked && state.canSubmitDraft()
+    val editorEnabled = !mutationInFlight && !state.persisted && !savedLocally
+    val submissionProblem = remember(state) { state.submissionProblem() }
+    val canSubmit = !mutationBlocked && submissionProblem == null
+
+    LaunchedEffect(editorEnabled) {
+        if (!editorEnabled) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+            advancedMenuOpen = false
+        }
     }
 
     LaunchedEffect(state.kind) {
-        if (state.kind != QuickEntryKind.RECONCILIATION) amountFocus.requestFocus()
+        if (editorEnabled && state.kind != QuickEntryKind.RECONCILIATION) amountFocus.requestFocus()
     }
     // Connected saves close only after server acknowledgement. Offline saves close after the durable
     // encrypted local enqueue; only that offline path owns pending-sync/Undo semantics.
@@ -159,7 +170,7 @@ fun ProductionQuickEntryScreen(
             MyFinHubScreenHeader(
                 title = "Νέα κίνηση",
                 subtitle = state.kind.description,
-                navigation = { MyFinHubBackButton(onBack) },
+                navigation = { MyFinHubBackButton(onBack, enabled = editorEnabled) },
             )
         },
         bottomBar = {
@@ -169,25 +180,43 @@ fun ProductionQuickEntryScreen(
                 tonalElevation = MyFinHubDesignMetrics.cardElevation,
                 shadowElevation = MyFinHubDesignMetrics.cardElevation,
             ) {
-                MyFinHubPrimaryAction(
-                    label = when {
-                        mutationInFlight -> "Καταχώριση…"
-                        state.persisted -> "Καταχωρίστηκε"
-                        savedLocally -> "Καταχωρίστηκε στη συσκευή"
-                        else -> "Καταχώριση"
-                    },
-                    enabled = canSubmit && !mutationInFlight &&
-                        !state.persisted && !savedLocally,
-                    onClick = {
-                        if (!mutationInFlight && !mutationBlocked) onAction(QuickEntryAction.Save)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            horizontal = MyFinHubDesignMetrics.screenHorizontalPadding,
-                            vertical = MyFinHubSpacing.sm,
-                        ),
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(
+                        horizontal = MyFinHubDesignMetrics.screenHorizontalPadding,
+                        vertical = MyFinHubSpacing.sm,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
+                ) {
+                    if (editorEnabled && (mutationBlocked || submissionProblem != null)) {
+                        Text(
+                            if (mutationBlocked) "Χρειάζεται επίλυση του σφάλματος συγχρονισμού."
+                            else checkNotNull(submissionProblem),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("quick_entry_submission_problem"),
+                        )
+                    }
+                    MyFinHubPrimaryAction(
+                        icon = MyFinHubIcons.Check,
+                        busy = mutationInFlight,
+                        label = when {
+                            mutationInFlight -> "Καταχώριση…"
+                            state.persisted -> "Καταχωρίστηκε"
+                            savedLocally -> "Καταχωρίστηκε στη συσκευή"
+                            else -> "Καταχώριση"
+                        },
+                        enabled = canSubmit && !mutationInFlight &&
+                            !state.persisted && !savedLocally,
+                        onClick = {
+                            if (editorEnabled && canSubmit) {
+                                focusManager.clearFocus(force = true)
+                                keyboard?.hide()
+                                onAction(QuickEntryAction.Save)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         },
     ) { padding ->
@@ -226,7 +255,13 @@ fun ProductionQuickEntryScreen(
                 !state.persisted && !savedLocally && !state.receiptDraft
             ) {
                 OutlinedButton(
-                    onClick = receiptImport.open,
+                    onClick = {
+                        // The chooser is a separate task: release the numeric IME
+                        // rather than leaving it underneath the import dialog.
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        receiptImport.open()
+                    },
                     enabled = !mutationInFlight && !mutationBlocked,
                     modifier = Modifier.fillMaxWidth().testTag("quick_entry_receipt"),
                 ) { Text("Εισαγωγή απόδειξης / SMS") }
@@ -242,6 +277,7 @@ fun ProductionQuickEntryScreen(
             } else if (state.kind in FastKinds) {
                 val quickKindChip: @Composable (QuickEntryKind, Modifier) -> Unit = { kind, modifier ->
                     FilterChip(
+                        enabled = editorEnabled,
                         selected = state.kind == kind,
                         onClick = { onAction(QuickEntryAction.SelectKind(kind)) },
                         label = { Text(kind.label) },
@@ -263,22 +299,40 @@ fun ProductionQuickEntryScreen(
                         FastKinds.forEach { quickKindChip(it, Modifier) }
                     }
                 }
-                if (showCreditPurchaseShortcut(state.kind, state.creditCards.isNotEmpty())) {
-                    TextButton(
-                        onClick = { onAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PURCHASE)) },
-                        modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
-                            .testTag("quick_entry_credit_purchase_shortcut"),
-                    ) {
-                        Text("Αγορά με πιστωτική")
+                // Related secondary choices share one line at ordinary font sizes
+                // and wrap naturally when accessibility font size needs more space.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs)) {
+                    if (showCreditPurchaseShortcut(state.kind, state.creditCards.isNotEmpty())) {
+                        TextButton(
+                            enabled = editorEnabled,
+                            onClick = { onAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PURCHASE)) },
+                            modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("quick_entry_credit_purchase_shortcut"),
+                        ) {
+                            Text("Αγορά με πιστωτική")
+                        }
                     }
-                }
-                TextButton(onClick = { advancedMenuOpen = true }) {
-                    Text("Περισσότεροι τύποι")
+                    TextButton(
+                        enabled = editorEnabled,
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            advancedMenuOpen = true
+                        },
+                        modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
+                    ) {
+                        Text("Περισσότεροι τύποι")
+                    }
                 }
             } else {
                 // One visible selection, with all kinds available in the same picker.
                 OutlinedButton(
-                    onClick = { advancedMenuOpen = true },
+                    enabled = editorEnabled,
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        advancedMenuOpen = true
+                    },
                     modifier = Modifier.testTag("quick_entry_selected_special_kind"),
                 ) {
                     Text("${state.kind.label} · Αλλαγή τύπου")
@@ -294,6 +348,7 @@ fun ProductionQuickEntryScreen(
             }
             if (state.kind == QuickEntryKind.RECONCILIATION) {
                 MyFinHubOutlinedField(
+                    enabled = editorEnabled,
                     value = state.actualBalanceText,
                     onValueChange = { onAction(QuickEntryAction.ActualBalanceChanged(it)) },
                     label = "Πραγματικό υπόλοιπο",
@@ -308,6 +363,7 @@ fun ProductionQuickEntryScreen(
                 )
             } else {
                 MyFinHubOutlinedField(
+                    enabled = editorEnabled,
                     value = state.amountText,
                     onValueChange = { onAction(QuickEntryAction.AmountChanged(it)) },
                     label = state.kind.amountHeading,
@@ -327,6 +383,7 @@ fun ProductionQuickEntryScreen(
                 val primaryAccounts = if (state.bankAlertDraft) state.accounts.filter { it.isPiraeusFundingAccount }
                     else state.accounts
                 CompactChoice(
+                    enabled = editorEnabled,
                     label = productionPrimaryAccountLabel(state.kind),
                     selectedId = state.accountId,
                     choices = primaryAccounts.map { it.id to it.label },
@@ -346,6 +403,7 @@ fun ProductionQuickEntryScreen(
                     )
                 } else {
                     CompactChoice(
+                        enabled = editorEnabled,
                         label = "Από λογαριασμό",
                         selectedId = state.fromAccountId,
                         choices = sources.map { it.id to it.label },
@@ -359,6 +417,7 @@ fun ProductionQuickEntryScreen(
             if (state.kind.needsTransferAccounts) {
                 val destinations = productionDestinationOptions(state)
                 CompactChoice(
+                    enabled = editorEnabled,
                     label = "Προς λογαριασμό",
                     selectedId = state.toAccountId,
                     choices = destinations.map { it.id to it.label },
@@ -371,6 +430,7 @@ fun ProductionQuickEntryScreen(
             if (state.kind.needsCard) {
                 val eligibleCards = state.bankAlertCreditOptions()
                 CompactChoice(
+                    enabled = editorEnabled,
                     label = "Πιστωτική κάρτα",
                     selectedId = state.cardId,
                     choices = eligibleCards.map { it.id to it.label },
@@ -423,6 +483,7 @@ fun ProductionQuickEntryScreen(
                 )
                 if (payableStatements.isNotEmpty()) {
                     CompactChoice(
+                        enabled = editorEnabled,
                         label = "Δήλωση πιστωτικής (προαιρετικά)",
                         selectedId = state.statementId,
                         choices = listOf("" to "Χωρίς σύνδεση με δήλωση") +
@@ -435,6 +496,7 @@ fun ProductionQuickEntryScreen(
 
             if (state.kind.usesCategory) {
                 CompactChoice(
+                    enabled = editorEnabled,
                     label = "Κατηγορία",
                     selectedId = state.category,
                     choices = state.activeCategoryOptions.map { it.name to it.name },
@@ -446,6 +508,7 @@ fun ProductionQuickEntryScreen(
                 )
                 if (state.activeSubcategoryOptions.isNotEmpty()) {
                     CompactChoice(
+                        enabled = editorEnabled,
                         label = "Υποκατηγορία",
                         selectedId = state.subcategory,
                         choices = listOf("" to "Χωρίς υποκατηγορία") +
@@ -472,6 +535,7 @@ fun ProductionQuickEntryScreen(
                         state.counterparties.count { row -> row.id == it.id } == 1
                 }.map { it.id to it.displayName }
                 CompactChoice(
+                    enabled = editorEnabled,
                     label = if (counterpartyKind == "merchant") "Έμπορος" else "Δικαιούχος",
                     selectedId = state.counterpartyId,
                     choices = listOf("" to "Χωρίς σύνδεση") + choices,
@@ -496,6 +560,7 @@ fun ProductionQuickEntryScreen(
             }
 
             ProductionDateChoice(
+                enabled = editorEnabled,
                 value = state.dateText,
                 onValueChange = { onAction(QuickEntryAction.DateChanged(it)) },
                 errorMessage = state.validationMessage.takeIf { it == "Συμπλήρωσε έγκυρη ημερομηνία." },
@@ -503,6 +568,7 @@ fun ProductionQuickEntryScreen(
 
             if (state.kind == QuickEntryKind.LENDING || state.kind == QuickEntryKind.REPAYMENT) {
                 MyFinHubOutlinedField(
+                    enabled = editorEnabled,
                     value = state.person,
                     onValueChange = { onAction(QuickEntryAction.PersonChanged(it)) },
                     label = "Πρόσωπο",
@@ -542,6 +608,7 @@ fun ProductionQuickEntryScreen(
 
             if (state.kind == QuickEntryKind.LENDING) {
                 ProductionDateChoice(
+                    enabled = editorEnabled,
                     value = state.expectedReturnDateText,
                     onValueChange = { onAction(QuickEntryAction.ExpectedReturnDateChanged(it)) },
                     errorMessage = state.validationMessage.takeIf {
@@ -558,6 +625,7 @@ fun ProductionQuickEntryScreen(
             if (state.kind == QuickEntryKind.SPLIT) {
                 if (state.safeWebExpenseSplitSuggestions().isNotEmpty()) {
                     MyFinHubOutlinedAction(
+                        enabled = editorEnabled,
                         label = "Πρόταση κατανομής από τη σημείωση",
                         onClick = { onAction(QuickEntryAction.ApplySuggestedExpenseSplit) },
                         modifier = Modifier.fillMaxWidth()
@@ -566,12 +634,14 @@ fun ProductionQuickEntryScreen(
                 }
                 ProductionSplitEditor(
                     state = state, onAction = onAction, categoryGlyphOverrides = categoryGlyphOverrides,
+                    enabled = editorEnabled,
                 )
             }
 
             if (state.validationMessage != null &&
                 state.validationMessage != "Βάλε ποσό μεγαλύτερο από μηδέν." &&
-                state.validationMessage != "Συμπλήρωσε έγκυρη ημερομηνία."
+                state.validationMessage != "Συμπλήρωσε έγκυρη ημερομηνία." &&
+                state.validationMessage != submissionProblem
             ) {
                 Text(
                     state.validationMessage,
@@ -582,6 +652,7 @@ fun ProductionQuickEntryScreen(
 
             val noteVisible = if (noteVisibilityChosen) noteExpanded else state.note.isNotBlank()
             TextButton(
+                enabled = editorEnabled,
                 onClick = {
                     noteExpanded = !noteVisible
                     noteVisibilityChosen = true
@@ -598,6 +669,7 @@ fun ProductionQuickEntryScreen(
                     shrinkVertically(tween(MyFinHubMotion.StandardDurationMillis)),
             ) {
                 MyFinHubOutlinedField(
+                    enabled = editorEnabled,
                     value = state.note,
                     onValueChange = { onAction(QuickEntryAction.NoteChanged(it)) },
                     label = "Σημείωση · προαιρετική",
@@ -611,7 +683,7 @@ fun ProductionQuickEntryScreen(
         }
     }
 
-    if (advancedMenuOpen && !state.bankAlertDraft) {
+    if (advancedMenuOpen && editorEnabled && !state.bankAlertDraft) {
         AdvancedKindSheet(
             selectedKind = state.kind,
             onDismiss = { advancedMenuOpen = false },
@@ -635,6 +707,7 @@ private fun CompactChoice(
     subtitles: Map<String, String> = emptyMap(),
     searchable: Boolean = false,
     choiceIcon: ((String) -> ImageVector?)? = null,
+    enabled: Boolean = true,
 ) {
     var sheetOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -651,9 +724,10 @@ private fun CompactChoice(
     MyFinHubSelectorButton(
         label = label,
         onClick = { sheetOpen = true },
-        enabled = choices.isNotEmpty(),
+        enabled = enabled && choices.isNotEmpty(),
         modifier = Modifier.semantics {
-            contentDescription = "$label: $selectedLabel. Αλλαγή επιλογής"
+            contentDescription = "$label: $selectedLabel" +
+                if (enabled && choices.isNotEmpty()) ". Αλλαγή επιλογής" else ""
         },
     ) {
         choiceIcon?.takeIf { identityCounts[selectedId] == 1 }?.invoke(selectedId)?.let { vector ->
@@ -667,7 +741,10 @@ private fun CompactChoice(
         )
     }
 
-    if (sheetOpen) {
+    LaunchedEffect(enabled) {
+        if (!enabled) sheetOpen = false
+    }
+    if (sheetOpen && enabled) {
         val normalizedQuery = query.trim()
         val filteredChoices = if (normalizedQuery.isBlank()) {
             choices
@@ -815,6 +892,7 @@ private fun ProductionSplitEditor(
     state: QuickEntryUiState,
     onAction: (QuickEntryAction) -> Unit,
     categoryGlyphOverrides: Map<String, String>,
+    enabled: Boolean,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -830,6 +908,7 @@ private fun ProductionSplitEditor(
                 val removePart: @Composable () -> Unit = {
                     if (state.splitParts.size > 2) {
                         TextButton(
+                            enabled = enabled,
                             onClick = { onAction(QuickEntryAction.RemoveSplitPart(part.id)) },
                             modifier = Modifier
                                 .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
@@ -854,6 +933,7 @@ private fun ProductionSplitEditor(
                     }
                 }
                 MyFinHubOutlinedField(
+                    enabled = enabled,
                     value = part.amountText,
                     onValueChange = {
                         onAction(QuickEntryAction.SplitPartAmountChanged(part.id, it))
@@ -869,6 +949,7 @@ private fun ProductionSplitEditor(
                     ),
                 )
                 CompactChoice(
+                    enabled = enabled,
                     label = "Κατηγορία μέρους ${index + 1}",
                     selectedId = part.category,
                     choices = state.expenseCategories.map { it.name to it.name },
@@ -885,6 +966,7 @@ private fun ProductionSplitEditor(
                 }?.subcategories.orEmpty()
                 if (subcategories.isNotEmpty()) {
                     CompactChoice(
+                        enabled = enabled,
                         label = "Υποκατηγορία μέρους ${index + 1}",
                         selectedId = part.subcategory,
                         choices = listOf("" to "Χωρίς υποκατηγορία") + subcategories.map { it to it },
@@ -899,6 +981,7 @@ private fun ProductionSplitEditor(
                     )
                 }
                 MyFinHubOutlinedField(
+                    enabled = enabled,
                     value = part.label,
                     onValueChange = {
                         onAction(QuickEntryAction.SplitPartLabelChanged(part.id, it))
@@ -915,7 +998,9 @@ private fun ProductionSplitEditor(
             }
         }
         MyFinHubOutlinedAction(
-            label = "+ Προσθήκη μέρους",
+            enabled = enabled,
+            label = "Προσθήκη μέρους",
+            icon = MyFinHubIcons.Add,
             onClick = { onAction(QuickEntryAction.AddSplitPart) },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -934,6 +1019,8 @@ private fun ProductionSplitEditor(
             style = MaterialTheme.typography.bodySmall,
             color = if (remaining == 0.0) {
                 MaterialTheme.colorScheme.primary
+            } else if (remaining == null || remaining > 0) {
+                MaterialTheme.colorScheme.onSurfaceVariant
             } else {
                 MaterialTheme.colorScheme.error
             },
@@ -1090,6 +1177,7 @@ private fun ProductionDateChoice(
     errorMessage: String?,
     label: String = "Ημερομηνία",
     optional: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1099,8 +1187,14 @@ private fun ProductionDateChoice(
 
     // Prefer opening after the keyboard closes, but do not strand the user
     // when an OEM IME or emulator fails to report a final zero inset.
-    LaunchedEffect(pickerRequested, imeBottom) {
-        if (pickerRequested) {
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            pickerRequested = false
+            pickerOpen = false
+        }
+    }
+    LaunchedEffect(pickerRequested, imeBottom, enabled) {
+        if (pickerRequested && enabled) {
             if (imeBottom > 0) delay(600)
             pickerOpen = true
             pickerRequested = false
@@ -1113,6 +1207,7 @@ private fun ProductionDateChoice(
 
     MyFinHubSelectorButton(
         label = label,
+        enabled = enabled,
         // A focused amount field can keep the IME over the calendar on
         // compact windows; opening is deferred until IME insets reach zero.
         onClick = {
@@ -1127,7 +1222,7 @@ private fun ProductionDateChoice(
     ) {
         Text(displayValue, modifier = Modifier.weight(1f))
         Icon(
-            imageVector = MyFinHubIcons.Plan,
+            imageVector = MyFinHubIcons.Calendar,
             contentDescription = null,
             modifier = Modifier.size(MyFinHubDesignMetrics.standardIconSize),
         )
@@ -1135,6 +1230,7 @@ private fun ProductionDateChoice(
 
     if (optional && value.isNotBlank()) {
         TextButton(
+            enabled = enabled,
             onClick = { onValueChange("") },
             modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                 .testTag("quick_entry_optional_date_clear")
@@ -1142,7 +1238,7 @@ private fun ProductionDateChoice(
         ) { Text("Καθαρισμός ημερομηνίας") }
     }
 
-    if (pickerOpen) {
+    if (pickerOpen && enabled) {
         val pickerState = remember(value) {
             DatePickerState(
                 locale = Locale.forLanguageTag("el-GR"),

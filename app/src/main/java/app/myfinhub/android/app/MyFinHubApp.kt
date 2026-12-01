@@ -7,6 +7,10 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -18,6 +22,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -353,8 +359,7 @@ internal fun MyFinHubAppContent(
     }
 
     fun openFastExpense(backStack: NavBackStack<NavKey>) {
-        onQuickEntryAction(QuickEntryAction.Reset)
-        onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.EXPENSE))
+        onQuickEntryAction(QuickEntryAction.StartBlank())
         backStack.pushIfNew(AppRoute.QuickEntry)
     }
 
@@ -403,14 +408,13 @@ internal fun MyFinHubAppContent(
                         onOpenQuickEntry = { openFastExpense(homeBackStack) },
                         onAccountQuickEntry = { accountId, role ->
                             if (moneyProviderState.uniqueAccountForRoute(accountId) != null) {
-                                onQuickEntryAction(QuickEntryAction.Reset)
-                                if (role == app.myfinhub.android.feature.home.HomePrimaryRole.SAVINGS) {
-                                    onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.SAVING))
-                                    onQuickEntryAction(QuickEntryAction.ToAccountChanged(accountId))
-                                } else {
-                                    onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.EXPENSE))
-                                    onQuickEntryAction(QuickEntryAction.AccountChanged(accountId))
-                                }
+                                onQuickEntryAction(
+                                    if (role == app.myfinhub.android.feature.home.HomePrimaryRole.SAVINGS) {
+                                        QuickEntryAction.StartBlank(QuickEntryKind.SAVING, destinationId = accountId)
+                                    } else {
+                                        QuickEntryAction.StartBlank(accountId = accountId)
+                                    },
+                                )
                                 homeBackStack.pushIfNew(AppRoute.QuickEntry)
                             }
                         },
@@ -686,9 +690,7 @@ internal fun MyFinHubAppContent(
                                     moneyState.uniqueActiveCardForRoute(cardId), payment = true,
                                 )
                             ) {
-                                onQuickEntryAction(QuickEntryAction.Reset)
-                                onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PAYMENT))
-                                onQuickEntryAction(QuickEntryAction.CardChanged(cardId))
+                                onQuickEntryAction(QuickEntryAction.StartBlank(QuickEntryKind.CARD_PAYMENT, cardId = cardId))
                                 moneyBackStack.pushIfNew(AppRoute.QuickEntry)
                             }
                         },
@@ -714,9 +716,7 @@ internal fun MyFinHubAppContent(
                                     moneyState.uniqueActiveCardForRoute(cardId), payment = false,
                                 )
                             ) {
-                                onQuickEntryAction(QuickEntryAction.Reset)
-                                onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PURCHASE))
-                                onQuickEntryAction(QuickEntryAction.CardChanged(cardId))
+                                onQuickEntryAction(QuickEntryAction.StartBlank(QuickEntryKind.CARD_PURCHASE, cardId = cardId))
                                 moneyBackStack.pushIfNew(AppRoute.QuickEntry)
                             }
                         },
@@ -764,9 +764,7 @@ internal fun MyFinHubAppContent(
                         },
                         onNewTransaction = {
                             if (moneyProviderState.uniqueAccountForRoute(route.accountId) != null) {
-                                onQuickEntryAction(QuickEntryAction.Reset)
-                                onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.EXPENSE))
-                                onQuickEntryAction(QuickEntryAction.AccountChanged(route.accountId))
+                                onQuickEntryAction(QuickEntryAction.StartBlank(accountId = route.accountId))
                                 activeBackStack.pushIfNew(AppRoute.QuickEntry)
                             }
                         },
@@ -815,9 +813,7 @@ internal fun MyFinHubAppContent(
                                     moneyState.uniqueActiveCardForRoute(route.cardId), payment = false,
                                 )
                             ) {
-                                onQuickEntryAction(QuickEntryAction.Reset)
-                                onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PURCHASE))
-                                onQuickEntryAction(QuickEntryAction.CardChanged(route.cardId))
+                                onQuickEntryAction(QuickEntryAction.StartBlank(QuickEntryKind.CARD_PURCHASE, cardId = route.cardId))
                                 moneyBackStack.pushIfNew(AppRoute.QuickEntry)
                             }
                         },
@@ -826,9 +822,7 @@ internal fun MyFinHubAppContent(
                                     moneyState.uniqueActiveCardForRoute(route.cardId), payment = true,
                                 )
                             ) {
-                                onQuickEntryAction(QuickEntryAction.Reset)
-                                onQuickEntryAction(QuickEntryAction.SelectKind(QuickEntryKind.CARD_PAYMENT))
-                                onQuickEntryAction(QuickEntryAction.CardChanged(route.cardId))
+                                onQuickEntryAction(QuickEntryAction.StartBlank(QuickEntryKind.CARD_PAYMENT, cardId = route.cardId))
                                 moneyBackStack.pushIfNew(AppRoute.QuickEntry)
                             }
                         },
@@ -1095,11 +1089,27 @@ internal fun MyFinHubAppContent(
     }
 
     if (activeRoute?.showsGlobalNavigation == true) {
+        // The default secondaryContainer matches our navigation background.
+        // Use the existing accented container so selection has a visible pill.
+        val colors = MaterialTheme.colorScheme
+        val navigationItemColors = NavigationSuiteDefaults.itemColors(
+            navigationBarItemColors = NavigationBarItemDefaults.colors(
+                selectedIconColor = colors.onPrimary,
+                selectedTextColor = colors.primary,
+                indicatorColor = colors.primary,
+            ),
+            navigationRailItemColors = NavigationRailItemDefaults.colors(
+                selectedIconColor = colors.onPrimary,
+                selectedTextColor = colors.primary,
+                indicatorColor = colors.primary,
+            ),
+        )
         NavigationSuiteScaffold(
             navigationSuiteItems = {
                 primaryMobileDestinations.forEach { destination ->
                     item(
                         selected = currentDestination == destination,
+                        colors = navigationItemColors,
                         onClick = {
                             if (currentDestination == destination) {
                                 activeBackStack.popToRoot()
@@ -1110,7 +1120,8 @@ internal fun MyFinHubAppContent(
                         icon = {
                             Icon(
                                 imageVector = destination.icon,
-                                contentDescription = stringResource(destination.label),
+                                contentDescription = null,
+                                modifier = Modifier.testTag("primary_navigation_${destination.name}"),
                             )
                         },
                         label = {

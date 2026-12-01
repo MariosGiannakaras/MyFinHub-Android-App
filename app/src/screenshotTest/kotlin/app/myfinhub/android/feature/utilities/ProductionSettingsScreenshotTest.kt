@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import app.myfinhub.android.app.DeviceSessionsUiSnapshot
+import app.myfinhub.android.core.network.DeviceSessionRecord
 import app.myfinhub.android.core.update.LocalUpdateController
 import app.myfinhub.android.core.update.UpdateController
 import app.myfinhub.android.core.update.UpdateFailureKind
@@ -125,6 +127,22 @@ private fun ProductionSettingsFixture(darkTheme: Boolean) {
             MobileDeviceSettingsScreen(
                 onBack = {},
                 onLogout = {},
+                onOpenBankSms = {},
+                pendingBankSmsCount = 2,
+                onOpenNoticeHistory = {},
+                noticeHistoryCount = 4,
+                onOpenDiagnostics = {},
+                deviceSessions = DeviceSessionsUiSnapshot(
+                    loaded = true,
+                    devices = List(12) { index ->
+                        DeviceSessionRecord(
+                            "synthetic-$index", "web", "Δοκιμαστική συσκευή $index", null,
+                            "2026-10-01T09:00:00Z", "2026-10-16T09:00:00Z", index == 0,
+                            defaultLabel = "Συνθετικό πρόγραμμα περιήγησης",
+                        )
+                    },
+                ),
+                onRenameDeviceSession = { _, _ -> },
             )
         }
     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +30,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -187,6 +189,11 @@ fun ActivityLedgerScreen(
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
     var monthOverviewExpanded by rememberSaveable { mutableStateOf(false) }
     val analyticsScope = state.isAnalyticsScope
+    val listState = rememberLazyListState()
+    // The full-size entry/filter controls live in the initial ledger content.
+    // Once the user is deep in history, keep equivalent actions within reach.
+    val showHeaderActions = !analyticsScope && listState.firstVisibleItemIndex >
+        (if (financeCacheMode) 3 else 2)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -197,10 +204,33 @@ fun ActivityLedgerScreen(
                     "${formatActivityDate(state.dateFrom)} – ${formatActivityDate(state.dateTo)}"
                 } else null,
                 navigation = onBack?.let { back -> { MyFinHubBackButton(back) } },
+                trailing = if (showHeaderActions) {
+                    {
+                        IconButton(
+                            onClick = onOpenQuickEntry,
+                            modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("activity_header_new_entry"),
+                        ) {
+                            Icon(MyFinHubIcons.Add, contentDescription = "Νέα κίνηση")
+                        }
+                        IconButton(
+                            onClick = { filterSheetOpen = true },
+                            modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("activity_header_filters"),
+                        ) {
+                            Icon(
+                                MyFinHubIcons.Filter,
+                                contentDescription = if (state.activeFilterCount == 0) "Φίλτρα"
+                                    else "Φίλτρα (${state.activeFilterCount})",
+                            )
+                        }
+                    }
+                } else null,
             )
         },
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -1573,6 +1603,18 @@ fun ActivityEditScreen(
     val valid = parsedDate != null &&
         (!isLegacy || (legacyAmountValid && legacyAccountValid))
 
+    val saveBusy = mutationInFlight || (saveRequested && !mutationBlocked)
+    val saveHint = when {
+        saveBusy -> null
+        item.pendingSync -> "Περίμενε να ολοκληρωθεί ο συγχρονισμός της κίνησης."
+        mutationBlocked -> "Χρειάζεται επίλυση του σφάλματος συγχρονισμού."
+        parsedDate == null -> "Συμπλήρωσε έγκυρη ημερομηνία."
+        isLegacy && !legacyAmountValid -> "Συμπλήρωσε έγκυρο ποσό."
+        isLegacy && !legacyAccountValid -> "Επίλεξε τους κατάλληλους λογαριασμούς."
+        !dirty -> "Δεν υπάρχουν αλλαγές για αποθήκευση."
+        else -> null
+    }
+
     val requestBack = {
         when {
             mutationInFlight || (saveRequested && !mutationBlocked) -> Unit
@@ -1646,39 +1688,49 @@ fun ActivityEditScreen(
         },
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.background) {
-                MyFinHubPrimaryAction(
-                    label = if (mutationInFlight || saveRequested) "Αποθήκευση…" else "Αποθήκευση αλλαγών",
-                    onClick = {
-                        requestedDate = date
-                        requestedNote = note.trim()
-                        requestedCategory = category
-                        requestedSubcategory = subcategory
-                        requestedLegacyType = legacyType
-                        requestedLegacyAmount = legacyAmountText.trim().replace(',', '.')
-                        requestedLegacyAccountId = legacyAccountId
-                        requestedLegacyFromAccountId = legacyFromAccountId
-                        requestedLegacyToAccountId = legacyToAccountId
-                        saveRequested = true
-                        onSave(
-                            date, note.trim(), category, subcategory,
-                            if (isLegacy) ActivityLegacyEdit(
-                                type = legacyType,
-                                amount = parsedLegacyAmount!!,
-                                accountId = legacyAccountId.takeIf { legacyType != "transfer" },
-                                fromAccountId = legacyFromAccountId.takeIf { legacyType == "transfer" },
-                                toAccountId = legacyToAccountId.takeIf { legacyType == "transfer" },
-                            ) else null,
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = MyFinHubDesignMetrics.screenHorizontalPadding, vertical = MyFinHubSpacing.xs)
                         .navigationBarsPadding()
                         .imePadding(),
-                    enabled = dirty && valid && !mutationInFlight && !mutationBlocked &&
-                        !saveRequested && !item.pendingSync,
-                    icon = null,
-                )
+                    verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
+                ) {
+                    saveHint?.let { hint ->
+                        Text(hint, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("activity_edit_save_hint"))
+                    }
+                    MyFinHubPrimaryAction(
+                        busy = saveBusy,
+                        label = if (mutationInFlight || saveRequested) "Αποθήκευση…" else "Αποθήκευση αλλαγών",
+                        onClick = {
+                            requestedDate = date
+                            requestedNote = note.trim()
+                            requestedCategory = category
+                            requestedSubcategory = subcategory
+                            requestedLegacyType = legacyType
+                            requestedLegacyAmount = legacyAmountText.trim().replace(',', '.')
+                            requestedLegacyAccountId = legacyAccountId
+                            requestedLegacyFromAccountId = legacyFromAccountId
+                            requestedLegacyToAccountId = legacyToAccountId
+                            saveRequested = true
+                            onSave(
+                                date, note.trim(), category, subcategory,
+                                if (isLegacy) ActivityLegacyEdit(
+                                    type = legacyType,
+                                    amount = parsedLegacyAmount!!,
+                                    accountId = legacyAccountId.takeIf { legacyType != "transfer" },
+                                    fromAccountId = legacyFromAccountId.takeIf { legacyType == "transfer" },
+                                    toAccountId = legacyToAccountId.takeIf { legacyType == "transfer" },
+                                ) else null,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = dirty && valid && !mutationInFlight && !mutationBlocked &&
+                            !saveRequested && !item.pendingSync,
+                        icon = MyFinHubIcons.Check,
+                    )
+                }
             }
         },
     ) { padding ->

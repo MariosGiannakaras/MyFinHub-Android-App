@@ -157,6 +157,8 @@ data class QuickEntryUiState(
     /** True after a successful encrypted local enqueue and before server reconciliation. */
     val pendingSync: Boolean = false,
     val dirty: Boolean = false,
+    /** Context selected by the opening route, not a user edit. Preserve it across finance refreshes. */
+    val contextualStart: Boolean = false,
     /** Debit cards carry no canonical account link. Preserve explicit choice across projection refreshes. */
     val debitExpenseRequiresAccountChoice: Boolean = false,
     /** Receipt categories are deliberate choices, not inferred on sync refresh. */
@@ -196,12 +198,21 @@ internal fun QuickEntryUiState.bankAlertCreditOptions(): List<QuickEntryCardOpti
     } else creditCards
 
 /** The sticky Save control uses the same validation as the actual Save action. */
-internal fun QuickEntryUiState.canSubmitDraft(): Boolean =
-    validateAndPreview(this).validationMessage == null
+internal fun QuickEntryUiState.submissionProblem(): String? =
+    validateAndPreview(this).validationMessage
+
+internal fun QuickEntryUiState.canSubmitDraft(): Boolean = submissionProblem() == null
 
 sealed interface QuickEntryAction {
     data class ReceiptPrefilled(val value: ReceiptPrefill) : QuickEntryAction
     data object StartDebitExpense : QuickEntryAction
+    /** Open an empty editor atomically; route defaults do not count as unsaved edits. */
+    data class StartBlank(
+        val kind: QuickEntryKind = QuickEntryKind.EXPENSE,
+        val accountId: String? = null,
+        val destinationId: String? = null,
+        val cardId: String? = null,
+    ) : QuickEntryAction
     data class SelectKind(val kind: QuickEntryKind) : QuickEntryAction
     data class AmountChanged(val value: String) : QuickEntryAction
     data class DateChanged(val value: String) : QuickEntryAction
@@ -232,6 +243,7 @@ sealed interface QuickEntryAction {
 
 fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickEntryUiState = when (action) {
     is QuickEntryAction.ReceiptPrefilled -> prefillReceipt(state, action.value)
+    is QuickEntryAction.StartBlank -> startBlankDraft(state, action)
     QuickEntryAction.StartDebitExpense -> selectKind(
         resetDraft(state), QuickEntryKind.EXPENSE,
     ).copy(accountId = "", debitExpenseRequiresAccountChoice = true, dirty = false)
@@ -287,6 +299,29 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
     }
     QuickEntryAction.Reset -> resetDraft(state)
     QuickEntryAction.Save -> validateAndPreview(state)
+}
+
+private fun startBlankDraft(state: QuickEntryUiState, action: QuickEntryAction.StartBlank): QuickEntryUiState {
+    val defaultAccount = state.defaultExpenseAccountId.takeIf { idExists(state, it) }
+        ?: state.accounts.firstOrNull { idExists(state, it.id) }?.id.orEmpty()
+    val base = resetDraft(state).copy(
+        kind = QuickEntryKind.EXPENSE,
+        category = state.expenseCategories.firstOrNull()?.name.orEmpty(),
+        accountId = defaultAccount,
+        fromAccountId = defaultAccount,
+        toAccountId = state.accounts.firstOrNull {
+            idExists(state, it.id) && it.id != defaultAccount && it.isSavingsDestination
+        }?.id ?: state.accounts.firstOrNull { idExists(state, it.id) && it.id != defaultAccount }?.id.orEmpty(),
+        cardId = state.creditCards.firstOrNull { uniqueCreditCardExists(state, it.id) }?.id.orEmpty(),
+    )
+    val selected = selectKind(base, action.kind)
+    return selected.copy(
+        accountId = action.accountId ?: selected.accountId,
+        toAccountId = action.destinationId ?: selected.toAccountId,
+        cardId = action.cardId ?: selected.cardId,
+        dirty = false,
+        contextualStart = action.accountId != null || action.destinationId != null || action.cardId != null,
+    )
 }
 
 private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEntryUiState {
@@ -567,6 +602,7 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
         persisted = false,
         pendingSync = false,
         dirty = false,
+        contextualStart = false,
     )
 }
 

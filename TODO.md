@@ -5,6 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
+- [ ] #580 / #579: require six exact-head checks on reviewed screenshot-baseline checkpoint, review clean base and review threads, merge to develop on green; physical rc29 recording is not acceptance of these new source changes.
 - [ ] Verify final reviewed bank handoff correction on android/d8-bank-sms-final-reviewed-handoff-20261201 with all six exact-head checks and the real host/app replacement regression; merge on green with stable base/clean reviews.
 - [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#575 integrated corrections and final reviewed-handoff correction need an explicitly authorized updated artifact for final owner acceptance. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
@@ -73,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Owner physical rc29 S24 in-place upgrade (preserve data/PIN/biometrics/queue), normally closed/reopened SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect; record actual results. Independent published APK audit introduced by this checkpoint is a mandatory merge gate. No stable promotion, production finance writes, global PIN activation or bypass.
+Next: #580 / #579 reviewed UX source and screenshot-baseline checkpoint: require fresh exact-head Android/Tracking/Screenshot/dual S24 gates plus aggregate; merge to develop on green. Owner physical rc29 S24 in-place upgrade (preserve data/PIN/biometrics/queue), normally closed/reopened SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect; record actual results. Independent published APK audit introduced by previous checkpoint remains mandatory. No stable promotion, production finance writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress
