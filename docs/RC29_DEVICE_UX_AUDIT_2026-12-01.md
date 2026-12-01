@@ -299,3 +299,40 @@ screens are not reachable through normal product navigation; their hidden
 editors are not claimed covered. Sensitive IBAN/security dialogs and Android
 process-death are not claimed covered. No additional persistence, API or
 production financial changes, release, or physical acceptance.
+
+#### Account IBAN review integrity and feedback — #589
+
+PR #588 exact head `5d8366e22616034ea6e645d53a8f0e84c7396254`
+passed all six mandatory checks: Tracking 46666519452 (job 142709841184),
+Android CI 46666519815 (142709840896), UI Quality 46666519561
+(screenshot 142723689606, shard 0 142723686815, shard 1 142723769340,
+aggregate 142733006054). The first shard's prebuild stopped on Maven
+HTTP 429 and a targeted rerun completed successfully. Stable base and
+clean reviews verified; squash merge `6e66fd3040ded4645f208cd155de5af8618e3e20`
+has the exact tested tree `3b9abd52d6d9dda4a5e19abe0a93b344d6eb1296`.
+
+The production account detail IBAN dialogs previously only gated current
+visibility when opening the action. While already open they could survive a
+metadata unload/reload or eligibility/privacy change, and the root chose the
+latest revision rather than the revision reviewed by the user. Both edit and
+removal now reset volatile dialog state and raw input when account, eligible
+kind, metadata revision/updated time, amount visibility, mutation callback or
+saving changes. Dialogs use SecureOn; nothing is persisted across lock.
+The reviewed revision (zero only for a loaded absent record) travels via
+the routed account to the root, which revalidates current unique account,
+metadata/session authority, privacy preference and revision before scheduling
+the server write. Failed or ambiguous changes clear the metadata and
+distinguish successful refresh from failed refresh. No optimistic write,
+automatic resubmission, or API/backend change.
+
+Exact source preparation commit `f7341acd8aeb8de6bc44be1438050cb427c63147`
+was based on #588's final head; the merged develop has the same base tree.
+Two added instrumented journeys and one JVM guard regression exercise stale
+revision, privacy, loaded/capability/busy changes, ambiguous/missing/ineligible
+targets, and fresh confirmed writes; existing edit/delete tests assert the
+reviewed revision. Direct relevant call sites and privacy preference checked
+against the exact repository; partial local source checkout prevents full
+repository-wide compile verification. No Android tests run locally; hosted
+exact-head six-gate validation required. Sensitive security workflows and
+process-death recovery are not claimed covered, no physical S24 acceptance or
+release. No new persisted data.
