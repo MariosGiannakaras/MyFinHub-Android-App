@@ -4,6 +4,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -149,6 +151,7 @@ class CanonicalCardDetailFinancialSafetyComposeTest {
                 amountsVisibleOverride = true,
             )
         } }
+        rule.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_primary_action"))
         rule.onNodeWithTag("card_companion_payment").assertDoesNotExist()
         rule.onNodeWithTag("card_companion_payment_unavailable_reason").assertExists()
         rule.onNodeWithText("Αγορά με πιστωτική").assertExists()

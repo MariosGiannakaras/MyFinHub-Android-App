@@ -327,7 +327,6 @@ val activityItems = buildActivityItems(
         attentionItems = pendingScheduled
             .filter { it.kind == "expense" && it.dueDate.isNotBlank() && it.dueDate <= asOf }
             .sortedBy { it.dueDate }
-            .take(3)
             .map { item ->
                 HomeAttentionItem(
                     id = item.id,

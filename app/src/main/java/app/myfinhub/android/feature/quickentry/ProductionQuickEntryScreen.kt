@@ -249,23 +249,6 @@ fun ProductionQuickEntryScreen(
                     modifier = Modifier.testTag("quick_entry_recurring_link"),
                 )
             }
-            if (receiptImport != null && state.kind == QuickEntryKind.EXPENSE &&
-                state.amountText.isBlank() && state.note.isBlank() && state.recurringId.isBlank() &&
-                state.counterpartyId.isBlank() && !state.debitExpenseRequiresAccountChoice &&
-                !state.persisted && !savedLocally && !state.receiptDraft
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        // The chooser is a separate task: release the numeric IME
-                        // rather than leaving it underneath the import dialog.
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                        receiptImport.open()
-                    },
-                    enabled = !mutationInFlight && !mutationBlocked,
-                    modifier = Modifier.fillMaxWidth().testTag("quick_entry_receipt"),
-                ) { Text("Εισαγωγή απόδειξης / SMS") }
-            }
             Text("Τύπος", style = MaterialTheme.typography.labelLarge)
             if (state.bankAlertDraft) {
                 Text(state.kind.label, modifier = Modifier.testTag("quick_entry_bank_fixed_kind"))
@@ -284,20 +267,14 @@ fun ProductionQuickEntryScreen(
                         modifier = modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
                     )
                 }
-                if (LocalDensity.current.fontScale >= 1.3f) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
-                    ) {
-                        FastKinds.forEach { quickKindChip(it, Modifier.fillMaxWidth()) }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs),
-                    ) {
-                        FastKinds.forEach { quickKindChip(it, Modifier) }
-                    }
+                // Natural width lets the three everyday types share a row even at
+                // moderate text scaling, while narrow screens wrap without clipping.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
+                ) {
+                    FastKinds.forEach { quickKindChip(it, Modifier) }
                 }
                 // Related secondary choices share one line at ordinary font sizes
                 // and wrap naturally when accessibility font size needs more space.
@@ -350,6 +327,7 @@ fun ProductionQuickEntryScreen(
                 MyFinHubOutlinedField(
                     enabled = editorEnabled,
                     value = state.actualBalanceText,
+                    textStyle = MaterialTheme.typography.headlineSmall,
                     onValueChange = { onAction(QuickEntryAction.ActualBalanceChanged(it)) },
                     label = "Πραγματικό υπόλοιπο",
                     suffix = { Text("€") },
@@ -365,6 +343,7 @@ fun ProductionQuickEntryScreen(
                 MyFinHubOutlinedField(
                     enabled = editorEnabled,
                     value = state.amountText,
+                    textStyle = MaterialTheme.typography.headlineSmall,
                     onValueChange = { onAction(QuickEntryAction.AmountChanged(it)) },
                     label = state.kind.amountHeading,
                     suffix = { Text("€") },
@@ -378,6 +357,30 @@ fun ProductionQuickEntryScreen(
                     focusRequester = amountFocus,
                 )
             }
+
+            if (receiptImport != null && state.kind == QuickEntryKind.EXPENSE &&
+                state.amountText.isBlank() && state.note.isBlank() && state.recurringId.isBlank() &&
+                state.counterpartyId.isBlank() && !state.debitExpenseRequiresAccountChoice &&
+                !state.persisted && !savedLocally && !state.receiptDraft
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        // The chooser is a separate task: release the numeric IME
+                        // rather than leaving it underneath the import dialog.
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        receiptImport.open()
+                    },
+                    enabled = !mutationInFlight && !mutationBlocked,
+                    modifier = Modifier.fillMaxWidth().testTag("quick_entry_receipt"),
+                ) { Text("Εισαγωγή απόδειξης / SMS") }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                "Στοιχεία κίνησης",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
 
             if (state.kind.needsPrimaryAccount) {
                 val primaryAccounts = if (state.bankAlertDraft) state.accounts.filter { it.isPiraeusFundingAccount }

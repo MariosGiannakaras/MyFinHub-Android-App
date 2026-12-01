@@ -33,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -44,6 +45,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -124,6 +127,8 @@ fun ProductionHomeScreen(
             visibleIdCounts[id] == 1 && sourceIdCounts[id] == 1
     }
 
+    var attentionExpanded by rememberSaveable { mutableStateOf(false) }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -159,14 +164,15 @@ fun ProductionHomeScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(padding)
                 .testTag("home_list"),
             contentPadding = PaddingValues(
                 start = MyFinHubDesignMetrics.screenHorizontalPadding,
-                top = padding.calculateTopPadding() + MyFinHubSpacing.xs,
+                top = MyFinHubSpacing.xs,
                 end = MyFinHubDesignMetrics.screenHorizontalPadding,
                 bottom = MyFinHubDesignMetrics.productSnackbarBottomClearance,
             ),
-            verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.md),
         ) {
             if (financeCacheMode) {
                 item(key = "home-finance-cache") {
@@ -194,10 +200,26 @@ fun ProductionHomeScreen(
             if (state.attentionItems.isNotEmpty()) {
                 item(key = "home-attention") {
                     HomeAttentionSection(
-                        items = state.attentionItems.take(2),
+                        items = state.attentionItems,
+                        expanded = attentionExpanded,
+                        onToggle = { attentionExpanded = !attentionExpanded },
                         canOpen = { state.uniqueAttention(it) != null },
                         onOpen = onOpenAttention,
                     )
+                }
+                if (attentionExpanded) {
+                    items(
+                        count = state.attentionItems.size - 1,
+                        key = { index -> "home-attention-extra-${index + 1}" },
+                    ) { index ->
+                        val row = state.attentionItems[index + 1]
+                        HomeAttentionRow(
+                            item = row,
+                            canOpen = state.uniqueAttention(row.id) != null,
+                            rowTag = "home_attention_row_${index + 1}",
+                            onOpen = { if (state.uniqueAttention(row.id) != null) onOpenAttention(row.id) },
+                        )
+                    }
                 }
             }
             item {
@@ -249,40 +271,45 @@ private fun HomeAvailableSummary(
     amountsVisible: Boolean,
     onOpenQuickEntry: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
+    // One recognizable overview, separate from the required individual Web-style account cards.
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("home_available_overview"),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.medium,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs)) {
+        Column(
+            modifier = Modifier.padding(MyFinHubDesignMetrics.cardContentPadding),
+            verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
+        ) {
             Text(
                 text = "Διαθέσιμα τώρα",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            MyFinHubAmountText(
+                text = if (amountsVisible) formatHomeEuro(amount) else "•••• €",
+                tone = if (amount >= 0.0) FinanceTone.Income else FinanceTone.Expense,
+                style = MaterialTheme.typography.displaySmall,
             )
             Text(
                 text = "Μετρητά και μισθοδοσία",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        MyFinHubAmountText(
-            text = if (amountsVisible) formatHomeEuro(amount) else "•••• €",
-            tone = if (amount >= 0.0) FinanceTone.Income else FinanceTone.Expense,
-            style = MaterialTheme.typography.displaySmall,
-        )
-        if (amountsVisible && amount.isFinite() && amount < 0.0) {
-            Text(
-                "Το άθροισμα των καθημερινών υπολοίπων είναι αρνητικό.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (amountsVisible && amount.isFinite() && amount < 0.0) {
+                Text(
+                    "Το άθροισμα των καθημερινών υπολοίπων είναι αρνητικό.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            MyFinHubPrimaryAction(
+                label = "Νέα κίνηση",
+                icon = MyFinHubIcons.Add,
+                onClick = onOpenQuickEntry,
+                modifier = Modifier.fillMaxWidth().testTag("home_global_quick_entry"),
             )
         }
-        MyFinHubPrimaryAction(
-            label = "Νέα κίνηση",
-            icon = MyFinHubIcons.Add,
-            onClick = onOpenQuickEntry,
-            modifier = Modifier.fillMaxWidth().testTag("home_global_quick_entry"),
-        )
     }
 }
 
@@ -377,28 +404,37 @@ private fun HomeRecentSection(
 @Composable
 private fun HomeAttentionSection(
     items: List<HomeAttentionItem>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     canOpen: (String) -> Boolean,
     onOpen: (String) -> Unit,
 ) {
+    // All obligations are discoverable; the extra rows are separate lazy items.
+    // The control stays just below the first obligation when expanded.
+    val first = items.first()
     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs)) {
         Text(
-            text = "Χρειάζεται προσοχή",
+            text = "Χρειάζεται προσοχή · ${items.size}",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
         )
-        Column(modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)) {
-            Column {
-                items.forEachIndexed { index, item ->
-                    HomeAttentionRow(
-                        item = item,
-                        canOpen = canOpen(item.id),
-                        rowTag = "home_attention_row_$index",
-                        onOpen = { if (canOpen(item.id)) onOpen(item.id) },
-                    )
-                    if (index != items.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
+        HomeAttentionRow(
+            item = first,
+            canOpen = canOpen(first.id),
+            rowTag = "home_attention_row_0",
+            onOpen = { if (canOpen(first.id)) onOpen(first.id) },
+        )
+        if (items.size > 1) {
+            TextButton(
+                onClick = onToggle,
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                    .semantics { stateDescription = if (expanded) "Αναπτυγμένη" else "Συμπτυγμένη" }
+                    .testTag(if (expanded) "home_attention_collapse" else "home_attention_show_more"),
+            ) {
+                Text(if (expanded) "Σύμπτυξη εκκρεμοτήτων"
+                     else "Όλες οι εκκρεμότητες · ${items.size - 1} ακόμη")
             }
         }
     }
@@ -419,6 +455,7 @@ private fun HomeAttentionRow(
             .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
             .testTag(rowTag),
         color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
     ) {
         Row(
             modifier = Modifier.padding(

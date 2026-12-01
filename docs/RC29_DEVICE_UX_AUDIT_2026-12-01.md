@@ -106,3 +106,71 @@ No physical interaction/TalkBack acceptance inferred. Adopted only the
 43 reviewed official PNGs, with all public mirrors synchronized from the
 goldens; the final baseline commit requires fresh exact-head CI before
 integration. No release or production finance writes.
+
+## Structural daily-workspace redesign — owner follow-up #581
+
+PR #580 final head `b520a5b27b94b7b935b464a9b26aeafd12b6ddcf`
+passed all six required checks (Tracking 46609666459, Android CI
+46609666510, UI Quality 46609666460, both emulator shards, screenshots
+and aggregate). Squash merged develop
+`7a2dc77f61fcb8be372a0bc38a960ee5632411bc`. The owner requested
+a broader rearrangement beyond icons. This next source checkpoint
+reorganizes daily-use tasks rather than restyling each component:
+
+| Surface | Observed problem | New interaction hierarchy |
+|---|---|---|
+| Home | Available balance and creation competed with separate headings; only two attention rows shown and source truncated at three | One balance/action group; count every due expense, show the oldest first, disclose all remaining via separately lazy-composed rows and collapse control. Preserve the three main Web-style account cards with full history/metadata/actions. |
+| Activity | Creation and filters duplicated/relocated as scrolling crossed an arbitrary list position | One persistent header with creation and filter count, accessible compact controls on narrow/large-font screens; search leads the ledger, clear scope remains available, true empty state directs users to creation. Read-only analytics retains its own scope. |
+| Cards | Generic or card-specific transaction button appeared before the card it applied to | Put the deck first. Group selected identity, actionable debt/debit context, eligible purchase/payment and secondary generic entry under it. A missing/ambiguous card keeps only generic entry; no unsafe routing. |
+| Quick Entry | Import preceded the type; 150% forced every fast type into a separate row; amount was not distinct from secondary fields | Responsive wrapping of everyday types, prominent amount, import as alternate entry after amount, visibly separate transaction details. Preserve validation, pending state, draft guards and reducer contracts. |
+
+Validation: regression sources verify all eligible overdue items (oldest
+first and distinct from future/nonexpense/closed rows), disclosure and
+opening the eighth attention item, header creation before/deep into
+history, accessible filter count and changed card action placement while
+retaining debit/account and credit target checks. Local Gradle 9.7.0
+distribution download is unavailable (network unreachable before
+compilation). Hosted tests and fresh official render review are required;
+do not adopt the old goldens or infer physical S24 usability. No
+finance persistence, auth, vault, root navigation or release changes.
+
+### Structural redesign visual validation — PR #582
+
+Exact source head `defe16527e00cc2eb937261606ac705fa45828ec`:
+Project Tracking 46614381205 and Android CI 46614381938 succeeded.
+UI Quality 46614381236: S24 emulator shard 0 (142527524344,
+250 tests), shard 1 (142527524213, 230 tests), both zero failures
+and zero skips; aggregate 142536440492 succeeded. Screenshot job
+142527523836 failed only at the expected old-reference comparison
+(23 ImageComparisonAssertionErrors of 117), then successfully generated
+official candidates. Artifact 15468659267 downloaded and SHA-256 verified
+`250e6f46440cac1776910ad933ab127db9f7e4be6a58fdba4b925235914f4e45`.
+
+Compared all 117 official PNGs against the prior goldens: 23 changed,
+94 byte-identical, no additions/removals. Reviewed each changed render
+side by side at light/dark and 150% where provided:
+
+- Home: full account renders preserve three primary account curves and
+  account-specific actions; overview is visibly grouped and the counted
+  disclosure makes hidden attention actionable. Snackbar remains above
+  navigation. At 150% the first account gains viewport space.
+- Activity: primary creation and filters are in the header, and the
+  ledger starts earlier. Empty and no-match states remain distinct.
+  The narrow/large-font header uses touch-sized accessible icon actions.
+- Cards: deck precedes contextual identity and debit entry controls.
+  At 150%, the readable active-card label remains useful for users who
+  cannot read the smaller fixed-proportion card face; the summary
+  anchors actions to the selection. Credit routing and payment are
+  separately covered by the hosted journey tests.
+- Quick Entry: daily types fit the natural width even at 150%, amount
+  is visually dominant, and the section label separates details;
+  payment, split and reconciliation retain their actual field semantics.
+  Scrollable lower fields, including split allocation, may extend below
+  the viewport; the persistent save footer remains visible.
+
+Adopted only the 23 inspected official PNGs; verified the entire
+117-image reference tree matches the artifact and synchronized all
+29 public mirrors. A fresh exact-final-head six-gate run remains
+mandatory before integration. Actual device gestures, TalkBack,
+IME and physical S24 acceptance remain unverified. No APK or
+production data change.

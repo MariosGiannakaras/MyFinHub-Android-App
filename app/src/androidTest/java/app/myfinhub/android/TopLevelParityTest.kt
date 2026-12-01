@@ -49,6 +49,8 @@ class TopLevelParityTest {
             .assertIsDisplayed()
         selectDestination("Κάρτες")
         composeRule.onNodeWithTag("wallet_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("credit_card_stack").assertIsDisplayed()
+        composeRule.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_primary_action"))
         composeRule.onNodeWithTag("cards_primary_action").assertIsDisplayed()
         composeRule.onNodeWithText("Νέα κάρτα").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Αρχειοθέτηση κάρτας").assertDoesNotExist()

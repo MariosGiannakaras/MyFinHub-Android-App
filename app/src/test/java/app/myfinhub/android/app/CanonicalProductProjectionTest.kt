@@ -1004,6 +1004,30 @@ class CanonicalProductProjectionTest {
     }
 
     @Test
+    fun homeAttentionIncludesEveryDueExpenseInOldestFirstOrder() {
+        val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {
+              "seed": {"accounts": [{"id":"daily","name":"Daily","kind":"bank"}]},
+              "state": {"scheduled":[
+                {"id":"today","dueDate":"2026-09-13","kind":"expense","amount":10,"accountId":"daily","status":"pending"},
+                {"id":"older","dueDate":"2026-09-09","kind":"expense","amount":10,"accountId":"daily","status":"pending"},
+                {"id":"yesterday","dueDate":"2026-09-12","kind":"expense","amount":10,"accountId":"daily","status":"pending"},
+                {"id":"oldest","dueDate":"2026-09-01","kind":"expense","amount":10,"accountId":"daily","status":"pending"},
+                {"id":"middle","dueDate":"2026-09-10","kind":"expense","amount":10,"accountId":"daily","status":"pending"},
+                {"id":"future","dueDate":"2026-09-14","kind":"expense","amount":10,"accountId":"daily","status":"pending"},
+                {"id":"income","dueDate":"2026-09-01","kind":"income","amount":10,"accountId":"daily","status":"pending"},
+                {"id":"completed","dueDate":"2026-09-01","kind":"expense","amount":10,"accountId":"daily","status":"completed"}
+              ]}
+            }
+        """.trimIndent()).jsonObject)
+        val home = projectCanonicalProduct(document, LocalDate.of(2026, 9, 13)).homeState
+        assertEquals(listOf("oldest", "older", "middle", "yesterday", "today"), home.attentionItems.map { it.id })
+        assertEquals("today", home.uniqueAttention("today")?.id)
+        assertEquals("Σήμερα", home.attentionItems.last().dueLabel)
+        assertEquals(null, home.uniqueAttention("future"))
+    }
+
+    @Test
     fun homeUsesAccountMetadataNotHardcodedIdsAndIncludesCustomAccountsOnlyAsSecondary() {
         val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
           {"seed":{"accounts":[
