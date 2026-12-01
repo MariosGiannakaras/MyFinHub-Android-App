@@ -95,11 +95,11 @@ fun CanonicalCardDetailScreen(
 ) {
     val storedAmountsVisible = rememberAmountVisibilityPreference()
     val amountsVisible = amountsVisibleOverride ?: storedAmountsVisible
-    var showAllActivity by remember(cardId) { mutableStateOf(false) }
+    var showAllActivity by rememberSaveable(cardId) { mutableStateOf(false) }
     var removeDialogOpen by remember(cardId) { mutableStateOf(false) }
-    var editProfileOpen by remember(cardId) { mutableStateOf(false) }
-    var billingEditorOpen by remember(cardId) { mutableStateOf(false) }
-    var rateEditorOpen by remember(cardId) { mutableStateOf(false) }
+    var editProfileOpen by rememberSaveable(cardId) { mutableStateOf(false) }
+    var billingEditorOpen by rememberSaveable(cardId) { mutableStateOf(false) }
+    var rateEditorOpen by rememberSaveable(cardId) { mutableStateOf(false) }
     var creditToolsExpanded by rememberSaveable(cardId) { mutableStateOf(false) }
     val provider = card?.let { financialProviderForCard(it.bankId, it.nickname) }
     val ownerCatalog = LocalFinancialProviderCatalog.current

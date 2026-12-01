@@ -1,5 +1,8 @@
 package app.myfinhub.android.feature.plan
 
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.runtime.mutableStateOf
+import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -134,4 +137,61 @@ class WebCategoryBudgetComposeTest {
         rule.onNodeWithTag("s7_category_budget_refund").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Εστιατόρια").assertIsDisplayed()
     }
+    @Test fun lockRestoresCategoryEditorWithoutReinterpretingItsTarget() {
+        val unlocked = mutableStateOf(true)
+        val calls = mutableListOf<CategoryBudgetEditRequest>()
+        val state = PlanUiState(categoryBudgets = listOf(
+            CategoryBudget("groceries", "Τρόφιμα", "100", "80", spent = 0.0),
+        ))
+        rule.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                CanonicalBudget2026Screen(
+                    state = state, onSaveBudget = { _, _ -> }, onBack = {},
+                    onSaveCategoryBudget = { calls += it },
+                )
+            }
+        } }
+        rule.onNodeWithTag("s7_category_budget_edit_groceries").performScrollTo().performClick()
+        rule.onNodeWithTag("s7_category_editor_amount").performTextReplacement("135")
+        rule.runOnIdle { unlocked.value = false }
+        rule.onNodeWithTag("s7_category_editor_save").assertDoesNotExist()
+        rule.runOnIdle { unlocked.value = true }
+        rule.onNodeWithTag("s7_category_editor_save").performClick()
+        rule.runOnIdle {
+            assertEquals(1, calls.size)
+            assertEquals("groceries", calls.single().budgetId)
+            assertEquals("135", calls.single().monthlyLimitText)
+        }
+    }
+
+    @Test fun restoredEditorCannotBecomeNewBudgetWhenItsTargetDisappears() {
+        val unlocked = mutableStateOf(true)
+        val state = mutableStateOf(PlanUiState(categoryBudgets = listOf(
+            CategoryBudget("groceries", "Τρόφιμα", "100", "80", spent = 0.0),
+        )))
+        var saves = 0
+        rule.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                CanonicalBudget2026Screen(
+                    state = state.value, onSaveBudget = { _, _ -> }, onBack = {},
+                    onSaveCategoryBudget = { saves++ },
+                )
+            }
+        } }
+        rule.onNodeWithTag("s7_category_budget_edit_groceries").performScrollTo().performClick()
+        rule.onNodeWithTag("s7_category_editor_amount").performTextReplacement("135")
+        rule.runOnIdle { unlocked.value = false }
+        rule.onNodeWithTag("s7_category_editor_save").assertDoesNotExist()
+        rule.runOnIdle {
+            state.value = state.value.copy(categoryBudgets = emptyList())
+            unlocked.value = true
+        }
+        rule.onNodeWithText("Η εγγραφή δεν είναι πλέον διαθέσιμη").assertIsDisplayed()
+        rule.onNodeWithTag("s7_category_editor_save").assertDoesNotExist()
+        rule.onNodeWithText("Εντάξει").performClick()
+        rule.runOnIdle { assertEquals(0, saves) }
+    }
+
 }

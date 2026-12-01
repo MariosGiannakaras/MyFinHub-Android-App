@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import app.myfinhub.android.core.ui.financialProviderForAccount
+import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
 import app.myfinhub.android.designsystem.FinanceTone
 import app.myfinhub.android.designsystem.MyFinHubActionCard
 import app.myfinhub.android.designsystem.MyFinHubAmountText
@@ -1211,7 +1212,9 @@ fun CanonicalLoansScreen(
                 it.kind in setOf("loan", "installment")
         }
     }
-    if (onSaveLoanMetadata != null && (creatingLoan || editorLoan != null)) {
+    if (editingLoanId != null && editorLoan == null && !mutationBlocked) {
+        UnavailableEditorTargetDialog { editingLoanId = null; creatingLoan = false }
+    } else if (onSaveLoanMetadata != null && (creatingLoan || editorLoan != null)) {
         CanonicalLoanMetadataEditor(
             initial = editorLoan,
             accounts = state.accounts,
@@ -1225,10 +1228,15 @@ fun CanonicalLoansScreen(
             },
         )
     }
-    state.loans.singleOrNull { it.id == selectedLoanId &&
-        canonicalLoanPaymentIsUnambiguous(it, state.loans) }?.let { loan ->
+    val payableLoan = state.loans.singleOrNull { it.id == selectedLoanId &&
+        canonicalLoanPaymentIsUnambiguous(it, state.loans) }
+    if (selectedLoanId != null && payableLoan == null && !mutationBlocked) {
+        UnavailableEditorTargetDialog { selectedLoanId = null }
+    }
+    payableLoan?.let { loan ->
         CanonicalLoanPaymentDialog(
             loan = loan, accounts = state.accounts, amountsVisible = amountsVisible,
+            mutationBlocked = mutationBlocked,
             onDismiss = { selectedLoanId = null },
             onConfirm = { date, account, count, amount, savings ->
                 if (!mutationBlocked && canonicalLoanPaymentIsUnambiguous(loan, state.loans)) {

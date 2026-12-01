@@ -109,19 +109,24 @@ fun CanonicalCardCreateScreen(
         cvv.fill('\u0000')
     },
     onBack: () -> Unit,
+    mutationInFlight: Boolean = false,
+    mutationBlocked: Boolean = false,
 ) {
-    var nickname by remember { mutableStateOf("") }
-    var selectedProviderKey by remember { mutableStateOf(FinancialProvider.PIRAEUS.key) }
-    var customBank by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf("debit") }
-    var network by remember { mutableStateOf("visa") }
-    var formFactor by remember { mutableStateOf("physical") }
+    var nickname by rememberSaveable { mutableStateOf("") }
+    var selectedProviderKey by rememberSaveable { mutableStateOf(FinancialProvider.PIRAEUS.key) }
+    var customBank by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf("debit") }
+    var network by rememberSaveable { mutableStateOf("visa") }
+    var formFactor by rememberSaveable { mutableStateOf("physical") }
+    // Deliberately never save vault input, even in the owner-bound in-memory UI holder.
     var pan by remember { mutableStateOf("") }
     var expiry by remember { mutableStateOf("") }
     var cvv by remember { mutableStateOf("") }
-    var creditLimit by remember { mutableStateOf("") }
+    var hadSensitiveInput by rememberSaveable { mutableStateOf(false) }
+    val resumedWithoutSecrets = remember { hadSensitiveInput }
+    var creditLimit by rememberSaveable { mutableStateOf("") }
     var validation by remember { mutableStateOf<String?>(null) }
-    var submittedId by remember { mutableStateOf<String?>(null) }
+    var submittedId by rememberSaveable { mutableStateOf<String?>(null) }
     var discardDialogOpen by rememberSaveable { mutableStateOf(false) }
     var activePicker by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -137,7 +142,7 @@ fun CanonicalCardCreateScreen(
         (kind == "credit" && creditLimit.isNotBlank())
     val requestBack = {
         when {
-            submittedId != null -> Unit
+            submittedId != null -> if (!mutationInFlight) onBack() else Unit
             dirty -> discardDialogOpen = true
             else -> onBack()
         }
@@ -158,7 +163,7 @@ fun CanonicalCardCreateScreen(
     val selectedProviderValue = selectedProviderKey
     val selectedProviderLabel = providerOptions.firstOrNull {
         it.value == selectedProviderValue
-    }?.label ?: "Άλλος εκδότης"
+    }?.label ?: "Μη διαθέσιμος εκδότης"
 
     ScaffoldCardCreate(
         requestBack = requestBack,
@@ -229,6 +234,7 @@ fun CanonicalCardCreateScreen(
                 value = pan,
                 onValueChange = { input ->
                     pan = input.filter { it in '0'..'9' }.take(19)
+                    if (pan.isNotBlank()) hadSensitiveInput = true
                     validation = null
                 },
                 modifier = Modifier.fillMaxWidth().testTag("card_create_pan").semantics { password() },
@@ -243,6 +249,7 @@ fun CanonicalCardCreateScreen(
                 onValueChange = { input ->
                     val digits = input.filter(Char::isDigit).take(4)
                     expiry = if (digits.length <= 2) digits else "${digits.take(2)}/${digits.drop(2)}"
+                    if (expiry.isNotBlank()) hadSensitiveInput = true
                     validation = null
                 },
                 modifier = Modifier.fillMaxWidth().testTag("card_create_expiry"),
@@ -255,6 +262,7 @@ fun CanonicalCardCreateScreen(
                 value = cvv,
                 onValueChange = { input ->
                     cvv = input.filter(Char::isDigit).take(4)
+                    if (cvv.isNotBlank()) hadSensitiveInput = true
                     validation = null
                 },
                 modifier = Modifier.fillMaxWidth().testTag("card_create_cvv"),
@@ -277,10 +285,30 @@ fun CanonicalCardCreateScreen(
                 )
             }
 
+            if (resumedWithoutSecrets && submittedId == null &&
+                (pan.isBlank() || expiry.isBlank() || cvv.isBlank())) {
+                Text(
+                    "Για την ασφάλειά σου, συμπλήρωσε ξανά τον αριθμό, τη λήξη και το CVV μετά το κλείδωμα.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (submittedId != null && !mutationInFlight) {
+                Text(
+                    "Η δημιουργία έχει ζητηθεί. Αν δεν εμφανίζεται ακόμη η κάρτα, γύρισε στη λίστα για έλεγχο πριν από νέα καταχώριση.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             MyFinHubPrimaryAction(
-                label = if (submittedId == null) "Δημιουργία κάρτας" else "Αποθήκευση…",
+                label = when {
+                    submittedId == null -> "Δημιουργία κάρτας"
+                    mutationInFlight -> "Αποθήκευση…"
+                    else -> "Έχει ζητηθεί αποθήκευση"
+                },
                 onClick = {
+                    if (mutationInFlight || mutationBlocked || submittedId != null) return@MyFinHubPrimaryAction
                     val normalizedNickname = nickname.trim()
                     val normalizedBank = if (selectedProviderKey == "__manual_issuer__") customBank.trim()
                         else selectedProviderKey
@@ -290,6 +318,8 @@ fun CanonicalCardCreateScreen(
                     val limit = creditLimit.trim().replace(',', '.').takeIf(String::isNotBlank)?.toDoubleOrNull()
                     validation = when {
                         normalizedNickname.isBlank() -> "Συμπλήρωσε όνομα κάρτας."
+                        providerOptions.none { it.value == selectedProviderKey } ->
+                            "Ο εκδότης δεν είναι διαθέσιμος. Επίλεξε ξανά."
                         normalizedBank.isBlank() -> "Συμπλήρωσε τράπεζα ή εκδότη."
                         CardVaultWriteContract.normalizePan(normalizedPan) == null -> "Ο αριθμός κάρτας πρέπει να έχει ακριβώς 16 ψηφία."
                         CardVaultWriteContract.normalizeExpiry(normalizedExpiry) == null -> "Η λήξη πρέπει να είναι μη ληγμένη, σε MM/YY."
@@ -316,10 +346,13 @@ fun CanonicalCardCreateScreen(
                                 creditLimit = if (kind == "credit") limit else null,
                             ),
                         )
+                        // The pending profile is tracked by its stable ID, never by the secrets.
+                        pan = ""; expiry = ""; cvv = ""
+                        hadSensitiveInput = false
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = submittedId == null,
+                enabled = submittedId == null && !mutationInFlight && !mutationBlocked,
                 icon = null,
             )
         }

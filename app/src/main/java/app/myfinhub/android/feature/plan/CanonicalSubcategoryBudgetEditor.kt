@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -44,13 +45,13 @@ fun CanonicalSubcategoryBudgetEditor(
     onDismiss: () -> Unit,
     onSave: (SubcategoryBudgetEditRequest) -> Unit,
 ) {
-    var category by remember(initial?.id) { mutableStateOf(initial?.category.orEmpty()) }
-    var subcategory by remember(initial?.id) { mutableStateOf(initial?.subcategory.orEmpty()) }
-    var amount by remember(initial?.id) { mutableStateOf(initial?.monthlyLimitText.orEmpty()) }
-    var threshold by remember(initial?.id) {
+    var category by rememberSaveable(initial?.id) { mutableStateOf(initial?.category.orEmpty()) }
+    var subcategory by rememberSaveable(initial?.id) { mutableStateOf(initial?.subcategory.orEmpty()) }
+    var amount by rememberSaveable(initial?.id) { mutableStateOf(initial?.monthlyLimitText.orEmpty()) }
+    var threshold by rememberSaveable(initial?.id) {
         mutableStateOf(initial?.alertThresholdText ?: "80")
     }
-    var carryover by remember(initial?.id) { mutableStateOf(initial?.carryover ?: false) }
+    var carryover by rememberSaveable(initial?.id) { mutableStateOf(initial?.carryover ?: false) }
     var categoriesOpen by remember { mutableStateOf(false) }
     var subcategoriesOpen by remember { mutableStateOf(false) }
     val validAmount = mobileBudgetLimitOrNull(amount) != null

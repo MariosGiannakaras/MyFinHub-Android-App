@@ -1,5 +1,6 @@
 package app.myfinhub.android.feature.plan
 
+import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
@@ -276,6 +277,35 @@ class RecurringManagementComposeTest {
             assertEquals("provider", calls.single().first)
             assertEquals("Σπίτι", calls.single().second.category)
             assertEquals("Συνδέσεις", calls.single().second.subcategory)
+        }
+    }
+
+    @Test fun backgroundLockRetainsUnsubmittedRecurringDraft() {
+        val unlocked = mutableStateOf(true)
+        val calls = mutableListOf<RecurringCreateRequest>()
+        rule.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                CanonicalRecurringManagementScreen(
+                    state.copy(scheduledAccounts = listOf(ScheduledAccountOption("cash", "Μετρητά"))),
+                    onBack = {}, onStatusChanged = { _, _ -> }, onCreate = { calls += it },
+                )
+            }
+        } }
+        rule.onNodeWithTag("recurring_create_open").performClick()
+        rule.onNodeWithTag("recurring_create_name").performScrollTo().performTextInput("Ρεύμα")
+        rule.onNodeWithTag("recurring_create_amount").performScrollTo().performTextInput("80")
+        rule.onNodeWithTag("recurring_create_account").performScrollTo().performClick()
+        rule.onNodeWithText("Μετρητά").performClick()
+        rule.runOnIdle { unlocked.value = false; assertEquals(0, calls.size) }
+        rule.onNodeWithTag("recurring_create_save").assertDoesNotExist()
+        rule.runOnIdle { unlocked.value = true }
+        rule.onNodeWithTag("recurring_create_save").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, calls.size)
+            assertEquals("Ρεύμα", calls.single().name)
+            assertEquals(80.0, calls.single().amount, 0.001)
+            assertEquals("cash", calls.single().accountId)
         }
     }
 

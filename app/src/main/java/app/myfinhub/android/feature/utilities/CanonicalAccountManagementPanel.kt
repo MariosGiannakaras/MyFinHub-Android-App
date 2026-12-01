@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.myfinhub.android.core.data.CanonicalAccount
+import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
 import app.myfinhub.android.designsystem.MyFinHubSectionCard
 import app.myfinhub.android.designsystem.MyFinHubSpacing
 
@@ -51,8 +52,8 @@ fun CanonicalAccountManagementPanel(
     onChooseDefault: (String, String) -> Unit,
 ) {
     var deleteCandidateId by remember { mutableStateOf<String?>(null) }
-    var editorOpen by remember { mutableStateOf(false) }
-    var editingId by remember { mutableStateOf<String?>(null) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var limit by rememberSaveable { mutableIntStateOf(12) }
     var defaultMenu by remember { mutableStateOf<String?>(null) }
     val eligible = accounts.filter {
@@ -170,7 +171,9 @@ fun CanonicalAccountManagementPanel(
             )
         }
     }
-    if (editorOpen && (editingId == null || selected != null)) {
+    if (editorOpen && editingId != null && selected == null && !mutationBlocked) {
+        UnavailableEditorTargetDialog { editorOpen = false; editingId = null }
+    } else if (editorOpen && (editingId == null || selected != null)) {
         CanonicalAccountProfileDialog(
             initial = selected,
             providers = providers,

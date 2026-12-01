@@ -12,6 +12,7 @@ internal data class LockedProductPresentation(
     val owner: String,
     val activity: ActivityUiState,
     val quickEntry: QuickEntryUiState?,
+    val budgetMonthIso: String,
 ) {
     companion object {
         fun capture(
@@ -25,6 +26,7 @@ internal data class LockedProductPresentation(
             }
             return LockedProductPresentation(
                 owner = owner,
+                budgetMonthIso = projection.planState.budgetSelectedMonthIso,
                 activity = activity.copy(
                     items = emptyList(),
                     expenseCategories = emptyList(),

@@ -1,5 +1,7 @@
 package app.myfinhub.android.feature.plan
 
+import androidx.compose.ui.test.assertTextContains
+import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -311,5 +313,39 @@ class ScheduledManagementComposeTest {
         compose.onNodeWithTag("scheduled_complete_unique").assertIsDisplayed()
     }
 
+
+    @Test fun backgroundLockRestoresCompletionDraftButRejectsChangedSource() {
+        val unlocked = mutableStateOf(true)
+        val source = mutableStateOf(data)
+        val calls = mutableListOf<ScheduledCompletionRequest>()
+        compose.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                CanonicalScheduledManagementScreen(source.value, onBack = {},
+                    onComplete = { calls += it }, onClose = { _, _ -> })
+            }
+        } }
+        compose.onNodeWithTag("scheduled_complete_bill").performClick()
+        compose.onNodeWithTag("scheduled_confirm_amount").performTextReplacement("42.50")
+        compose.onNodeWithTag("scheduled_confirm_date").performTextReplacement("2026-10-15")
+        compose.runOnIdle { unlocked.value = false }
+        compose.onNodeWithTag("scheduled_confirm_action").assertDoesNotExist()
+        compose.runOnIdle { unlocked.value = true }
+        compose.onNodeWithTag("scheduled_confirm_amount").assertTextContains("42.50")
+        compose.onNodeWithTag("scheduled_confirm_date").assertTextContains("2026-10-15")
+        compose.onNodeWithTag("scheduled_confirm_action").assertIsEnabled()
+        compose.runOnIdle { unlocked.value = false }
+        compose.onNodeWithTag("scheduled_confirm_action").assertDoesNotExist()
+        compose.runOnIdle {
+            source.value = source.value.copy(
+                scheduledManageItems = source.value.scheduledManageItems.map {
+                    if (it.id == "bill") it.copy(amount = 99.0) else it
+                },
+            )
+            unlocked.value = true
+        }
+        compose.onNodeWithTag("scheduled_confirm_action").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(0, calls.size) }
+    }
 
 }

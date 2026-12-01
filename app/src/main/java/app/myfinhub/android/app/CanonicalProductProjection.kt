@@ -668,6 +668,7 @@ val activityItems = buildActivityItems(
         document = document,
         today = today,
         previous = previous?.planState,
+        lockedBudgetMonthIso = lockedPresentation?.budgetMonthIso,
     )
 
     val insights = projectCanonicalInsightsState(

@@ -20,6 +20,7 @@ class LockedProductPresentationTest {
     @Test fun sameOwnerRestoresUnsavedDraftAndFiltersAgainstFreshDocument() {
         val initial = projectCanonicalProduct(document, today)
         val edited = initial.copy(
+            planState = initial.planState.copy(budgetSelectedMonthIso = "2026-08"),
             activityState = initial.activityState.copy(
                 query = "groceries", accountFilterId = "cash", sortOldestFirst = true,
                 ledgerDateFrom = "2026-11-01", ledgerDateTo = "2026-11-30",
@@ -39,6 +40,7 @@ class LockedProductPresentationTest {
         assertTrue(retainedDraft.creditCards.isEmpty())
 
         val restored = projectCanonicalProduct(document, today, lockedPresentation = locked.forOwner("owner-a"))
+        assertEquals("2026-08", restored.planState.budgetSelectedMonthIso)
         assertEquals("groceries", restored.activityState.query)
         assertEquals("cash", restored.activityState.accountFilterId)
         assertTrue(restored.activityState.sortOldestFirst)

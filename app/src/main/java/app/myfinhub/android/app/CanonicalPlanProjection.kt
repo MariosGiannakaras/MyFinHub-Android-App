@@ -129,8 +129,9 @@ internal fun projectCanonicalPlanState(
     document: CanonicalFinanceDocument,
     today: LocalDate,
     previous: PlanUiState?,
+    lockedBudgetMonthIso: String? = null,
 ): PlanUiState {
-    val month = previous?.budgetSelectedMonthIso
+    val month = (previous?.budgetSelectedMonthIso ?: lockedBudgetMonthIso)
         ?.takeIf(String::isNotBlank)
         ?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
         ?: YearMonth.from(today)

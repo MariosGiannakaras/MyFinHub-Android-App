@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
 import app.myfinhub.android.designsystem.MyFinHubBackButton
 import app.myfinhub.android.designsystem.MyFinHubDesignMetrics
 import app.myfinhub.android.designsystem.MyFinHubScreenHeader
@@ -73,6 +74,17 @@ internal fun mobileScheduledAmountLabel(amount: Double, visible: Boolean): Strin
     return NumberFormat.getCurrencyInstance(Locale.forLanguageTag("el-GR")).format(amount)
 }
 
+/** Exact source identity at the moment confirmation was opened; no mutation authority. */
+private fun scheduledConfirmationSource(item: ScheduledManageItem): String {
+    val source = listOf(
+        item.id, item.title, item.kind, item.dueDateIso, item.amount.toBits().toString(),
+        item.status, item.accountId, item.fromAccountId, item.toAccountId,
+    ).joinToString("") { value -> value?.let { "${it.length}:$it" } ?: "-1:" }
+    return java.security.MessageDigest.getInstance("SHA-256")
+        .digest(source.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+}
+
 /**
  * No scheduled payment is posted by navigation or viewing. Confirmation is
  * mandatory and goes through the atomic canonical scheduled completion.
@@ -93,22 +105,31 @@ fun CanonicalScheduledManagementScreen(
     val idCounts = remember(state.scheduledManageItems) {
         state.scheduledManageItems.groupingBy { it.id }.eachCount()
     }
-    var selected by remember { mutableStateOf<ScheduledManageItem?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var createKind by remember { mutableStateOf("expense") }
-    var createDate by remember { mutableStateOf(LocalDate.now().toString()) }
-    var createAmount by remember { mutableStateOf("") }
-    var createNote by remember { mutableStateOf("") }
-    var sourceId by remember { mutableStateOf("") }
-    var destinationId by remember { mutableStateOf("") }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedSource by rememberSaveable { mutableStateOf<String?>(null) }
+    fun select(item: ScheduledManageItem) {
+        selectedId = item.id
+        selectedSource = scheduledConfirmationSource(item)
+    }
+    fun clearSelection() {
+        selectedId = null
+        selectedSource = null
+    }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var createKind by rememberSaveable { mutableStateOf("expense") }
+    var createDate by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    var createAmount by rememberSaveable { mutableStateOf("") }
+    var createNote by rememberSaveable { mutableStateOf("") }
+    var sourceId by rememberSaveable { mutableStateOf("") }
+    var destinationId by rememberSaveable { mutableStateOf("") }
     var sourceMenu by remember { mutableStateOf(false) }
     var destinationMenu by remember { mutableStateOf(false) }
-    var action by remember { mutableStateOf("complete") }
-    var dateText by remember { mutableStateOf(LocalDate.now().toString()) }
-    var amountText by remember { mutableStateOf("") }
-    var actualAccountId by remember { mutableStateOf("") }
-    var actualFromAccountId by remember { mutableStateOf("") }
-    var actualToAccountId by remember { mutableStateOf("") }
+    var action by rememberSaveable { mutableStateOf("complete") }
+    var dateText by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var actualAccountId by rememberSaveable { mutableStateOf("") }
+    var actualFromAccountId by rememberSaveable { mutableStateOf("") }
+    var actualToAccountId by rememberSaveable { mutableStateOf("") }
     var actualSourceMenu by remember { mutableStateOf(false) }
     var actualDestinationMenu by remember { mutableStateOf(false) }
     Scaffold(topBar = {
@@ -203,7 +224,7 @@ fun CanonicalScheduledManagementScreen(
                                 FilledTonalButton(
                                     enabled = !mutationBlocked && actionable,
                                     onClick = {
-                                        selected = item
+                                        select(item)
                                         action = "complete"
                                         dateText = LocalDate.now().toString()
                                         amountText = item.amount.toString()
@@ -235,7 +256,7 @@ fun CanonicalScheduledManagementScreen(
                                             enabled = !mutationBlocked && actionable,
                                             onClick = {
                                                 moreActionsOpen = false
-                                                selected = item
+                                                select(item)
                                                 action = "skipped"
                                             },
                                             modifier = Modifier.testTag("scheduled_skip_" + item.id + rowSuffix),
@@ -245,7 +266,7 @@ fun CanonicalScheduledManagementScreen(
                                             enabled = !mutationBlocked && actionable,
                                             onClick = {
                                                 moreActionsOpen = false
-                                                selected = item
+                                                select(item)
                                                 action = "cancelled"
                                             },
                                             modifier = Modifier.testTag("scheduled_cancel_" + item.id + rowSuffix),
@@ -352,10 +373,14 @@ fun CanonicalScheduledManagementScreen(
         )
     }
 
+    val selected = selectedId?.let { id -> state.scheduledManageItems.singleOrNull { it.id == id } }
+    if (selectedId != null && selected == null && !mutationBlocked) {
+        UnavailableEditorTargetDialog { clearSelection() }
+    }
     selected?.let { item ->
-        // A changed canonical row invalidates an open confirmation dialog.
-        val currentSource = state.scheduledManageItems.singleOrNull { it.id == item.id }
-        val stillCurrent = currentSource == item &&
+        // Only the original source fingerprint is retained, not a canonical row.
+        // Never allow completion against a changed amount/date/identity after lock or sync.
+        val stillCurrent = selectedSource == scheduledConfirmationSource(item) &&
             mobileScheduledActionable(item, idCounts[item.id] ?: 0)
         val amount = amountText.replace(',', '.').toDoubleOrNull()
         val dateValid = runCatching { LocalDate.parse(dateText) }.isSuccess
@@ -364,7 +389,7 @@ fun CanonicalScheduledManagementScreen(
             actualAccountId,actualFromAccountId,actualToAccountId,
         )
         AlertDialog(
-            onDismissRequest = { if(!mutationBlocked)selected=null },
+            onDismissRequest = { if(!mutationBlocked)clearSelection() },
             title = { Text(when(action) {
                 "complete" -> "Επιβεβαίωση πραγματικής κίνησης"
                 "skipped" -> "Παράλειψη"
@@ -373,6 +398,10 @@ fun CanonicalScheduledManagementScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
                     Text(item.title)
+                    if (!stillCurrent) Text(
+                        "Τα στοιχεία της κίνησης άλλαξαν. Κλείσε το παράθυρο και άνοιξε ξανά την ενέργεια.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
                     if(action=="complete") {
                         Text("Η ενέργεια θα ενημερώσει οριστικά τα υπόλοιπα και θα κλείσει την προγραμματισμένη κίνηση.")
                         OutlinedTextField(
@@ -452,12 +481,12 @@ fun CanonicalScheduledManagementScreen(
                                 )
                             )
                         } else onClose(item.id,action)
-                        selected=null
+                        clearSelection()
                     },
                     modifier=Modifier.testTag("scheduled_confirm_action"),
                 ) { Text("Επιβεβαίωση") }
             },
-            dismissButton = { TextButton(onClick={selected=null}) { Text("Πίσω") } },
+            dismissButton = { TextButton(onClick={clearSelection()}) { Text("Πίσω") } },
         )
     }
 }

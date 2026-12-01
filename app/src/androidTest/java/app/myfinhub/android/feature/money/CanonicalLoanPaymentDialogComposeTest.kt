@@ -1,5 +1,7 @@
 package app.myfinhub.android.feature.money
 
+import androidx.compose.ui.test.performTextReplacement
+import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -182,5 +184,37 @@ class CanonicalLoanPaymentDialogComposeTest {
         rule.runOnIdle { assertEquals(0,payments) }
     }
 
+
+    @Test fun restoredLoanReviewWaitsForAuthorityWithoutLosingEnteredPayment() {
+        val unlocked = mutableStateOf(true)
+        val blocked = mutableStateOf(false)
+        val calls = mutableListOf<List<Any?>>()
+        val state = MoneyUiState(accounts = accounts, loanOutstanding = 180.0,
+            loans = listOf(LoanItem("loan", "Laptop", "Τράπεζα", 180.0, 100.0, "", 300.0,
+                remainingInstallments = 2, defaultAccountId = "salary")))
+        rule.setContent { MyFinHubTheme {
+            val holder = rememberOwnerProductStateHolder("owner")
+            if (unlocked.value) holder.SaveableStateProvider("product") {
+                CanonicalLoansScreen(state, onBack = {}, mutationBlocked = blocked.value,
+                    onRecordPayment = { id, acc, date, count, amount, target ->
+                        calls += listOf(id, acc, date, count, amount, target)
+                    })
+            }
+        } }
+        rule.onNodeWithTag("loan_record_payment_loan").performClick()
+        rule.onNodeWithTag("loan_payment_date").performTextReplacement("2026-10-15")
+        rule.onNodeWithTag("loan_payment_count").performTextReplacement("2")
+        rule.runOnIdle { unlocked.value = false }
+        rule.onNodeWithTag("loan_payment_confirm").assertDoesNotExist()
+        rule.runOnIdle { blocked.value = true; unlocked.value = true }
+        rule.onNodeWithTag("loan_payment_confirm").assertIsNotEnabled()
+        rule.runOnIdle { blocked.value = false }
+        rule.onNodeWithTag("loan_payment_confirm").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, calls.size)
+            assertEquals("2026-10-15", calls.single()[2])
+            assertEquals(2, calls.single()[3])
+        }
+    }
 
 }
