@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Validate #600 unified-card editor exact-head CI and review actual updated light/dark/large-font screenshot references; merge only after all required gates pass. Then continue separate #146 SMS and #345 unified unlock work; #594 physical/release gate remains.
+- [ ] Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
 - [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Validate #600 unified-card editor exact-head CI and review actual updated light/dark/large-font screenshot references; merge only after all required gates pass. Then continue separate #146 SMS and #345 unified unlock work; #594 physical/release gate remains.
+Next: Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
 
 
 ## Active Web parity progress
@@ -82,10 +82,10 @@ Next: Validate #600 unified-card editor exact-head CI and review actual updated 
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, no open PR, branch android/unified-card-vault-editor-20261202
-Current W6.4: 2026-12-02 owner #600: Wallet already shows and copies card secrets; replace duplicate secure detail display and split PAN/expiry / CVV writes with one direct edit form and one protected changed-fields PUT. PAN/CVV masked in editing; preserve original read-only legacy fields, exact unique active card, owner+AAL2 and confirmed online authority, input validation, zeroed caller buffers, in-flight duplicate/stale rejection, secret-window protection and fresh read after write/failure. Authored Compose route, editor, revocation, wallet clipboard and ViewModel regression coverage. Gradle wrapper download network unreachable; Android CI/instrumentation and official updated screenshot rendering/review pending. Source-only, no backend changes, APK or physical acceptance.
+Issue #155, PR #601, branch android/unified-card-vault-editor-20261202
+Current W6.4: 2026-12-02 #601 first exact head e5ca2291e7892f58c0d29036f296f2c539af8206: Android CI #46763236190 and Project Tracking #46763236288 PASS. UI Quality #46763249185 screenshot rendered 117, 12 expected card-detail/editor comparisons failed and 105 passed. Official artifact 15546809681 SHA-256 b837f1303223b33ea529b4d8e000cf8b02f003c3f87920d608a7309b1f598254 ZIP CRC PASS; personally inspected all 12 actual 1082×2402 light/dark/large-font variants; protected editing, masked PAN/CVV, unchanged disabled save and explicit load/offline/failure states visually coherent. Replaced only those 12 exact official goldens. Emulator shard 0 failed prebuild on Maven Central HTTP 429; shard 1 completed 241 tests with two failures: stale TopLevelParityTest text and existing statement picker nested-text tap while amount IME active. Updated navigation assertion to new secure edit route and no unauthorized edit/copy controls; both vulnerable statement tests now clear focus, target actual accessible clickable selector, wait for real sheet and unique payable row, preserve collision and dispatched-ID assertions. No runtime change or test suppression. Final exact-head CI pending.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Validate #600 unified-card editor exact-head CI and review actual updated light/dark/large-font screenshot references; merge only after all required gates pass. Then continue separate #146 SMS and #345 unified unlock work; #594 physical/release gate remains.
+Next Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|
