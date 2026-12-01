@@ -370,3 +370,17 @@ Kotlin execution. Fresh exact-head six-gate CI required. Physical S24
 biometric cancellation and retry, secure background/unlock continuity
 and process-death behavior are not inferred from hosted tests. No release
 or production changes.
+
+#### Local unlock final CI and rc30 release-source handoff
+
+The corrected #592 exact head `9b88bf03919094c07c2486536bf32f3c96f2f947`
+passed all six mandatory checks: Tracking 46690408041, Android CI
+46690408025, UI Quality 46690407907 (screenshot, both S24 shards and
+aggregate). The initial split form display assertion was corrected to
+scroll to each real control rather than require all simultaneously
+visible with the IME; no assertion removed. Clean reviews and stable
+base verified; squash merge `59a74c1b4a3226e5997adcce59304f9d3bef5bcc`
+has identical tested changed blobs for all 15 paths. Owner authorizes
+rc30 test APK; the integrated delta audit and remaining physical gates
+are recorded in D7_INTEGRATED_PRE_APK_AUDIT.md (#594). No physical
+acceptance, stable promotion or process-death guarantee inferred.
