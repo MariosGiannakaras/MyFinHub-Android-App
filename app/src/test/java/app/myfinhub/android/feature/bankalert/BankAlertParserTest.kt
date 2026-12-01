@@ -72,6 +72,13 @@ class BankAlertParserTest {
     @Test fun automaticCaptureOnlyAcceptsVerifiedTransactionLayouts() {
         assertEquals(1300L, BankAlertParser.parseIncomingPiraeus(realShapeDebit)?.cents)
         assertEquals(1743L, BankAlertParser.parseIncomingPiraeus(realShapeCredit)?.cents)
+        // The same exact structured message must be accepted in automatic and manual paths.
+        assertEquals(1743L, BankAlertParser.parseIncomingPiraeus(
+            realShapeCredit.replace("ALERT-", "ALERT\uFF0D").replace("ΠΙΣΤΩΤΙΚΗ ΚΑΡΤΑ", "ΠΙΣΤΩΤΙΚΗ\u00A0ΚΑΡΤΑ"),
+        )?.cents)
+        assertNull(BankAlertParser.parseIncomingPiraeus(
+            realShapeCredit.replace("ALERT-", "ALERT\uFF0D") + "\nOTP 123456",
+        ))
         assertEquals(330L, BankAlertParser.parseIncomingPiraeus(realShapeDebit
             .replace("-13 EUR (ΧΡ)", "−3.30 EUR (XΡ)").replace("\n", "\r\n\r\n"))?.cents)
         assertNull(BankAlertParser.parseIncomingPiraeus(purchase))

@@ -90,7 +90,8 @@ class ReceiptLaunchComposeTest {
         composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().performClick()
         if (tag == "bank_alert_import") {
             composeRule.onNodeWithTag("bank_sms_inbox").performScrollTo().performClick()
-            composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+            // The redesigned inbox keeps the manual fallback fixed, outside the scrolling list.
+            composeRule.onNodeWithTag(tag).assertIsDisplayed().performClick()
         } else composeRule.onNodeWithTag(tag).performScrollTo().performClick()
     }
 
@@ -228,6 +229,12 @@ class ReceiptLaunchComposeTest {
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
             }
+            // The default inbox shows review work, not the long permission configuration.
+            composeRule.onNodeWithTag("bank_sms_enable_recovery").assertDoesNotExist()
+            composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
+            composeRule.onNodeWithTag(tag).assertDoesNotExist()
+            composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("•••• €", substring = true).assertExists()
             composeRule.onNodeWithText("13.00 €", substring = true).assertDoesNotExist()
             composeRule.runOnIdle { AmountVisibilityPreference.write(instrumentation.targetContext, true) }
@@ -240,6 +247,9 @@ class ReceiptLaunchComposeTest {
             composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().assertTextContains("13.00")
             composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
             composeRule.onNodeWithTag("receipt_review_cancel").performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+            }
             assertTrue(store.list(owner.userId).any { it.id == row.id })
         } finally {
             AmountVisibilityPreference.write(instrumentation.targetContext, originalVisibility)

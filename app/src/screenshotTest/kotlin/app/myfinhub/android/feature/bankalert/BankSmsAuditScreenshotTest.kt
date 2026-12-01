@@ -90,3 +90,22 @@ private fun BankSmsAuditFixture(darkTheme: Boolean, content: @Composable () -> U
         }
     }
 }
+
+/** The actual secure inbox shell content, rendered with synthetic records only. */
+@PreviewTest
+@Preview(name = "bank_sms_inbox_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun BankSmsInboxLightScreenshot() {
+    MyFinHubTheme {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            BankSmsInboxFrame(2, true, {}, {}, true) {
+                Text("Η αυτόματη λήψη και οι ειδοποιήσεις είναι ενεργές.")
+                val pending = PendingBankSms("00000000-0000-0000-0000-000000000001", "CREDIT_PURCHASE",
+                    1743, "2026-11-26", "14:35", "SYNTHETIC STORE", "9012", "GR")
+                BankSmsInboxPendingRow(pending, "Συνθετικό κατάστημα", true, false, false, true, {}, {})
+                BankSmsInboxPendingRow(pending.copy(id = "00000000-0000-0000-0000-000000000002"),
+                    "Δεύτερη κίνηση", true, false, true, false, {}, {})
+            }
+        }
+    }
+}

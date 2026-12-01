@@ -130,7 +130,9 @@ public final class BankAlertParser {
     /** Automatic pickup accepts only the two verified Piraeus transaction layouts. */
     public static Alert parseIncomingPiraeus(String raw) {
         if (raw == null || raw.length() > 1500) return null;
-        String header = fold(raw.trim().split("\\R", 2)[0].trim());
+        // Use the same compatibility normalization as the strict parser; otherwise
+        // full-width punctuation/nonbreaking spaces reach manual parsing but never automatic pickup.
+        String header = fold(Normalizer.normalize(raw, Normalizer.Form.NFKC).trim().split("\\R", 2)[0].trim());
         if (!header.equals("ALERT-ΠΙΣΤΩΤΙΚΗ ΚΑΡΤΑ") && !header.equals("ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ")) return null;
         return parse(raw);
     }
