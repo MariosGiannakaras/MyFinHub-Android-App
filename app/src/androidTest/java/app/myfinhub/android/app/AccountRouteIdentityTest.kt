@@ -41,7 +41,7 @@ class AccountRouteIdentityTest {
                     onHomeAction = {},
                     moneyState = money.value,
                     accountMetadataLoaded = true,
-                    onSaveAccountIban = { _, _ -> error("Stale account must never write IBAN") },
+                    onSaveAccountIban = { _, _, _ -> error("Stale account must never write IBAN") },
                 )
             }
         }
