@@ -279,6 +279,7 @@ private fun HomeAvailableSummary(
         }
         MyFinHubPrimaryAction(
             label = "Νέα κίνηση",
+            icon = MyFinHubIcons.Add,
             onClick = onOpenQuickEntry,
             modifier = Modifier.fillMaxWidth().testTag("home_global_quick_entry"),
         )

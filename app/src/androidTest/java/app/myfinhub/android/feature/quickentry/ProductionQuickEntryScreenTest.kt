@@ -95,6 +95,11 @@ class ProductionQuickEntryScreenTest {
         }
 
         composeRule.onNodeWithText("Καταχώριση…").assertIsNotEnabled()
+        composeRule.onNodeWithText("Ποσό εξόδου").assertIsNotEnabled()
+        composeRule.onNodeWithText("Περισσότεροι τύποι").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Πίσω").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_date_picker").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_submission_problem").assertDoesNotExist()
     }
 
     @Test
@@ -127,7 +132,7 @@ class ProductionQuickEntryScreenTest {
         composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertExists()
         composeRule.runOnIdle { saving = true }
         composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Πίσω").performClick()
+        composeRule.onNodeWithContentDescription("Πίσω").assertIsNotEnabled()
         composeRule.runOnIdle { dispatcher.onBackPressed() }
         composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertDoesNotExist()
         composeRule.runOnIdle {
@@ -265,10 +270,12 @@ class ProductionQuickEntryScreenTest {
             }
         }
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_submission_problem").assertExists()
         composeRule.runOnIdle { state = state.copy(amountText = "0") }
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
         composeRule.runOnIdle { state = state.copy(amountText = "15,00") }
         composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.onNodeWithTag("quick_entry_submission_problem").assertDoesNotExist()
         composeRule.runOnIdle { state = validState(QuickEntryKind.LENDING).copy(person = "") }
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
         composeRule.runOnIdle { state = validState(QuickEntryKind.RECONCILIATION).copy(actualBalanceText = "") }

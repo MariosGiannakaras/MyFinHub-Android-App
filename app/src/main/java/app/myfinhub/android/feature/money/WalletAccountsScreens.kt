@@ -611,6 +611,7 @@ private fun LazyListScope.walletCardsContent(
             Column(horizontalAlignment = Alignment.End) {
                 MyFinHubPrimaryAction(
                     label = purchase ?: "Γενική καταχώριση κίνησης",
+                    icon = MyFinHubIcons.Add,
                     onClick = {
                         when {
                             purchase == null -> onOpenQuickEntry()
@@ -634,6 +635,7 @@ private fun LazyListScope.walletCardsContent(
         } else if (state.cards.isEmpty()) {
             MyFinHubPrimaryAction(
                 label = "Προσθήκη κάρτας",
+                icon = MyFinHubIcons.Add,
                 onClick = onAddCard,
                 modifier = Modifier.fillMaxWidth().testTag("cards_primary_action"),
             )

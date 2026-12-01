@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ fun MyFinHubSettingsLinkRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     supporting: String? = null,
+    leadingIcon: ImageVector? = null,
 ) {
     Row(
         modifier = modifier
@@ -67,6 +69,10 @@ fun MyFinHubSettingsLinkRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
     ) {
+        leadingIcon?.let {
+            Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(MyFinHubDesignMetrics.standardIconSize))
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.micro),

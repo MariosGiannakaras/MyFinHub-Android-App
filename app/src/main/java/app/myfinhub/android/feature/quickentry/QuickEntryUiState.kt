@@ -198,8 +198,10 @@ internal fun QuickEntryUiState.bankAlertCreditOptions(): List<QuickEntryCardOpti
     } else creditCards
 
 /** The sticky Save control uses the same validation as the actual Save action. */
-internal fun QuickEntryUiState.canSubmitDraft(): Boolean =
-    validateAndPreview(this).validationMessage == null
+internal fun QuickEntryUiState.submissionProblem(): String? =
+    validateAndPreview(this).validationMessage
+
+internal fun QuickEntryUiState.canSubmitDraft(): Boolean = submissionProblem() == null
 
 sealed interface QuickEntryAction {
     data class ReceiptPrefilled(val value: ReceiptPrefill) : QuickEntryAction

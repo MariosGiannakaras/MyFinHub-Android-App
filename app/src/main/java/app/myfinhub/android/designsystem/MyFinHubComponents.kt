@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 
 enum class FinanceTone {
     Income,
@@ -427,7 +429,8 @@ fun MyFinHubPrimaryAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    icon: ImageVector? = MyFinHubIcons.Add,
+    icon: ImageVector? = null,
+    busy: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Button(
@@ -435,14 +438,21 @@ fun MyFinHubPrimaryAction(
         modifier = modifier
             .myFinHubPressScale(interactionSource)
             .heightIn(min = MyFinHubDesignMetrics.primaryActionMinHeight),
-        enabled = enabled,
+        enabled = enabled && !busy,
         interactionSource = interactionSource,
         contentPadding = PaddingValues(
             horizontal = MyFinHubDesignMetrics.primaryActionHorizontalPadding,
             vertical = MyFinHubDesignMetrics.primaryActionVerticalPadding,
         ),
     ) {
-        icon?.let {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(MyFinHubDesignMetrics.compactIconSize),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                strokeWidth = 2.dp,
+            )
+            Spacer(modifier = Modifier.width(MyFinHubDesignMetrics.buttonIconGap))
+        } else icon?.let {
             Icon(
                 imageVector = it,
                 contentDescription = null,

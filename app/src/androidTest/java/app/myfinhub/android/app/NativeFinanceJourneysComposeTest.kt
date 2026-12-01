@@ -173,7 +173,7 @@ class NativeFinanceJourneysComposeTest {
             }
         }
 
-        rule.onNodeWithContentDescription("Κάρτες", useUnmergedTree = true).performClick()
+        rule.onNodeWithTag("primary_navigation_MONEY", useUnmergedTree = true).performClick()
         rule.onNodeWithTag("wallet_list")
             .performScrollToNode(hasTestTag("card_companion_payment"))
         rule.onNodeWithTag("card_companion_payment").performScrollTo().performClick()
@@ -208,7 +208,7 @@ class NativeFinanceJourneysComposeTest {
             }
         }
 
-        rule.onNodeWithContentDescription("Κινήσεις", useUnmergedTree = true).performClick()
+        rule.onNodeWithTag("primary_navigation_ACTIVITY", useUnmergedTree = true).performClick()
         rule.onNodeWithText("Ελεγχόμενη κίνηση").performClick()
         rule.onNodeWithText("Λεπτομέρειες κίνησης").assertIsDisplayed()
 
@@ -242,7 +242,7 @@ class NativeFinanceJourneysComposeTest {
                 )
             }
         }
-        rule.onNodeWithContentDescription("Κινήσεις", useUnmergedTree = true).performClick()
+        rule.onNodeWithTag("primary_navigation_ACTIVITY", useUnmergedTree = true).performClick()
         rule.onNodeWithText("Σούπερ μάρκετ").performClick()
         rule.onNodeWithText("Λεπτομέρειες κίνησης").assertIsDisplayed()
         rule.onNodeWithText("Επεξεργασία").performClick()

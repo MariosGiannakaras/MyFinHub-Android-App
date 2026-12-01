@@ -258,6 +258,7 @@ fun CanonicalAccountDetailScreen(
             item {
                 MyFinHubPrimaryAction(
                     label = "Νέα κίνηση από αυτόν τον λογαριασμό",
+                    icon = MyFinHubIcons.Add,
                     onClick = onNewTransaction,
                     modifier = Modifier.fillMaxWidth(),
                 )

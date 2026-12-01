@@ -80,16 +80,30 @@ fun ProductionQuickEntryReconciliationLargeFontScreenshot() {
     ProductionQuickEntryFixture(darkTheme = false, kind = QuickEntryKind.RECONCILIATION)
 }
 
+@PreviewTest
+@Preview(
+    name = "production_quick_entry_missing_amount_large_font",
+    widthDp = 412,
+    heightDp = 915,
+    fontScale = 1.5f,
+    showBackground = true,
+)
+@Composable
+fun ProductionQuickEntryMissingAmountLargeFontScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = false, missingAmount = true)
+}
+
 @Composable
 private fun ProductionQuickEntryFixture(
     darkTheme: Boolean,
     kind: QuickEntryKind = QuickEntryKind.EXPENSE,
+    missingAmount: Boolean = false,
 ) {
     MyFinHubTheme(darkTheme = darkTheme) {
         ProductionQuickEntryScreen(
             state = QuickEntryUiState(
                 kind = kind,
-                amountText = if (kind == QuickEntryKind.RECONCILIATION) "" else "42.60",
+                amountText = if (missingAmount || kind == QuickEntryKind.RECONCILIATION) "" else "42.60",
                 actualBalanceText = if (kind == QuickEntryKind.RECONCILIATION) "1240.50" else "",
                 splitParts = if (kind == QuickEntryKind.SPLIT) {
                     listOf(

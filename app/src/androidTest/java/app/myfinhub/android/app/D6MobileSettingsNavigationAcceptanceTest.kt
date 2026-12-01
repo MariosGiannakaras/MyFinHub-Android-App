@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -90,7 +91,7 @@ class D6MobileSettingsNavigationAcceptanceTest {
             // Back to Home and then Activity must not leak a once-visible amount.
             compose.onNodeWithContentDescription("Πίσω").performClick()
             compose.onNodeWithContentDescription("Εμφάνιση ποσών").assertExists()
-            compose.onNodeWithContentDescription("Κινήσεις", useUnmergedTree = true).performClick()
+            compose.onNodeWithTag("primary_navigation_ACTIVITY", useUnmergedTree = true).performClick()
             assertTrue("Activity amounts must remain masked after Settings privacy change",
                 compose.onAllNodesWithText("•••• €", substring = true)
                     .fetchSemanticsNodes().isNotEmpty())

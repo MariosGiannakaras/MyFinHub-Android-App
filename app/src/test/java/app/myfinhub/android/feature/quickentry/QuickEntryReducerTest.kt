@@ -161,6 +161,27 @@ class QuickEntryReducerTest {
     }
 
     @Test
+    fun stickySaveExplanationMatchesCanonicalValidation() {
+        val valid = QuickEntryUiState(amountText = "12,50")
+        assertEquals(null, valid.submissionProblem())
+        listOf(
+            valid.copy(amountText = ""),
+            valid.copy(dateText = "invalid"),
+            valid.copy(accountId = "missing"),
+            reduceQuickEntry(valid, QuickEntryAction.SelectKind(QuickEntryKind.CARD_PURCHASE)).copy(cardId = "missing"),
+            reduceQuickEntry(valid, QuickEntryAction.SelectKind(QuickEntryKind.TRANSFER)).let {
+                it.copy(toAccountId = it.fromAccountId)
+            },
+        ).forEach { invalid ->
+            assertFalse(invalid.canSubmitDraft())
+            assertEquals(
+                reduceQuickEntry(invalid, QuickEntryAction.Save).validationMessage,
+                invalid.submissionProblem(),
+            )
+        }
+    }
+
+    @Test
     fun ordinaryEntry_rejectsMissingAmountButAllowsBlankDescription() {
         val invalid = reduceQuickEntry(
             QuickEntryUiState(note = ""),

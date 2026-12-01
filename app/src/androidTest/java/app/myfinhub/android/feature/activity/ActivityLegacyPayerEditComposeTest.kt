@@ -51,6 +51,7 @@ class ActivityLegacyPayerEditComposeTest {
         rule.onNodeWithText("Επίλεξε λογαριασμό").assertIsDisplayed()
         rule.onNodeWithText("Επίλεξε ρητά διαθέσιμο λογαριασμό.").assertIsDisplayed()
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithText("Επίλεξε τους κατάλληλους λογαριασμούς.").assertExists()
         rule.runOnIdle { assertEquals(0, writes.size) }
 
         rule.onNodeWithText("Επίλεξε λογαριασμό").performClick()

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -159,6 +160,7 @@ fun MobileDeviceSettingsScreen(
                 )
                 MyFinHubSettingsLinkRow(
                     label = "Ειδοποιήσεις Android",
+                    leadingIcon = MyFinHubIcons.Bell,
                     supporting = "Διαχείριση από τις ρυθμίσεις συσκευής",
                     onClick = {
                         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -171,13 +173,14 @@ fun MobileDeviceSettingsScreen(
                                         Uri.parse("package:" + context.packageName),
                                     ),
                                 )
-                            }
+                            }.onFailure { showAndroidSettingsUnavailable(context) }
                         }
                     },
                 )
                 onOpenBankSms?.let { openInbox ->
                     MyFinHubSettingsLinkRow(
                         label = "Τραπεζικά SMS",
+                        leadingIcon = MyFinHubIcons.Message,
                         supporting = if (pendingBankSmsCount > 0) "Εκκρεμείς κινήσεις: $pendingBankSmsCount"
                             else "Αυτόματη λήψη, ανάκτηση και άδειες",
                         onClick = openInbox,
@@ -186,6 +189,7 @@ fun MobileDeviceSettingsScreen(
                 }
                 onOpenNoticeHistory?.let { openHistory ->
                     MyFinHubSettingsLinkRow(
+                        leadingIcon = MyFinHubIcons.Activity,
                         label = if (noticeHistoryCount > 0) {
                             "Ιστορικό ειδοποιήσεων · $noticeHistoryCount"
                         } else {
@@ -224,12 +228,14 @@ fun MobileDeviceSettingsScreen(
                 onOpenDiagnostics?.let { openDiagnostics ->
                     MyFinHubSettingsLinkRow(
                         label = "Διαγνωστικά και υποστήριξη",
+                        leadingIcon = MyFinHubIcons.Info,
                         onClick = openDiagnostics,
                         modifier = Modifier.testTag("mobile_settings_diagnostics"),
                     )
                 }
                 MyFinHubSettingsLinkRow(
                     label = "Πληροφορίες και άδειες Android",
+                    leadingIcon = MyFinHubIcons.Settings,
                     onClick = {
                         runCatching {
                             context.startActivity(
@@ -238,7 +244,7 @@ fun MobileDeviceSettingsScreen(
                                     Uri.parse("package:" + context.packageName),
                                 ),
                             )
-                        }
+                        }.onFailure { showAndroidSettingsUnavailable(context) }
                     },
                 )
             }
@@ -257,6 +263,10 @@ fun MobileDeviceSettingsScreen(
             }
         }
     }
+}
+
+private fun showAndroidSettingsUnavailable(context: Context) {
+    Toast.makeText(context, "Δεν ήταν δυνατό το άνοιγμα των ρυθμίσεων Android.", Toast.LENGTH_SHORT).show()
 }
 
 /** Only server-confirmed, uniquely identified devices from the current authenticated frame. */
@@ -366,6 +376,7 @@ private fun DeviceNicknameSettings(
             if (device.defaultLabel != null && onRename != null && !busy) {
                 MyFinHubSettingsLinkRow(
                     label = device.label,
+                    leadingIcon = MyFinHubIcons.Edit,
                     supporting = supporting,
                     onClick = {
                         draft = device.nickname.orEmpty()
