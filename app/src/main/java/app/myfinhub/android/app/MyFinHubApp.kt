@@ -42,6 +42,7 @@ import app.myfinhub.android.core.network.AccountMetadataRecord
 import app.myfinhub.android.feature.activity.ActivityAction
 import app.myfinhub.android.feature.activity.ActivityEditScreen
 import app.myfinhub.android.feature.activity.ActivityLedgerScreen
+import app.myfinhub.android.feature.activity.rememberActivityLedgerViewportState
 import app.myfinhub.android.feature.activity.ActivityReadDetailScreen
 import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.feature.activity.ActivityViewModel
@@ -282,6 +283,10 @@ internal fun MyFinHubAppContent(
     }
     val homeBackStack = rememberNavBackStack(AppRoute.Home)
     val activityBackStack = rememberNavBackStack(AppRoute.Activity)
+    // Keep only the primary Activity viewport at the shell's lifetime. This
+    // survives opening a detail or switching tabs, and observes filters while
+    // Activity is absent (e.g. Home's account-specific history shortcut).
+    val activityLedgerViewportState = rememberActivityLedgerViewportState(activityState)
     val moneyBackStack = rememberNavBackStack(AppRoute.Money)
     val planBackStack = rememberNavBackStack(AppRoute.Plan)
     val insightsBackStack = rememberNavBackStack(AppRoute.Insights)
@@ -532,6 +537,7 @@ internal fun MyFinHubAppContent(
                 entry<AppRoute.Activity> {
                     ActivityLedgerScreen(
                             state = activityState,
+                            listState = activityLedgerViewportState,
                             financeCacheMode = backupOffline,
                             pendingFinanceChanges = backupPendingChangeCount,
                             categoryIconColors = planState.categoryIconColors,

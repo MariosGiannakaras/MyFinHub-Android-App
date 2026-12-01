@@ -281,6 +281,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
      * Ordinary reversible archives/restores must retain encrypted card details.
      */
     private var currentSession: AuthSession? = null
+    private var lockedPresentation: LockedProductPresentation? = null
     private var automaticSyncAllowed = true
     // Observe authority changes even when Ready was already offline and its
     // StateFlow value would not change during auth revalidation failure.
@@ -347,6 +348,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun attachSession(session: AuthSession, allowAutomaticSync: Boolean = true) {
+        lockedPresentation = lockedPresentation?.forOwner(session.userId)
         val previous = currentSession
         val onlineAuthorityRevoked = financeValidatedOnlineAuthorityRevoked(
             previous, session, automaticSyncAllowed, allowAutomaticSync,
@@ -418,8 +420,26 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         loadFresh(preserveUi = false)
     }
 
-    /** Clears only volatile controller state. The encrypted cache survives lock/relaunch by design. */
+    /** Local/shared lock revokes the same authority as clear(), but keeps unsaved owner UI inputs. */
+    internal fun suspendForLock(owner: String) {
+        lockedPresentation = lockedPresentation?.forOwner(owner)
+        val ready = mutableState.value as? FinanceProductState.Ready
+        if (currentSession?.userId == owner && ready != null) {
+            lockedPresentation = LockedProductPresentation.capture(
+                owner, ready.projection, mutationLaunchInFlight || mutationJob?.isActive == true,
+            )
+        }
+        clearController()
+    }
+
+    /** Definitive session exit discards even the volatile presentation continuation. */
     fun clear() {
+        lockedPresentation = null
+        clearController()
+    }
+
+    /** The encrypted cache survives lock/relaunch by design. */
+    private fun clearController() {
         cancelOperations()
         currentSession = null
         automaticSyncAllowed = true
@@ -2225,6 +2245,9 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             offline = offline,
             issue = issue,
         )
+        // Only consume the continuation once a fresh/revalidated local projection is published;
+        // the interim sync presentation may also need it, and failed loads may be retried.
+        lockedPresentation = null
     }
 
     private fun readyForDocument(
@@ -2234,7 +2257,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         offline: Boolean,
         issue: FinanceSyncIssue? = null,
     ): FinanceProductState.Ready {
-        val projection = projectCanonicalProduct(document, LocalDate.now(), previous)
+        val projection = projectCanonicalProduct(
+            document, LocalDate.now(), previous,
+            lockedPresentation?.forOwner(currentSession?.userId),
+        )
         val exposePending = offline || issue != null
         val counts = financePendingCounts(
             total = pendingMutations.size,

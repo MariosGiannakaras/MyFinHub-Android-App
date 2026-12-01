@@ -174,3 +174,58 @@ Adopted only the 23 inspected official PNGs; verified the entire
 mandatory before integration. Actual device gestures, TalkBack,
 IME and physical S24 acceptance remain unverified. No APK or
 production data change.
+
+### Structural redesign integration and ledger viewport follow-through — #583
+
+PR #582 exact final head `6be9b400986c5664105b10b133d1e8d265b8e474`
+passed Project Tracking 46620209288, Android CI 46620209341 and
+UI Quality 46620209175: screenshot job 142547648048, S24 shards
+142547648079 (250 tests) and 142547647519 (230 tests), both zero
+failures/skips, aggregate 142554497392. No review blocks; stable base.
+Squash merged into develop `4adb4169a9bd0c93376784fd8ca791000deb7079`;
+cloned develop tree `8e6fcdb58aeaa5b4168be87dffad3f1578ed8028`
+is exactly the tested final-head tree.
+
+Chained review of the now-permanent Activity filter control identified an
+interaction gap: when the user applies a new filter from deep history
+and stable row keys survive, LazyColumn can retain the previous reading
+position, hiding the newly applicable summary and search. The viewport
+now follows the *applied* query/type/account/category/date/month source
+and sort, not the current finance snapshot. A changed scope requests the
+start of the result list after remeasurement; unchanged/reapplied scope,
+dismissal, refreshed rows and restored state do not reset position.
+Analytics scope and all root/destination/finance semantics are unchanged.
+Three new Compose journeys cover actual modal apply/reset (all 60
+eligible IDs preserved), same-scope refresh/state restoration versus
+sort change, and native detail/Back at a deep ledger position. The
+Gradle wrapper distribution download failed before Kotlin compilation;
+these tests are authored, not locally executed. Fresh hosted six-gate
+validation remains mandatory. No screenshot pixels intentionally changed,
+physical S24 acceptance or release created.
+
+#### Native navigation failure and correction — PR #584
+
+Initial exact head `5f4a52b2e088163a1584a3d4b6c215e571c6284e`:
+Project Tracking 46642084178, Android CI 46642083399 and screenshot
+142623559270 passed. UI Quality 46642083552 shard 0 (142623558808,
+252 tests, zero failures/skips) passed. Shard 1 (142623559190,
+231 tests, one failure) and aggregate 142630959099 failed.
+The new native `returningFromTransactionDetailsKeepsTheSameHistoryPosition`
+failed specifically at line 153, **after** tapping Back, since the
+target row was no longer displayed. The modal filter, same-scope
+refresh/restoration and other tests did not fail. Do not waive this
+assertion or treat the original screen-local state as sufficient.
+
+Root-cause inspection: primary `ActivityLedgerScreen` owned its
+`rememberLazyListState` and scope observer inside the disposable
+NavDisplay entry. Hoisted both to `MyFinHubAppContent`, beside its
+primary navigation back stack, and inject the state only into
+`AppRoute.Activity`; independent standalone/category ledgers retain
+their own defaults. This also handles account-scope changes made while
+Activity is detached. No global navigator decoration, finance write,
+auth or vault change. The failing detail/Back assertion remains intact;
+an additional native root switch/offscreen-scope regression exercises
+same-scope retention and actual scope reset with unchanged row identities.
+Local compile attempt remains blocked at Gradle distribution download;
+fresh hosted exact-head six-gate validation required. No intentional
+screenshot change or release.
