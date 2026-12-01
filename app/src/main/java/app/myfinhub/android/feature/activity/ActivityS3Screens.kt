@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -189,6 +190,29 @@ private fun ActivityUiState.ledgerViewportScope(): ArrayList<String?> = arrayLis
     sortOldestFirst.toString(),
 )
 
+/**
+ * The primary ledger's owner must live above its navigation entry: NavDisplay
+ * can dispose the Activity composable when a detail or another tab opens.
+ * Standalone and category screens own independent viewport state by default.
+ */
+@Composable
+internal fun rememberActivityLedgerViewportState(state: ActivityUiState): LazyListState {
+    val analyticsScope = state.isAnalyticsScope
+    val listState = rememberLazyListState()
+    val viewportScope = state.ledgerViewportScope()
+    var appliedViewportScope by rememberSaveable { mutableStateOf(viewportScope) }
+    LaunchedEffect(viewportScope, analyticsScope) {
+        if (!analyticsScope && appliedViewportScope != viewportScope) {
+            // Override lazy-list key anchoring for a genuinely different
+            // result scope. Do not reset on reapply, dismiss, data refresh,
+            // or initial/restored composition of the same ledger.
+            listState.requestScrollToItem(0)
+            appliedViewportScope = viewportScope
+        }
+    }
+    return listState
+}
+
 /** S3 production Activity surface: one dense ledger, one exact filter sheet and no gesture-only actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,24 +229,12 @@ fun ActivityLedgerScreen(
     pendingFinanceChanges: Int = 0,
     categoryCatalogPack: String? = null,
     categoryCatalogGlyphOverrides: Map<String, String> = emptyMap(),
+    listState: LazyListState = rememberActivityLedgerViewportState(state),
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
     var monthOverviewExpanded by rememberSaveable { mutableStateOf(false) }
     val analyticsScope = state.isAnalyticsScope
-    val listState = rememberLazyListState()
-    val viewportScope = state.ledgerViewportScope()
-    var appliedViewportScope by rememberSaveable { mutableStateOf(viewportScope) }
-    LaunchedEffect(viewportScope, analyticsScope) {
-        if (!analyticsScope && appliedViewportScope != viewportScope) {
-            // Override lazy-list key anchoring for a genuinely different
-            // result scope. Do not reset on reapply, dismiss, data refresh,
-            // or initial/restored composition of the same ledger.
-            listState.requestScrollToItem(0)
-            appliedViewportScope = viewportScope
-        }
-    }
-
     val compactHeader = LocalDensity.current.fontScale >= 1.3f ||
         LocalConfiguration.current.screenWidthDp < 360
 

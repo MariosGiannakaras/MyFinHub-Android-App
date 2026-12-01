@@ -217,6 +217,16 @@ class AuthShellViewModel(
         }
     }
 
+    /** Only an established owner, including a local-unlock recheck, can resume product UI. */
+    internal fun productContinuationOwner(state: AuthShellUiState = mutableState.value): String? =
+        when (state) {
+            is AuthShellUiState.Ready -> state.session.userId
+            is AuthShellUiState.Locked -> state.session.userId
+            is AuthShellUiState.SharedLocked -> state.session.userId
+            AuthShellUiState.Loading -> validatingUnlockSession?.userId
+            else -> null
+        }
+
     private fun invalidateOfflineRevalidation() {
         authTransitionEpoch += 1
         offlineValidationJob?.cancel()
@@ -224,6 +234,7 @@ class AuthShellViewModel(
         offlineValidationInFlight = false
         initialUnlockJob?.cancel()
         initialUnlockJob = null
+        validatingUnlockSession = null
         authenticationJob?.cancel()
         authenticationJob = null
         sharedJob?.cancel()

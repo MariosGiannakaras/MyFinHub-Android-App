@@ -183,10 +183,11 @@ internal fun projectCanonicalActivityMonthOverview(
     )
 }
 
-fun projectCanonicalProduct(
+internal fun projectCanonicalProduct(
     document: CanonicalFinanceDocument,
     today: LocalDate,
     previous: CanonicalProductProjection? = null,
+    lockedPresentation: LockedProductPresentation? = null,
 ): CanonicalProductProjection {
     val asOf = today.toString()
     val month = YearMonth.from(today).toString()
@@ -364,12 +365,12 @@ val activityItems = buildActivityItems(
     val quickEntry = projectQuickEntryState(
         document = document,
         today = today,
-        previous = previous?.quickEntryState,
+        previous = previous?.quickEntryState ?: lockedPresentation?.quickEntry,
     )
 
     // When a user picked a reporting month it survives fresh server FinanceData
     // projections. Otherwise the overview follows the real current calendar.
-    val oldActivity = previous?.activityState
+    val oldActivity = previous?.activityState ?: lockedPresentation?.activity
     val selectedMonth = oldActivity?.takeIf { it.overviewMonthManuallySelected }
         ?.monthOverview?.month?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
         ?: YearMonth.from(today)

@@ -202,3 +202,30 @@ Gradle wrapper distribution download failed before Kotlin compilation;
 these tests are authored, not locally executed. Fresh hosted six-gate
 validation remains mandatory. No screenshot pixels intentionally changed,
 physical S24 acceptance or release created.
+
+#### Native navigation failure and correction — PR #584
+
+Initial exact head `5f4a52b2e088163a1584a3d4b6c215e571c6284e`:
+Project Tracking 46642084178, Android CI 46642083399 and screenshot
+142623559270 passed. UI Quality 46642083552 shard 0 (142623558808,
+252 tests, zero failures/skips) passed. Shard 1 (142623559190,
+231 tests, one failure) and aggregate 142630959099 failed.
+The new native `returningFromTransactionDetailsKeepsTheSameHistoryPosition`
+failed specifically at line 153, **after** tapping Back, since the
+target row was no longer displayed. The modal filter, same-scope
+refresh/restoration and other tests did not fail. Do not waive this
+assertion or treat the original screen-local state as sufficient.
+
+Root-cause inspection: primary `ActivityLedgerScreen` owned its
+`rememberLazyListState` and scope observer inside the disposable
+NavDisplay entry. Hoisted both to `MyFinHubAppContent`, beside its
+primary navigation back stack, and inject the state only into
+`AppRoute.Activity`; independent standalone/category ledgers retain
+their own defaults. This also handles account-scope changes made while
+Activity is detached. No global navigator decoration, finance write,
+auth or vault change. The failing detail/Back assertion remains intact;
+an additional native root switch/offscreen-scope regression exercises
+same-scope retention and actual scope reset with unchanged row identities.
+Local compile attempt remains blocked at Gradle distribution download;
+fresh hosted exact-head six-gate validation required. No intentional
+screenshot change or release.

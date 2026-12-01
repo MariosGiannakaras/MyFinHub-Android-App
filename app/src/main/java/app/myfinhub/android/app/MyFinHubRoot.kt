@@ -31,6 +31,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -129,13 +130,17 @@ fun MyFinHubRoot(
         appearancePreferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { appearancePreferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    DisposableEffect(lifecycleOwner, authViewModel, updateViewModel) {
+    DisposableEffect(lifecycleOwner, authViewModel, financeViewModel, cardSecretViewModel, updateViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> authViewModel.onAppForegrounded()
                 Lifecycle.Event.ON_RESUME -> updateViewModel.onAppResumed()
                 Lifecycle.Event.ON_STOP -> {
                     authViewModel.onAppBackgrounded()
+                    // ON_STOP also stops collection; capture/clear immediately rather than
+                    // relying on a later auth recomposition after returning to the foreground.
+                    authViewModel.productContinuationOwner()?.let(financeViewModel::suspendForLock)
+                    cardSecretViewModel.clear()
                     updateViewModel.clearSession()
                 }
                 else -> Unit
@@ -194,6 +199,8 @@ fun MyFinHubRoot(
             AuthShellUiState.SharedLocked(ready.session, message = "Απαιτείται νέος έλεγχος του κοινού PIN.")
         } else observedAuthState
     }
+    val continuationOwner = authViewModel.productContinuationOwner(authState)
+    val productStateHolder = rememberOwnerProductStateHolder(continuationOwner)
     val networkStatus by financeViewModel.networkStatus.collectAsStateWithLifecycle()
     val observedFinanceState by financeViewModel.state.collectAsStateWithLifecycle()
     val attachedFinanceOnlineAuthority by financeViewModel.presentationOnlineAuthority.collectAsStateWithLifecycle()
@@ -307,8 +314,9 @@ fun MyFinHubRoot(
                 }
             }
             else -> {
-                // Finance clear is intentionally volatile-only; encrypted offline cache survives lock.
-                financeViewModel.clear()
+                // A lock retains owner-scoped UI inputs only; logout/auth rejection discards them.
+                if (continuationOwner != null) financeViewModel.suspendForLock(continuationOwner)
+                else financeViewModel.clear()
                 updateViewModel.clearSession()
             }
         }
@@ -497,6 +505,7 @@ fun MyFinHubRoot(
                         readyContent = {
                             FinanceProductSurface(
                                 state = financeState,
+                                productStateHolder = productStateHolder,
                                 accountMetadata = if (metadataAuthorized) accountMetadata else emptyMap(),
                                 accountMetadataLoaded = metadataAuthorized && accountMetadataLoaded,
                                 financialProviderCatalog = if (metadataAuthorized)
@@ -709,6 +718,7 @@ internal fun UserNoticeDetailsDialog(
 @Composable
 private fun FinanceProductSurface(
     state: FinanceProductState,
+    productStateHolder: SaveableStateHolder,
     accountMetadata: Map<String, AccountMetadataRecord>,
     accountMetadataLoaded: Boolean,
     financialProviderCatalog: List<app.myfinhub.android.core.network.FinancialProviderRecord>,
@@ -803,102 +813,104 @@ private fun FinanceProductSurface(
         is FinanceProductState.Ready -> {
             val projection = state.projection
             Box(modifier = Modifier.fillMaxSize()) {
-                MyFinHubAppContent(
-                    homeState = projection.homeState,
-                    accountMetadata = accountMetadata,
-                    accountMetadataLoaded = accountMetadataLoaded,
-                    onSaveAccountIban = onSaveAccountIban,
-                    accountMetadataSaving = accountMetadataSaving,
-                    financialProviderCatalog = financialProviderCatalog,
-                    recurringServiceAssets = recurringServiceAssets,
-                    backupFinanceDocument = projection.document.raw,
-                    backupPendingChangeCount = state.backupPendingChangeCount,
-                    backupMutationBlocked = state.saving || state.issue != null,
-                    backupOffline = state.offline,
-                    deviceSessions = deviceSessions,
-                    serverHistory = serverHistory,
-                    serverHistoryEnabled = serverHistoryEnabled,
-                    serverHistoryLoaded = serverHistoryLoaded,
-                    onRefreshServerHistory = onRefreshServerHistory,
-                    accountSecurityEnabled = accountSecurityEnabled,
-                    accountSecuritySaving = accountSecuritySaving,
-                    accountSecurityFeedback = accountSecurityFeedback,
-                    onChangeAccountSecurity = onChangeAccountSecurity,
-                    onRevokeDeviceSession = onRevokeDeviceSession,
-                    onRenameDeviceSession = onRenameDeviceSession,
-                    onHomeAction = onHomeAction,
-                    activityState = projection.activityState,
-                    activityHistoricalBalance = { item ->
-                        canonicalActivityBalanceAtDate(projection.document, item)
-                    },
-                    onActivityAction = onActivityAction,
-                    activityMutationInFlight = state.saving,
-                    activityMutationBlocked = state.saving || state.issue != null,
-                    quickEntryState = projection.quickEntryState,
-                    onQuickEntryAction = onQuickEntryAction,
-                    quickEntryMutationInFlight = state.saving,
-                    quickEntryMutationBlocked = state.issue != null,
-                    moneyState = projection.moneyState,
-                    cardSecretState = cardSecretState,
-                    cardSecretAccessAllowed = cardSecretAccessAllowed,
-                    cardSecretCleanupState = cardSecretCleanupState,
-                    onCardDetailOpened = onCardDetailOpened,
-                    onCardDetailClosed = onCardDetailClosed,
-                    onRevealCardSecrets = onRevealCardSecrets,
-                    onHideCardSecrets = onHideCardSecrets,
-                    onSaveServerCardSecrets = onSaveServerCardSecrets,
-                    onSaveCvv = onSaveCvv,
-                    onSaveCardDetails = onSaveCardDetails,
-                    onRetryCardSecretCleanup = onRetryCardSecretCleanup,
-                    onDeleteCard = onDeleteCard,
-                    onRestoreCard = onRestoreCard,
-                    onCreateCard = onCreateCard,
-                    onSaveCardProfile = onSaveCardProfile,
-                    onSaveCreditBillingSettings = onSaveCreditBillingSettings,
-                    onAddCreditRateVersion = onAddCreditRateVersion,
-                    planState = projection.planState,
-                    onSaveBudget = onSaveBudget,
-                    onPlanAction = onPlanAction,
-                    onSaveCategoryBudget = onSaveCategoryBudget,
-                    onDeleteCategoryBudget = onDeleteCategoryBudget,
-                    onSaveSubcategoryBudget = onSaveSubcategoryBudget,
-                    onDeleteSubcategoryBudget = onDeleteSubcategoryBudget,
-                    onDeleteOverallBudget = onDeleteOverallBudget,
-                    onSaveMonthlySavingsRate = onSaveMonthlySavingsRate,
-                    onToggleTransactionRule = onToggleTransactionRule,
-                    onSaveTransactionRule = onSaveTransactionRule,
-                    onSaveCounterparty = onSaveCounterparty,
-                    onSaveManagedAccount = onSaveManagedAccount,
-                    onDeleteUnusedCustomCashAccount = onDeleteUnusedCustomCashAccount,
-                    onReorderCategoryTaxonomy = onReorderCategoryTaxonomy,
-                    onAddCategoryTaxonomy = onAddCategoryTaxonomy,
-                    onRenameCategoryTaxonomy = onRenameCategoryTaxonomy,
-                    onMoveSubcategoryTaxonomy = onMoveSubcategoryTaxonomy,
-                    onRetireCategoryTaxonomy = onRetireCategoryTaxonomy,
-                    onSetCategoryIconColor = onSetCategoryIconColor,
-                    onSetCategoryIconPack = onSetCategoryIconPack,
-                    onSetCategoryIconGlyph = onSetCategoryIconGlyph,
-                    onSetDefaultManagedAccount = onSetDefaultManagedAccount,
-                    onLinkActivityCounterparty = onLinkActivityCounterparty,
-                    onDeleteTransactionRule = onDeleteTransactionRule,
-                    onReorderTransactionRule = onReorderTransactionRule,
-                    onSetRecurringStatus = onSetRecurringStatus,
-                    onCreateRecurring = onCreateRecurring,
-                    onEditRecurring = onEditRecurring,
-                    onCreateScheduled = onCreateScheduled,
-                    onCompleteScheduled = onCompleteScheduled,
-                    onCloseScheduled = onCloseScheduled,
-                    onRecordLoanPayment = onRecordLoanPayment,
-                    onSaveLoanMetadata = onSaveLoanMetadata,
-                    onSaveSavingsGoal = onSaveSavingsGoal,
-                    onDeleteSavingsGoal = onDeleteSavingsGoal,
-                    planMutationInFlight = state.saving,
-                    planMutationBlocked = state.issue != null,
-                    insightsState = projection.insightsState,
-                    diagnostics = diagnostics,
-                    noticeHistory = noticeHistory,
-                    onLogout = onLogout,
-                )
+                productStateHolder.SaveableStateProvider("product") {
+                    MyFinHubAppContent(
+                        homeState = projection.homeState,
+                        accountMetadata = accountMetadata,
+                        accountMetadataLoaded = accountMetadataLoaded,
+                        onSaveAccountIban = onSaveAccountIban,
+                        accountMetadataSaving = accountMetadataSaving,
+                        financialProviderCatalog = financialProviderCatalog,
+                        recurringServiceAssets = recurringServiceAssets,
+                        backupFinanceDocument = projection.document.raw,
+                        backupPendingChangeCount = state.backupPendingChangeCount,
+                        backupMutationBlocked = state.saving || state.issue != null,
+                        backupOffline = state.offline,
+                        deviceSessions = deviceSessions,
+                        serverHistory = serverHistory,
+                        serverHistoryEnabled = serverHistoryEnabled,
+                        serverHistoryLoaded = serverHistoryLoaded,
+                        onRefreshServerHistory = onRefreshServerHistory,
+                        accountSecurityEnabled = accountSecurityEnabled,
+                        accountSecuritySaving = accountSecuritySaving,
+                        accountSecurityFeedback = accountSecurityFeedback,
+                        onChangeAccountSecurity = onChangeAccountSecurity,
+                        onRevokeDeviceSession = onRevokeDeviceSession,
+                        onRenameDeviceSession = onRenameDeviceSession,
+                        onHomeAction = onHomeAction,
+                        activityState = projection.activityState,
+                        activityHistoricalBalance = { item ->
+                            canonicalActivityBalanceAtDate(projection.document, item)
+                        },
+                        onActivityAction = onActivityAction,
+                        activityMutationInFlight = state.saving,
+                        activityMutationBlocked = state.saving || state.issue != null,
+                        quickEntryState = projection.quickEntryState,
+                        onQuickEntryAction = onQuickEntryAction,
+                        quickEntryMutationInFlight = state.saving,
+                        quickEntryMutationBlocked = state.issue != null,
+                        moneyState = projection.moneyState,
+                        cardSecretState = cardSecretState,
+                        cardSecretAccessAllowed = cardSecretAccessAllowed,
+                        cardSecretCleanupState = cardSecretCleanupState,
+                        onCardDetailOpened = onCardDetailOpened,
+                        onCardDetailClosed = onCardDetailClosed,
+                        onRevealCardSecrets = onRevealCardSecrets,
+                        onHideCardSecrets = onHideCardSecrets,
+                        onSaveServerCardSecrets = onSaveServerCardSecrets,
+                        onSaveCvv = onSaveCvv,
+                        onSaveCardDetails = onSaveCardDetails,
+                        onRetryCardSecretCleanup = onRetryCardSecretCleanup,
+                        onDeleteCard = onDeleteCard,
+                        onRestoreCard = onRestoreCard,
+                        onCreateCard = onCreateCard,
+                        onSaveCardProfile = onSaveCardProfile,
+                        onSaveCreditBillingSettings = onSaveCreditBillingSettings,
+                        onAddCreditRateVersion = onAddCreditRateVersion,
+                        planState = projection.planState,
+                        onSaveBudget = onSaveBudget,
+                        onPlanAction = onPlanAction,
+                        onSaveCategoryBudget = onSaveCategoryBudget,
+                        onDeleteCategoryBudget = onDeleteCategoryBudget,
+                        onSaveSubcategoryBudget = onSaveSubcategoryBudget,
+                        onDeleteSubcategoryBudget = onDeleteSubcategoryBudget,
+                        onDeleteOverallBudget = onDeleteOverallBudget,
+                        onSaveMonthlySavingsRate = onSaveMonthlySavingsRate,
+                        onToggleTransactionRule = onToggleTransactionRule,
+                        onSaveTransactionRule = onSaveTransactionRule,
+                        onSaveCounterparty = onSaveCounterparty,
+                        onSaveManagedAccount = onSaveManagedAccount,
+                        onDeleteUnusedCustomCashAccount = onDeleteUnusedCustomCashAccount,
+                        onReorderCategoryTaxonomy = onReorderCategoryTaxonomy,
+                        onAddCategoryTaxonomy = onAddCategoryTaxonomy,
+                        onRenameCategoryTaxonomy = onRenameCategoryTaxonomy,
+                        onMoveSubcategoryTaxonomy = onMoveSubcategoryTaxonomy,
+                        onRetireCategoryTaxonomy = onRetireCategoryTaxonomy,
+                        onSetCategoryIconColor = onSetCategoryIconColor,
+                        onSetCategoryIconPack = onSetCategoryIconPack,
+                        onSetCategoryIconGlyph = onSetCategoryIconGlyph,
+                        onSetDefaultManagedAccount = onSetDefaultManagedAccount,
+                        onLinkActivityCounterparty = onLinkActivityCounterparty,
+                        onDeleteTransactionRule = onDeleteTransactionRule,
+                        onReorderTransactionRule = onReorderTransactionRule,
+                        onSetRecurringStatus = onSetRecurringStatus,
+                        onCreateRecurring = onCreateRecurring,
+                        onEditRecurring = onEditRecurring,
+                        onCreateScheduled = onCreateScheduled,
+                        onCompleteScheduled = onCompleteScheduled,
+                        onCloseScheduled = onCloseScheduled,
+                        onRecordLoanPayment = onRecordLoanPayment,
+                        onSaveLoanMetadata = onSaveLoanMetadata,
+                        onSaveSavingsGoal = onSaveSavingsGoal,
+                        onDeleteSavingsGoal = onDeleteSavingsGoal,
+                        planMutationInFlight = state.saving,
+                        planMutationBlocked = state.issue != null,
+                        insightsState = projection.insightsState,
+                        diagnostics = diagnostics,
+                        noticeHistory = noticeHistory,
+                        onLogout = onLogout,
+                    )
+                }
                 if (state.saving) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).statusBarsPadding(),

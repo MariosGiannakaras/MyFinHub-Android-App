@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Issue #583 / android/ux-activity-scope-scroll-20261201: validate applied ledger scope and restored reading position with exact-head Android/Tracking/Screenshot/dual S24 and aggregate; merge when all six pass. Physical S24 rc29 in-place upgrade/data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production finance writes, global PIN activation or bypass.
+Next: PR #584 / #583: repair confirmed native detail→Back viewport loss in-place; primary Activity viewport now shell-owned, native regression retained and root-switch/offscreen-scope test added. Also verify the owner-requested same-owner background lock continuation (route, ledger scope/viewport and unsent Quick Entry; definitive logout clears state and secrets remain locked). Require fresh exact-head Android/Tracking/Screenshot/dual S24 and aggregate; merge only on all six green. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress
