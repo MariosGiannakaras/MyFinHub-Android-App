@@ -1,6 +1,7 @@
 package app.myfinhub.android.feature.utilities
 
 import app.myfinhub.android.core.network.DeviceSessionRecord
+import app.myfinhub.android.core.network.revocableDeviceSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -18,6 +19,7 @@ class DeviceSessionRevocationSafetyTest {
         assertNull(revocableDeviceSession(null, rows))
         assertNull(revocableDeviceSession("", rows))
         assertNull(revocableDeviceSession("missing", rows))
+        assertNull(revocableDeviceSession("invalid", listOf(remote.copy(sessionId = "invalid"))))
         assertNull(revocableDeviceSession(current.sessionId, rows))
     }
 

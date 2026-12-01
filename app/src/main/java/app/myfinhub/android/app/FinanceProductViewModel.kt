@@ -109,6 +109,7 @@ import app.myfinhub.android.core.network.ApiResult
 import app.myfinhub.android.core.network.FinancialProviderRecord
 import app.myfinhub.android.core.network.RecurringServiceAssetRecord
 import app.myfinhub.android.core.network.DeviceSessionRecord
+import app.myfinhub.android.core.network.revocableDeviceSession
 import app.myfinhub.android.core.network.NetworkClientFactory
 import app.myfinhub.android.core.network.NetworkStatus
 import app.myfinhub.android.core.network.OkHttpMyFinHubApi
@@ -2523,9 +2524,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         if (!canUseServer() || session.assuranceLevel != AssuranceLevel.AAL2 ||
             !snapshot.loaded || snapshot.revokingSessionId != null || snapshot.renamingSessionId != null ||
             deviceRevokeJob?.isActive == true) return
-        val other = snapshot.devices.singleOrNull {
-            it.sessionId == targetSessionId && !it.current
-        } ?: return
+        val other = revocableDeviceSession(targetSessionId, snapshot.devices) ?: return
         deviceSessionsJob?.cancel()
         deviceSessionsJob = null
         mutableDeviceSessions.value = snapshot.copy(revokingSessionId = other.sessionId)

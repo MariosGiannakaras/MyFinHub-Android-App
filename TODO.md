@@ -5,8 +5,8 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] #596 cleanup / rc30 independent APK evidence: require fresh six exact-head checks and published-apk-audit, then merge and remove redundant release-source/cleanup branches where supported. Preserve develop, main, extensions and android/protected-release-develop-trigger; no stable promotion. Physical rc30 acceptance and Play Protect remain separate.
-- [ ] Physical S24: in-place update without data clearing, navigation/drafts/background lock/PIN/biometrics, queue/reconnect, receipt camera/gallery/QR and bank SMS delivery/explicit recovery, large font/TalkBack/Recents, Play Protect and data continuity remain separate. No stable promotion, global PIN activation, bypass or production test writes.
+- [ ] Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
+- [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
 
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: #596 cleanup / rc30 independent APK evidence: require fresh six exact-head checks and published-apk-audit, then merge and remove redundant release-source/cleanup branches where supported. Preserve develop, main, extensions and android/protected-release-develop-trigger; no stable promotion. Physical rc30 acceptance and Play Protect remain separate.
+Next: Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
 
 
 ## Active Web parity progress
@@ -82,10 +82,10 @@ Next: #596 cleanup / rc30 independent APK evidence: require fresh six exact-head
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, no open PR, branch android/rc30-repository-cleanup-20261201
-Current W6.4: 2026-12-01: PR #595 final source c36c2d698a546219b5f51fb66788b244ae2b63c5 passed Project Tracking #46716435464, Android CI #46716435412 and Android UI Quality #46716435404 (all successful workflows). Guarded request 21d9d67fa9c165203a153b8005fda9f0d68ddde3; #595 squash merged develop c2fd3ddd1e2b3e936ed2ec029ac74baec972881f. Exact rc30 tag points to source head, merged tree differs solely in guarded production.json. Public immutable prerelease v1.0.0-rc30 published 2026-12-01T19:46:38Z, 10029; downloaded actual APK 37174377 bytes, SHA-256 98c1ae304e696adf8592773cdbcbbdb0d216580406e772efded957d113e81075, ZIP CRC passed (528 entries). Published metadata reports package app.myfinhub.android, enrolled certificate 4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53, private path production/10029/MyFinHub-10029.apk. Independent hosted apksigner/manifest/receipt/16 KiB inspection and physical S24/Play Protect remain pending. No stable promotion. #596 cleanup removes 45 superseded historical documents, retired one-shot debug workflow, stale non-runtime marker and non-golden history image; every removed blob byte-identical to immutable rc30 source tag. All active workflows, runtime source, financial records, signer, golden screenshots and 29 mirrors retained. All exact-head gates including independent signed APK audit must pass before integration. Local validation: 132 Python tests, generated tracking consistency, diff check and 29 byte-identical screenshot mirrors PASS; actual rc30 bundled OCR model hashes and native ELF / ZIP load alignment PASS. Android SDK signing tools unavailable locally; fresh hosted gates pending. Protected production run #46728439260 independently confirmed all six jobs successful; guarded request post-merge Project Tracking #46728439325 and Android CI #46728439313 also successful.
+Issue #155, no open PR, branch android/device-session-revocation-20261201
+Current W6.4: 2026-12-01 #598 source checkpoint: restore existing revoke callback from MyFinHubAppContent Settings route through MobileDeviceSettingsScreen; other-device-only confirmed action, stale confirmation cleared on authority/registry/busy changes; shared strict unique UUID/current guard at VM and legacy UI, no backend changes. Actual production navigation Compose regression authored. Gradle wrapper download unavailable (network unreachable); Kotlin/hosted six gates pending; not integrated yet. No production device revoked.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next #596 cleanup / rc30 independent APK evidence: require fresh six exact-head checks and published-apk-audit, then merge and remove redundant release-source/cleanup branches where supported. Preserve develop, main, extensions and android/protected-release-develop-trigger; no stable promotion. Physical rc30 acceptance and Play Protect remain separate.
+Next Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|
