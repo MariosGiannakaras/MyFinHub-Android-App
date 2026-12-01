@@ -346,9 +346,9 @@ fun CanonicalCardDetailScreen(
                     OutlinedButton(
                         onClick = { onOpenSecureDetails(card.id) },
                         modifier = Modifier.fillMaxWidth().testTag("card_secure_details"),
-                    ) { Text(if (companionMode) "Προβολή στοιχείων" else "Στοιχεία κάρτας") }
+                    ) { Text("Επεξεργασία στοιχείων") }
                     Text(
-                        "Ο αριθμός, η λήξη και το CVV εμφανίζονται πλήρως στην οθόνη στοιχείων κάρτας.",
+                        "Ενημέρωσε τον αριθμό, τη λήξη και το CVV μαζί στον ασφαλή χώρο καρτών.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

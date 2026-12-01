@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -93,7 +94,7 @@ class S6CardSurfaceTest {
         // The section title describes the protected data; the button is an action,
         // not an accidental second identical heading.
         assertEquals(1, composeRule.onAllNodesWithText("Στοιχεία κάρτας").fetchSemanticsNodes().size)
-        composeRule.onNodeWithText("Προβολή στοιχείων").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Επεξεργασία στοιχείων").performScrollTo().assertIsDisplayed().performClick()
         composeRule.runOnIdle { assertEquals(credit.id, openedSecureCardId) }
     }
 
@@ -432,11 +433,9 @@ class S6CardSurfaceTest {
                         card = credit,
                         secretState = secretState,
                         onReveal = {},
-                        onSaveServerSecrets = { pan, expiry ->
-                            pan.fill('\u0000')
-                            expiry.fill('\u0000')
+                        onSaveEditedSecrets = { _, pan, expiry, cvv ->
+                            pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
                         },
-                        onSaveCvv = { cvv -> cvv.fill('\u0000') },
                         onBack = {},
                     )
                 }
@@ -496,11 +495,9 @@ class S6CardSurfaceTest {
                     if (showDetails) {
                         CanonicalCardSecureDetailsScreen(
                             cardId = "credit", card = credit, secretState = state,
-                            onReveal = {}, onSaveServerSecrets = { pan, expiry ->
-                                pan.fill('\u0000')
-                                expiry.fill('\u0000')
-                            },
-                            onSaveCvv = { it.fill('\u0000') }, onBack = {},
+                            onReveal = {}, onSaveEditedSecrets = { _, pan, expiry, cvv ->
+                        pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
+                    }, onBack = {},
                         )
                     }
                 }
@@ -547,49 +544,43 @@ class S6CardSurfaceTest {
         var state by mutableStateOf<CardSecretUiState>(
             CardSecretUiState.Revealed(cardId = "credit", pan = null, expiry = null, cvv = null),
         )
-        var savedPan: String? = null
-        var savedExpiry: String? = null
+        var saved: List<String?>? = null
         composeRule.setContent {
             MyFinHubTheme {
                 CanonicalCardSecureDetailsScreen(
-                    cardId = "credit",
-                    card = credit,
-                    secretState = state,
+                    cardId = "credit", card = credit, secretState = state,
                     onReveal = {},
-                    onSaveServerSecrets = { pan, expiry ->
-                        savedPan = String(pan)
-                        savedExpiry = String(expiry)
-                        pan.fill('\u0000')
-                        expiry.fill('\u0000')
+                    onSaveEditedSecrets = { id, pan, expiry, cvv ->
+                        assertEquals("credit", id)
+                        saved = listOf(pan?.concatToString(), expiry?.concatToString(), cvv?.concatToString())
+                        pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
                     },
-                    onSaveCvv = { it.fill('\u0000') },
                     onBack = {},
                 )
             }
         }
-        composeRule.onNodeWithText("Αλλαγή αριθμού / λήξης").performClick()
         composeRule.onNodeWithTag("card_secure_pan_editor").performTextInput("4000000000000002")
         composeRule.onNodeWithTag("card_secure_expiry_editor").performTextInput("11/31")
+        composeRule.onNodeWithTag("card_secure_cvv_editor").performScrollTo().performTextInput("789")
 
         composeRule.runOnIdle { state = CardSecretUiState.AuthRejected }
-        composeRule.onNodeWithTag("card_secure_pan_editor").assertDoesNotExist()
-        composeRule.onNodeWithTag("card_secure_expiry_editor").assertDoesNotExist()
-        composeRule.onNodeWithText("Αποθήκευση αριθμού / λήξης").assertDoesNotExist()
+        for (tag in listOf("card_secure_pan_editor", "card_secure_expiry_editor", "card_secure_cvv_editor", "card_secure_save")) {
+            composeRule.onNodeWithTag(tag).assertDoesNotExist()
+        }
         composeRule.onNodeWithText("Η ασφαλής συνεδρία έληξε. Χρειάζεται νέα σύνδεση.").assertIsDisplayed()
         composeRule.runOnIdle {
-            assertEquals(null, savedPan)
-            assertEquals(null, savedExpiry)
+            assertEquals(null, saved)
             state = CardSecretUiState.Revealed(cardId = "credit", pan = null, expiry = null, cvv = null)
         }
 
-        // New owner-authorized read may open a fresh editor, never the prior draft.
-        composeRule.onNodeWithText("Αλλαγή αριθμού / λήξης").performClick()
+        // A newly authorized read opens only a fresh editor, never the prior draft.
+        composeRule.onNodeWithTag("card_secure_save").assertIsNotEnabled()
         composeRule.onNodeWithTag("card_secure_pan_editor").performTextInput("4111111111111111")
         composeRule.onNodeWithTag("card_secure_expiry_editor").performTextInput("12/32")
-        composeRule.onNodeWithText("Αποθήκευση αριθμού / λήξης").performScrollTo().performClick()
+        composeRule.onNodeWithTag("card_secure_cvv_editor").performScrollTo().performTextInput("123")
+        composeRule.onNodeWithTag("card_secure_save").performScrollTo().performClick()
         composeRule.runOnIdle {
-            assertEquals("4111111111111111", savedPan)
-            assertEquals("12/32", savedExpiry)
+            assertEquals(listOf("4111111111111111", "12/32", "123"), saved)
         }
     }
 
@@ -605,19 +596,17 @@ class S6CardSurfaceTest {
                     secretState = CardSecretUiState.Hidden("credit"),
                     serverAccessAllowed = authorized,
                     onReveal = { revealCalls += 1 },
-                    onSaveServerSecrets = { pan, expiry ->
-                        pan.fill('\u0000')
-                        expiry.fill('\u0000')
+                    onSaveEditedSecrets = { _, pan, expiry, cvv ->
+                        pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
                     },
-                    onSaveCvv = { it.fill('\u0000') },
                     onBack = {},
                 )
             }
         }
         composeRule.onNodeWithText(
-            "Απαιτείται επιβεβαιωμένη online σύνδεση για προβολή των ασφαλών στοιχείων.",
+            "Απαιτείται επιβεβαιωμένη online σύνδεση για επεξεργασία των ασφαλών στοιχείων.",
         ).assertIsDisplayed()
-        composeRule.onNodeWithText("Προβολή στοιχείων").assertDoesNotExist()
+        composeRule.onNodeWithText("Φόρτωση για επεξεργασία").assertDoesNotExist()
         composeRule.onNodeWithText("Φόρτωση στοιχείων κάρτας…").assertDoesNotExist()
         composeRule.runOnIdle {
             assertEquals(0, revealCalls)
@@ -625,13 +614,13 @@ class S6CardSurfaceTest {
         }
 
         // Connectivity recovery alone never triggers another secret read.
-        composeRule.onNodeWithText("Προβολή στοιχείων").assertIsDisplayed()
+        composeRule.onNodeWithText("Φόρτωση για επεξεργασία").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, revealCalls) }
-        composeRule.onNodeWithText("Προβολή στοιχείων").performClick()
+        composeRule.onNodeWithText("Φόρτωση για επεξεργασία").performClick()
         composeRule.runOnIdle { assertEquals(1, revealCalls) }
 
         composeRule.runOnIdle { authorized = false }
-        composeRule.onNodeWithText("Προβολή στοιχείων").assertDoesNotExist()
+        composeRule.onNodeWithText("Φόρτωση για επεξεργασία").assertDoesNotExist()
         composeRule.runOnIdle { assertEquals(1, revealCalls) }
     }
 
@@ -646,23 +635,21 @@ class S6CardSurfaceTest {
                     secretState = CardSecretUiState.Hidden("credit"),
                     serverAccessAllowed = true,
                     onReveal = { loadCalls += 1 },
-                    onSaveServerSecrets = { pan, expiry ->
-                        pan.fill('\u0000')
-                        expiry.fill('\u0000')
+                    onSaveEditedSecrets = { _, pan, expiry, cvv ->
+                        pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
                     },
-                    onSaveCvv = { it.fill('\u0000') },
                     onBack = {},
                 )
             }
         }
-        composeRule.onNodeWithText("Προβολή στοιχείων").assertIsDisplayed()
+        composeRule.onNodeWithText("Φόρτωση για επεξεργασία").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, loadCalls) }
-        composeRule.onNodeWithText("Προβολή στοιχείων").performClick()
+        composeRule.onNodeWithText("Φόρτωση για επεξεργασία").performClick()
         composeRule.runOnIdle { assertEquals(1, loadCalls) }
     }
 
     @Test
-    fun cardDetails_showFullValues_withoutRevealGate() {
+    fun cardDetails_opensSingleEditFormWithoutReadOnlyDuplicateValues() {
         var loadCalls = 0
         composeRule.setContent {
             MyFinHubTheme {
@@ -676,23 +663,62 @@ class S6CardSurfaceTest {
                         cvv = "731",
                     ),
                     onReveal = { loadCalls += 1 },
-                    onSaveServerSecrets = { pan, expiry -> pan.fill('\u0000'); expiry.fill('\u0000') },
-                    onSaveCvv = { it.fill('\u0000') },
+                    onSaveEditedSecrets = { _, pan, expiry, cvv ->
+                        pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
+                    },
                     onBack = {},
                 )
             }
         }
 
-        composeRule.onNodeWithContentDescription("Αριθμός. Πλήρης τιμή εμφανίζεται.").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Λήξη. Πλήρης τιμή εμφανίζεται.").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("CVV. Πλήρης τιμή εμφανίζεται.").assertIsDisplayed()
-        assertTrue(
-            runCatching { composeRule.onNodeWithText("Αποκάλυψη στοιχείων").fetchSemanticsNode() }.isFailure,
-        )
+        for (tag in listOf("card_secure_pan_editor", "card_secure_expiry_editor", "card_secure_cvv_editor")) {
+            composeRule.onNodeWithTag(tag).assertExists()
+        }
+        composeRule.onNodeWithTag("card_secure_save").assertIsNotEnabled()
+        for (description in listOf("Αντιγραφή αριθμού", "Αντιγραφή λήξης", "Αντιγραφή CVV",
+            "Αριθμός. Πλήρης τιμή εμφανίζεται.", "Λήξη. Πλήρης τιμή εμφανίζεται.", "CVV. Πλήρης τιμή εμφανίζεται.")) {
+            composeRule.onNodeWithContentDescription(description).assertDoesNotExist()
+        }
         // Navigation already issued the initial GET via onCardDetailOpened;
         // rendering the secure details must not issue a second onReveal.
         composeRule.runOnIdle { assertEquals(0, loadCalls) }
     }
+    @Test
+    fun unifiedEditorCanEditOnlyCvvWithoutRewritingLegacyPanOrExpiredExpiry() {
+        var calls = 0
+        var sent: List<String?>? = null
+        var authorized by mutableStateOf(true)
+        composeRule.setContent { MyFinHubTheme {
+            CanonicalCardSecureDetailsScreen(
+                cardId = "credit", card = credit,
+                secretState = CardSecretUiState.Revealed("credit", "1234567890123456789", "01/20", "1234"),
+                serverAccessAllowed = authorized,
+                onReveal = {},
+                onSaveEditedSecrets = { _, pan, expiry, cvv ->
+                    calls++
+                    sent = listOf(pan?.concatToString(), expiry?.concatToString(), cvv?.concatToString())
+                    pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
+                },
+                onBack = {},
+            )
+        } }
+        composeRule.onNodeWithTag("card_secure_save").assertIsNotEnabled()
+        composeRule.onNodeWithTag("card_secure_cvv_editor").performScrollTo().performTextReplacement("12")
+        composeRule.onNodeWithTag("card_secure_save").performScrollTo().performClick()
+        composeRule.onNodeWithText("Το CVV πρέπει να έχει ακριβώς 3 ψηφία.").assertExists()
+        composeRule.runOnIdle { assertEquals(0, calls) }
+        composeRule.onNodeWithTag("card_secure_cvv_editor").performScrollTo().performTextReplacement("987")
+        composeRule.onNodeWithTag("card_secure_save").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, calls)
+            assertEquals(listOf(null, null, "987"), sent)
+            authorized = false
+        }
+        composeRule.onNodeWithTag("card_secure_save").assertDoesNotExist()
+        composeRule.onNodeWithTag("card_secure_pan_editor").assertDoesNotExist()
+        composeRule.onNodeWithTag("card_secure_cvv_editor").assertDoesNotExist()
+    }
+
     @Test fun backgroundLockRetainsCardProfileDraftButClearsEveryVaultInput() {
         val unlocked = mutableStateOf(true)
         var creates = 0

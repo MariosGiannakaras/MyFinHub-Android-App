@@ -125,8 +125,9 @@ private fun CardSecureFixture(
             secretState = state,
             serverAccessAllowed = serverAccessAllowed,
             onReveal = {},
-            onSaveServerSecrets = { pan, expiry -> pan.fill('\u0000'); expiry.fill('\u0000') },
-            onSaveCvv = { it.fill('\u0000') },
+            onSaveEditedSecrets = { _, pan, expiry, cvv ->
+                pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
+            },
             onBack = {},
         )
     }

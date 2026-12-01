@@ -3,9 +3,6 @@ package app.myfinhub.android.feature.money
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -13,7 +10,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -53,59 +49,28 @@ class SensitiveCardClipboardLifecycleTest {
         }
     }
 
-    @Test fun secureCardCopyActionsAreIndividuallyAccessibleWithoutAnnouncingSecrets() {
+    @Test fun walletCopyActionsAreIndividuallyAccessibleWithoutAnnouncingSecrets() {
         val store = InMemorySensitiveClipboard()
         val controller = SensitiveCardClipboard(context, port = store)
         val pan = "4242424242424242"
         rule.setContent { MyFinHubTheme {
             CompositionLocalProvider(LocalSensitiveClipboardController provides controller) {
-                CanonicalCardSecureDetailsScreen(
-                    cardId = "card-1",
-                    card = syntheticMoneyCards().first().copy(id = "card-1"),
+                CreditCardStack(
+                    cards = listOf(syntheticMoneyCards().first().copy(id = "card-1")),
                     secretState = CardSecretUiState.Revealed("card-1", pan, "12/30", "321"),
-                    onReveal = {},
-                    onSaveServerSecrets = { _, _ -> },
-                    onSaveCvv = {},
-                    onBack = {},
+                    onActiveCardChanged = {}, onOpenCard = {}, onDeleteCard = {},
                 )
             }
         } }
-        rule.onNodeWithContentDescription("Αντιγραφή αριθμού").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Αντιγραφή αριθμού").performClick()
         rule.runOnIdle { assertEquals(pan, store.clip?.second) }
-        rule.onNodeWithContentDescription("Αντιγραφή λήξης").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Αντιγραφή λήξης").performClick()
         rule.runOnIdle { assertEquals("12/30", store.clip?.second) }
-        rule.onNodeWithContentDescription("Αντιγραφή CVV").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Αντιγραφή CVV").performClick()
         rule.runOnIdle { assertEquals("321", store.clip?.second) }
         // Values remain in the secure visual field only, not in button speech.
         rule.onNodeWithContentDescription("Αντιγραφή $pan").assertDoesNotExist()
         rule.onNodeWithContentDescription("Αντιγραφή 321").assertDoesNotExist()
-    }
-
-    @Test fun enlargedSecureFieldsKeepRawCopyAndHideSecretsFromSemantics() {
-        val store = InMemorySensitiveClipboard()
-        val controller = SensitiveCardClipboard(context, port = store)
-        val pan = "4242424242424242"
-        rule.setContent { MyFinHubTheme {
-            val density = LocalDensity.current
-            CompositionLocalProvider(
-                LocalDensity provides Density(density.density, 1.5f),
-                LocalSensitiveClipboardController provides controller,
-            ) {
-                CanonicalCardSecureDetailsScreen(
-                    cardId = "card-1",
-                    card = syntheticMoneyCards().first().copy(id = "card-1"),
-                    secretState = CardSecretUiState.Revealed("card-1", pan, "12/30", "321"),
-                    onReveal = {}, onSaveServerSecrets = { _, _ -> }, onSaveCvv = {}, onBack = {},
-                )
-            }
-        } }
-        for (label in listOf("Αριθμός", "Λήξη", "CVV")) {
-            rule.onNodeWithTag("card_secure_expanded_$label").assertExists()
-        }
-        rule.onNodeWithText(pan, useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithText(pan.chunked(4).joinToString(" "), useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithContentDescription("Αντιγραφή αριθμού").performScrollTo().performClick()
-        rule.runOnIdle { assertEquals(pan, store.clip?.second) }
     }
 
     @Test fun expiryRemainsScheduledWhenNoComposeCoroutineSurvives() {
@@ -119,55 +84,6 @@ class SensitiveCardClipboardLifecycleTest {
             assertEquals("321", store.clip!!.second)
         }
         rule.waitUntil(4_000) { store.clip == null }
-        rule.runOnIdle { assertNull(store.clip) }
-    }
-
-    @Test fun screenDisposalImmediatelyClearsCopiedPan() {
-        val store = InMemorySensitiveClipboard()
-        val controller = SensitiveCardClipboard(context, port = store)
-        val visible = mutableStateOf(true)
-        val revealed = CardSecretUiState.Revealed("card-1", "4242424242424242", "12/30", "321")
-        rule.setContent { MyFinHubTheme {
-            CompositionLocalProvider(LocalSensitiveClipboardController provides controller) {
-                if (visible.value) {
-                    CanonicalCardSecureDetailsScreen(
-                        cardId = "card-1", card = syntheticMoneyCards().first().copy(id = "card-1"), secretState = revealed,
-                        onReveal = {}, onSaveServerSecrets = { _, _ -> },
-                        onSaveCvv = {}, onBack = {},
-                    )
-                } else androidx.compose.material3.Text("Closed")
-            }
-        } }
-        rule.onNodeWithContentDescription("Αντιγραφή αριθμού").performScrollTo().performClick()
-        rule.runOnIdle {
-            assertNotNull(store.clip)
-            assertEquals("4242424242424242", store.clip!!.second)
-            assertFalse(store.clip!!.first.contains("card-1"))
-        }
-        rule.runOnIdle { visible.value = false }
-        rule.waitForIdle()
-        rule.runOnIdle { assertNull(store.clip) }
-    }
-
-    @Test fun lossOfAal2RevealImmediatelyRevokesClipboardCopy() {
-        val store = InMemorySensitiveClipboard()
-        val controller = SensitiveCardClipboard(context, port = store)
-        val state = mutableStateOf<CardSecretUiState>(
-            CardSecretUiState.Revealed("card-1", "4242424242424242", "12/30", "321")
-        )
-        rule.setContent { MyFinHubTheme {
-            CompositionLocalProvider(LocalSensitiveClipboardController provides controller) {
-                CanonicalCardSecureDetailsScreen(
-                    cardId = "card-1", card = syntheticMoneyCards().first().copy(id = "card-1"), secretState = state.value,
-                    onReveal = {}, onSaveServerSecrets = { _, _ -> }, onSaveCvv = {},
-                    onBack = {},
-                )
-            }
-        } }
-        rule.onNodeWithContentDescription("Αντιγραφή αριθμού").performScrollTo().performClick()
-        rule.runOnIdle { assertNotNull(store.clip) }
-        rule.runOnIdle { state.value = CardSecretUiState.AuthRejected }
-        rule.waitForIdle()
         rule.runOnIdle { assertNull(store.clip) }
     }
 

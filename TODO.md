@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
+- [ ] Validate #600 unified-card editor exact-head CI and review actual updated light/dark/large-font screenshot references; merge only after all required gates pass. Then continue separate #146 SMS and #345 unified unlock work; #594 physical/release gate remains.
 - [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
+Next: Validate #600 unified-card editor exact-head CI and review actual updated light/dark/large-font screenshot references; merge only after all required gates pass. Then continue separate #146 SMS and #345 unified unlock work; #594 physical/release gate remains.
 
 
 ## Active Web parity progress
@@ -82,10 +82,10 @@ Next: Validate #598 exact-head six CI gates, integrate only if green and no bloc
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, no open PR, branch android/device-session-revocation-20261201
-Current W6.4: 2026-12-01 #598 source checkpoint: restore existing revoke callback from MyFinHubAppContent Settings route through MobileDeviceSettingsScreen; other-device-only confirmed action, stale confirmation cleared on authority/registry/busy changes; shared strict unique UUID/current guard at VM and legacy UI, no backend changes. Actual production navigation Compose regression authored. Gradle wrapper download unavailable (network unreachable); Kotlin/hosted six gates pending; not integrated yet. No production device revoked.
+Issue #155, no open PR, branch android/unified-card-vault-editor-20261202
+Current W6.4: 2026-12-02 owner #600: Wallet already shows and copies card secrets; replace duplicate secure detail display and split PAN/expiry / CVV writes with one direct edit form and one protected changed-fields PUT. PAN/CVV masked in editing; preserve original read-only legacy fields, exact unique active card, owner+AAL2 and confirmed online authority, input validation, zeroed caller buffers, in-flight duplicate/stale rejection, secret-window protection and fresh read after write/failure. Authored Compose route, editor, revocation, wallet clipboard and ViewModel regression coverage. Gradle wrapper download network unreachable; Android CI/instrumentation and official updated screenshot rendering/review pending. Source-only, no backend changes, APK or physical acceptance.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
+Next Validate #600 unified-card editor exact-head CI and review actual updated light/dark/large-font screenshot references; merge only after all required gates pass. Then continue separate #146 SMS and #345 unified unlock work; #594 physical/release gate remains.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|
