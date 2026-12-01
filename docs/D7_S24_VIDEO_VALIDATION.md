@@ -1,6 +1,6 @@
 # D7 — Samsung Galaxy S24 Ultra physical video validation
 
-This is the **current mobile acceptance checklist**. The historical `docs/PHASE_6_DEVICE_HANDOFF.md` applies to an old rc6→rc7 candidate and must not be used to claim current acceptance. The authoritative release, integration and gate state remains `tracking/android-project-state.json`, plus actual GitHub CI and signed release metadata.
+This is the **current mobile acceptance checklist**. The historical `https://github.com/MariosGiannakaras/MyFinHub-Android-App/blob/v1.0.0-rc30/docs/PHASE_6_DEVICE_HANDOFF.md` applies to an old rc6→rc7 candidate and must not be used to claim current acceptance. The authoritative release, integration and gate state remains `tracking/android-project-state.json`, plus actual GitHub CI and signed release metadata.
 
 ## Preconditions — do not record yet if any fail
 

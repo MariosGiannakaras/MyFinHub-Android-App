@@ -5,8 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] #592 integrated with all six mandatory gates. #594 owner-authorized rc30 prerelease source on android/rc30-protected-release-source-20261201; require six fresh exact-head checks, stable develop and clean review before ready-for-review source PR.
-- [ ] Then submit the single-file guarded production request for 1.0.0-rc30 while the validated same-repository source PR is still open; verify protected publisher, strictly increasing code, enrolled signer, actual public/private artifact identity and independent integrity audit. Do not mark rc30 published or physically accepted prematurely.
+- [ ] #596 cleanup / rc30 independent APK evidence: require fresh six exact-head checks and published-apk-audit, then merge and remove redundant release-source/cleanup branches where supported. Preserve develop, main, extensions and android/protected-release-develop-trigger; no stable promotion. Physical rc30 acceptance and Play Protect remain separate.
 - [ ] Physical S24: in-place update without data clearing, navigation/drafts/background lock/PIN/biometrics, queue/reconnect, receipt camera/gallery/QR and bank SMS delivery/explicit recovery, large font/TalkBack/Recents, Play Protect and data continuity remain separate. No stable promotion, global PIN activation, bypass or production test writes.
 
 ## Completed foundations
@@ -74,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: #594 rc30 owner-authorized test prerelease: #592 exact-head 6/6 merged; delta pre-APK source audit recorded. New release-source PR android/rc30-protected-release-source-20261201 must pass all six fresh exact-head checks and be ready/open with clean review/stable base before single-file guarded release request. Verify protected publisher and actual artifact evidence, then separately owner physical S24. rc29 remains latest published until evidence proves rc30. No stable promotion or finance writes; preserve develop/release automation until approved workflow migration.
+Next: #596 cleanup / rc30 independent APK evidence: require fresh six exact-head checks and published-apk-audit, then merge and remove redundant release-source/cleanup branches where supported. Preserve develop, main, extensions and android/protected-release-develop-trigger; no stable promotion. Physical rc30 acceptance and Play Protect remain separate.
 
 
 ## Active Web parity progress
@@ -83,10 +82,10 @@ Next: #594 rc30 owner-authorized test prerelease: #592 exact-head 6/6 merged; de
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, no open PR, branch android/d8-rc29-published-apk-audit-20261201
-Current W6.4: 2026-12-01 PR #577 exact head ffac4037964b59613962f678e26fe6841d7b4243 passed all six checks: Android CI #46541123373, tracking #46541123364, screenshot, S24 shards 247+230=477 and aggregate #46541123332. #576 prior total was 476 (247+229), not per-shard counts. Guarded request 4ae8dc666c3aa7051df891f0cf83b2b589b937de changed only production.json. Protected publisher #46543468209 succeeded after retry of transient Maven HTTP 429; source-gate exact source, production tests, build, same-enrolled signer, private publication and public checksum verified. Product PR #577 squash-merged develop 4f8854df578d2076e6be88a086318d1eb6fa9429; runtime tree matches exact release source apart from guarded request file. Public versioned prerelease v1.0.0-rc29 published 2026-12-01T00:24:50Z; APK 37141609 bytes, SHA-256 af03b3ed9dfb2a28994fa65e7855c11a1f215b6968be2cc849f0a5a91430c399, package app.myfinhub.android, code 10028, storage production/10028/MyFinHub-10028.apk, enrolled signer 4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53. Local actual downloaded bytes/hash/ZIP verified; independent hosted apksigner/manifest/16 KiB/receipt asset audit added by this checkpoint, mandatory for merge. No physical S24/Play Protect acceptance inferred.
+Issue #155, no open PR, branch android/rc30-repository-cleanup-20261201
+Current W6.4: 2026-12-01: PR #595 final source c36c2d698a546219b5f51fb66788b244ae2b63c5 passed Project Tracking #46716435464, Android CI #46716435412 and Android UI Quality #46716435404 (all successful workflows). Guarded request 21d9d67fa9c165203a153b8005fda9f0d68ddde3; #595 squash merged develop c2fd3ddd1e2b3e936ed2ec029ac74baec972881f. Exact rc30 tag points to source head, merged tree differs solely in guarded production.json. Public immutable prerelease v1.0.0-rc30 published 2026-12-01T19:46:38Z, 10029; downloaded actual APK 37174377 bytes, SHA-256 98c1ae304e696adf8592773cdbcbbdb0d216580406e772efded957d113e81075, ZIP CRC passed (528 entries). Published metadata reports package app.myfinhub.android, enrolled certificate 4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53, private path production/10029/MyFinHub-10029.apk. Independent hosted apksigner/manifest/receipt/16 KiB inspection and physical S24/Play Protect remain pending. No stable promotion. #596 cleanup removes 45 superseded historical documents, retired one-shot debug workflow, stale non-runtime marker and non-golden history image; every removed blob byte-identical to immutable rc30 source tag. All active workflows, runtime source, financial records, signer, golden screenshots and 29 mirrors retained. All exact-head gates including independent signed APK audit must pass before integration. Local validation: 132 Python tests, generated tracking consistency, diff check and 29 byte-identical screenshot mirrors PASS; actual rc30 bundled OCR model hashes and native ELF / ZIP load alignment PASS. Android SDK signing tools unavailable locally; fresh hosted gates pending. Protected production run #46728439260 independently confirmed all six jobs successful; guarded request post-merge Project Tracking #46728439325 and Android CI #46728439313 also successful.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Owner physical rc29 S24 in-place upgrade (preserve data/PIN/biometrics/queue), normally closed/reopened SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect; record actual results. Independent published APK audit introduced by this checkpoint is a mandatory merge gate. No stable promotion, production finance writes, global PIN activation or bypass.
+Next #596 cleanup / rc30 independent APK evidence: require fresh six exact-head checks and published-apk-audit, then merge and remove redundant release-source/cleanup branches where supported. Preserve develop, main, extensions and android/protected-release-develop-trigger; no stable promotion. Physical rc30 acceptance and Play Protect remain separate.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|
@@ -137,7 +136,7 @@ These counts are separate from historical overall project progress. Documents do
 
 Working branch: `develop`. PR: 122.
 Checkpoint: `s10_complete_merged_to_develop`.
-Specification: `docs/UI_2026_REDESIGN_HANDOFF.md`.
+Specification: `https://github.com/MariosGiannakaras/MyFinHub-Android-App/blob/v1.0.0-rc30/docs/UI_2026_REDESIGN_HANDOFF.md`.
 Next action: September redesign S1–S10 (40/40) remains historical and complete. The separate new owner-approved Web-parity workstream is issue #155 and reconciliation_workstream; prior completion counts do not establish Web parity. Signed rc12 physical acceptance remains pending under issue #149. SMS/notification import issue #146 remains deferred.
 
 | Slice | Completed subtasks | Remaining |

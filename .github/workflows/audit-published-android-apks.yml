@@ -39,7 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for variant in "rc16 10015" "rc17 10016" "rc18 10017" "rc20 10019" "rc21 10020" "rc22 10021" "rc23 10022" "rc24 10023" "rc25 10024" "rc26 10025" "rc27 10026" "rc28 10027" "rc29 10028"; do
+          for variant in "rc16 10015" "rc17 10016" "rc18 10017" "rc20 10019" "rc21 10020" "rc22 10021" "rc23 10022" "rc24 10023" "rc25 10024" "rc26 10025" "rc27 10026" "rc28 10027" "rc29 10028" "rc30 10029"; do
             read -r label number <<< "$variant"
             mkdir -p "apk-audit/$label"
             gh release download "v1.0.0-$label" --repo "$GITHUB_REPOSITORY" \
@@ -78,6 +78,8 @@ jobs:
             --rc28-metadata apk-audit/rc28/release-metadata.json \
             --rc29-apk apk-audit/rc29/MyFinHub-1.0.0-rc29-10028.apk \
             --rc29-metadata apk-audit/rc29/release-metadata.json \
+            --rc30-apk apk-audit/rc30/MyFinHub-1.0.0-rc30-10029.apk \
+            --rc30-metadata apk-audit/rc30/release-metadata.json \
             --aapt "$ANDROID_HOME/build-tools/37.0.0/aapt" \
             --apksigner "$ANDROID_HOME/build-tools/37.0.0/apksigner" \
             --report "$RUNNER_TEMP/published-apk-audit.md"
@@ -142,6 +144,15 @@ jobs:
             printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permissions unchanged from rc28; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n'
             printf '\x60\x60\x60text\n'
             python3 scripts/verify_receipt_apk.py "$rc29"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc30=apk-audit/rc30/MyFinHub-1.0.0-rc30-10029.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc30"
+          {
+            printf '\n## rc30 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permissions unchanged from rc29; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc30"
             printf '\x60\x60\x60\n'
           } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
           cat "$RUNNER_TEMP/published-apk-audit.md" >> "$GITHUB_STEP_SUMMARY"

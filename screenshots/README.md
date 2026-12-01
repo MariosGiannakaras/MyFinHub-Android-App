@@ -43,10 +43,7 @@ For Android UI changes:
 4. Preserve the stable public file names. Do **not** replace them with mockups,
    generated design art, real account secrets, or unreviewed device screenshots.
 
-**Historical exception:** `utilities/change-history.png` is an older,
-privacy-safe server-history illustration without an equivalent committed
-official Compose golden. It is **not** in the current validated mirror set
-and must not be cited as proof that the current release matches that image.
+The old change-history illustration, which was never an official Compose golden, is retained only in the [immutable rc30 source](https://github.com/MariosGiannakaras/MyFinHub-Android-App/blob/v1.0.0-rc30/screenshots/utilities/change-history.png). It is not current visual evidence.
 
 Hosted tests validate the committed code/rendering, but **D7 physical S24
 owner acceptance and D8 protected release remain independent gates**.

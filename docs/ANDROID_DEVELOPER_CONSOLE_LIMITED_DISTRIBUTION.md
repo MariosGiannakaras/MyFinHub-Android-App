@@ -44,6 +44,6 @@ Do not exceed the account's device limit. If MyFinHub later needs distribution b
 
 ## Release acceptance
 
-For the current release, the authoritative acceptance target remains the already-authorized Samsung Galaxy S24 Ultra. Install the next strictly higher same-signer candidate in place over the current production baseline and verify the full physical acceptance sequence in `docs/PHASE_6_DEVICE_HANDOFF.md`.
+For the current release, the authoritative acceptance target remains the already-authorized Samsung Galaxy S24 Ultra. Install the next strictly higher same-signer candidate in place over the current production baseline and verify the full physical acceptance sequence in `docs/D7_S24_VIDEO_VALIDATION.md`.
 
 Limited-distribution registration does not replace product/runtime acceptance: signer mismatch, forced uninstall, lost app data/session state, or a physically rejected build remain release blockers.
