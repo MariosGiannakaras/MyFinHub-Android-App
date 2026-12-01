@@ -5,9 +5,9 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] #590 merged into develop with exact tested tree. Review #591 local lock challenge identity, credential clearing, prompt cancellation and single-flight PIN/throttle behavior on android/ux-local-lock-challenge-20261201. Require all six exact-head checks, stable base and clean review.
-- [ ] After #591 integration, close any remaining evidence-based production security/editor lifecycle gaps; do not broaden into inaccessible legacy editors or retain sensitive input or destructive confirmations.
-- [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#575 integrated corrections and final reviewed-handoff correction need an explicitly authorized updated artifact for final owner acceptance. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
+- [ ] #592 integrated with all six mandatory gates. #594 owner-authorized rc30 prerelease source on android/rc30-protected-release-source-20261201; require six fresh exact-head checks, stable develop and clean review before ready-for-review source PR.
+- [ ] Then submit the single-file guarded production request for 1.0.0-rc30 while the validated same-repository source PR is still open; verify protected publisher, strictly increasing code, enrolled signer, actual public/private artifact identity and independent integrity audit. Do not mark rc30 published or physically accepted prematurely.
+- [ ] Physical S24: in-place update without data clearing, navigation/drafts/background lock/PIN/biometrics, queue/reconnect, receipt camera/gallery/QR and bank SMS delivery/explicit recovery, large font/TalkBack/Recents, Play Protect and data continuity remain separate. No stable promotion, global PIN activation, bypass or production test writes.
 
 ## Completed foundations
 
@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: #590 merged develop exact tested tree (six checks). Review #591 branch android/ux-local-lock-challenge-20261201: revocation of stale authentication results, single-flight PIN and truthful feedback. Require all six exact-head hosted gates, stable base and clean review before merge. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass; no process-death guarantee.
+Next: #594 rc30 owner-authorized test prerelease: #592 exact-head 6/6 merged; delta pre-APK source audit recorded. New release-source PR android/rc30-protected-release-source-20261201 must pass all six fresh exact-head checks and be ready/open with clean review/stable base before single-file guarded release request. Verify protected publisher and actual artifact evidence, then separately owner physical S24. rc29 remains latest published until evidence proves rc30. No stable promotion or finance writes; preserve develop/release automation until approved workflow migration.
 
 
 ## Active Web parity progress

@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.junit.Rule
 import org.junit.Test
 
@@ -105,9 +108,24 @@ class ActivityQuickEntryTest {
         // Verify the accessible field label and actual accounting-part editor.
         composeRule.onNodeWithText("Συνολικό ποσό")
             .performScrollTo().assertIsDisplayed()
-        // The focused total opens the IME and shortens the scrollable viewport.
-        // Match a user's scroll to each control rather than requiring multiple
-        // vertically separated fields to be visible simultaneously.
+        // The total auto-focuses when changing entry kind. Dismiss its IME
+        // before navigating to the accounting parts: its asynchronous resize
+        // and focus-driven bring-into-view can otherwise undo a test scroll.
+        // Wait for the actual window insets rather than an arbitrary delay.
+        composeRule.runOnIdle {
+            val window = composeRule.activity.window
+            composeRule.activity.currentFocus?.clearFocus()
+            WindowCompat.getInsetsController(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.runOnIdle {
+                ViewCompat.getRootWindowInsets(composeRule.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+        }
+
+        // Match a user's scroll to each control, retaining visibility assertions.
         composeRule.onNodeWithText("Κατανομή ποσού").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Ποσό μέρους 1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Προσθήκη μέρους")

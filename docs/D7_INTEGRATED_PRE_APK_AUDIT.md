@@ -621,3 +621,75 @@ The updater discarded volatile state on background lock as required, but failed 
 2026-12-01 PR #577 exact head ffac4037964b59613962f678e26fe6841d7b4243 passed all six checks: Android CI #46541123373, tracking #46541123364, screenshot, S24 shards 247+230=477 and aggregate #46541123332. #576 prior total was 476 (247+229), not per-shard counts. Guarded request 4ae8dc666c3aa7051df891f0cf83b2b589b937de changed only production.json. Protected publisher #46543468209 succeeded after retry of transient Maven HTTP 429; source-gate exact source, production tests, build, same-enrolled signer, private publication and public checksum verified. Product PR #577 squash-merged develop 4f8854df578d2076e6be88a086318d1eb6fa9429; runtime tree matches exact release source apart from guarded request file. Public versioned prerelease v1.0.0-rc29 published 2026-12-01T00:24:50Z; APK 37141609 bytes, SHA-256 af03b3ed9dfb2a28994fa65e7855c11a1f215b6968be2cc849f0a5a91430c399, package app.myfinhub.android, code 10028, storage production/10028/MyFinHub-10028.apk, enrolled signer 4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53. Local actual downloaded bytes/hash/ZIP verified; independent hosted apksigner/manifest/16 KiB/receipt asset audit added by this checkpoint, mandatory for merge. No physical S24/Play Protect acceptance inferred.
 
 The independently verified physical device remains the eighth audit domain; no stable promotion.
+
+## D8 final delta audit before owner-authorized rc30 — #594 (2026-12-01)
+
+The owner explicitly requests the next APK after the rc29 daily-use
+redesign/background-lock changes and repository cleanup. This authorizes a
+protected signed physical-test prerelease, not a stable promotion. Current
+authoritative develop `59a74c1b4a3226e5997adcce59304f9d3bef5bcc` includes the
+eight integrations below since rc29's merged source
+`4f8854df578d2076e6be88a086318d1eb6fa9429`. The current main
+`1c94d6c8ecd0c519ed451c24b30a2a611245910c` is not that implementation.
+The fresh open release-source PR is necessary because the protected source
+gate rejects closed/merged PRs. The next code is planned by the existing
+publisher; do not assume or publish a version code before the plan succeeds.
+
+### Immutable integrated evidence
+
+All listed exact-head workflow conclusions and PR merge status were
+rechecked against GitHub on this checkpoint. The UI Quality workflow
+contains screenshot, both nonempty hosted S24 emulator shards and
+aggregate. #578 also ran the independent published APK audit. Detailed
+per-job evidence and physical recording findings for earlier checkpoints
+remain in RC29_DEVICE_UX_AUDIT_2026-12-01.md and their PRs.
+
+| PR | Exact tested head | Tracking / Android / UI Quality runs | Merged change |
+|---|---|---|---|
+| #578 | cc8a31170cebb7bb3951284f320facbce1819539 | 46545335607 / 46545335565 / 46545335583; APK audit 46545335549 | Actual published rc29 identity, signer, permissions, ZIP/alignment and preflight evidence |
+| #580 | b520a5b27b94b7b935b464a9b26aeafd12b6ddcf | 46609666459 / 46609666510 / 46609666460 | Daily-use element-level UX, selected tab, obligations, Quick Entry and device sessions |
+| #582 | 6be9b400986c5664105b10b133d1e8d265b8e474 | 46620209288 / 46620209341 / 46620209175 | Structural Home, Activity, Cards, Quick Entry design; actual reviewed synthetic references |
+| #584 | b1411294083666addb63931ffcbe773fc24c5e49 | 46649180038 / 46649179934 / 46649179893 | Ledger viewport scope and Back; owner-bound volatile presentation and navigation after lock |
+| #586 | fcb5039f03666f5cff6797f5702612cb35504bb2 | 46654714692 / 46654714745 / 46654714894 | Secondary editor drafts, unique target resolution and confirmation freshness |
+| #588 | 5d8366e22616034ea6e645d53a8f0e84c7396254 | 46666519452 / 46666519815 / 46666519561 | Receipt review, opaque external tokens, bank inbox and device nickname continuation |
+| #590 | 2acbc4b09437a9adb80dc96368b5d63567dbdb5a | 46681117795 / 46681117934 / 46681117739 | Secure IBAN reviewed revision, authority and reload feedback |
+| #592 | 9b88bf03919094c07c2486536bf32f3c96f2f947 | 46690408041 / 46690408025 / 46690407907 | Local unlock challenge, prompt cancellation, single-flight PIN and atomic throttle |
+
+The final #592 head passed all six mandatory gates, including the two
+shards (142795911657 and 142795912531), screenshot 142795912322 and
+aggregate 142807164740. Its initial unrelated split-form visibility test
+failed while the keyboard occupied the viewport; the final test scrolls
+to each actual control before asserting it is visible. No assertion or
+gate removed. Stable base and clean review were verified. All 15 changed
+blob identities were checked equal after squash merge into current
+develop. No Android execution locally on this release-only checkpoint.
+
+### Integrated risk-domain decision (source and prior CI vs device)
+
+| Domain | Checked evidence | Remaining physical/external boundary |
+|---|---|---|
+| 1. Primary navigation and workflows | #580/#582 preserve three root destinations, real primary account charts/context; permanent ledger actions, contextual Card actions, native Settings and focused Quick Entry. #584 tests root navigation and deep detail Back. | Real One UI gestures and navigation on S24. |
+| 2. UI/UX/accessibility | Reviewed official light/dark/large-font synthetic refs and exact screenshot CI; scrolling and interaction tests. | Real TalkBack, font scale, IME, system insets and touch. |
+| 3. Financial identity and mutation | #584/#586 fresh canonical reprojection, unique editor targets, no replay of a submitted draft; #590 revision, privacy and session recheck before mutation. No changed actual backend or production-finance writes. | Actual provider data, outstanding historical purchase linkage and owner financial intent remain unproven. |
+| 4. Offline and reconnect | Existing encrypted durable queue/replay retained; same-owner in-memory Quick Entry excludes persisted/pending/in-flight work; no new DB/storage or automatic replay. | Real upgrade, interrupted process, offline/reconnect queue and data continuity. |
+| 5. Auth/privacy/secrets | Direct root ON_STOP and OwnerProductStateHolder/LockedProductPresentation reviewed: disposes locked subtree, owner-keyed in-memory only, strips finance rows/options/totals and submitted drafts; no Activity bundle. AuthShellViewModel binds foreground result to exact challenge and retains PIN single-flight until drained; wrong attempt counts after stop. Receipt/account/vault boundaries and sensitive raw PIN/PAN/expiry/CVV/QR/SMS are not retained across revoked authority. | Physical biometric cancel/retry, PIN, same-owner and sign-out, Recents/clipboard/recording and killed-process behavior. |
+| 6. Network failure/sync and imports | #588 rebinds external tokens and rereads bank inbox queue/consent/permissions; #590 rejects stale metadata and distinguishes reload failure. Existing explicit mutation/queue guards retained. | Actual camera/gallery/QR, normal bank SMS delivery including closed/reopen, separately consented recovery and network transitions. |
+| 7. Release/installer | Exact rc29 actual artifact audit #578 passed. Whole integrated delta has no changed AndroidManifest.xml, build.gradle.kts or protected production-private-release.yml/source/request gates; current manifest backup disabled, existing permission set and user-confirmed install, package app.myfinhub.android, target/compile SDK 37. Enrolled signing identity unchanged by this source checkpoint. Actual rc30 checks require protected publisher, artifact bytes and independent inspection. | Real update/install, signer on device and Play Protect; no clearance or bypass. |
+| 8. Physical S24 acceptance | NOT EXECUTED; user authorizes test APK only. | In-place upgrade without uninstall/clear, data/PIN/biometric/queue continuity, screen behavior and actual functional acceptance. |
+
+No new unresolved P0/P1 regression was established by this delta review
+of the already-tested integrated fixes. This does not certify the physical
+device or live financial contract. No runtime source, permission, signing,
+publisher workflow, API, artifact or production data is changed in this
+release-source preparation. Fresh exact-head CI still required before
+submitting the guarded request; source-gate/publisher and actual immutable
+artifact checks must succeed before reporting rc30 available. Stable
+promotion remains blocked by actual owner-device evidence.
+
+Repository cleanup #593 removed 448 proven redundant refs and separately
+archived 47 differentiated heads without merging at
+`archive/2026-12-01-retained-branches` (6b0199be3bf21b8185354c070876020ca1329695).
+Four permanent branch SHAs and existing release tags were preserved.
+The protected release workflow still requires develop and a ready open
+same-repository Android PR; do not delete the working/automation branches
+or promote stale main while fulfilling this APK request.
