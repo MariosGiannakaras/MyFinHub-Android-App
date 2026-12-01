@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: PR #582 / #581: 23 reviewed official screenshot deltas adopted; require all six fresh exact-head checks and stable base/clean reviews before squash merge to develop. Physical S24 rc29 in-place upgrade, data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production finance writes, global PIN activation or bypass.
+Next: Issue #583 / android/ux-activity-scope-scroll-20261201: validate applied ledger scope and restored reading position with exact-head Android/Tracking/Screenshot/dual S24 and aggregate; merge when all six pass. Physical S24 rc29 in-place upgrade/data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production finance writes, global PIN activation or bypass.
 
 
 ## Active Web parity progress

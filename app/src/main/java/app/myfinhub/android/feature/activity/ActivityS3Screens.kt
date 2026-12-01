@@ -172,6 +172,23 @@ internal fun formatActivityFlowEuro(item: ActivityItem): String {
     }
 }
 
+/**
+ * A viewport belongs to the applied ledger scope, not the finance snapshot.
+ * ArrayList<String?> is Bundle-saveable: the key survives navigation/state
+ * restoration, while changed data rows alone do not jump the user to the top.
+ */
+private fun ActivityUiState.ledgerViewportScope(): ArrayList<String?> = arrayListOf(
+    query,
+    filter.name,
+    typeFilterId,
+    accountFilterId,
+    ledgerCategoryFilter,
+    ledgerDateFrom,
+    ledgerDateTo,
+    if (showingOverviewMonth) monthOverview?.month else null,
+    sortOldestFirst.toString(),
+)
+
 /** S3 production Activity surface: one dense ledger, one exact filter sheet and no gesture-only actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,6 +211,18 @@ fun ActivityLedgerScreen(
     var monthOverviewExpanded by rememberSaveable { mutableStateOf(false) }
     val analyticsScope = state.isAnalyticsScope
     val listState = rememberLazyListState()
+    val viewportScope = state.ledgerViewportScope()
+    var appliedViewportScope by rememberSaveable { mutableStateOf(viewportScope) }
+    LaunchedEffect(viewportScope, analyticsScope) {
+        if (!analyticsScope && appliedViewportScope != viewportScope) {
+            // Override lazy-list key anchoring for a genuinely different
+            // result scope. Do not reset on reapply, dismiss, data refresh,
+            // or initial/restored composition of the same ledger.
+            listState.requestScrollToItem(0)
+            appliedViewportScope = viewportScope
+        }
+    }
+
     val compactHeader = LocalDensity.current.fontScale >= 1.3f ||
         LocalConfiguration.current.screenWidthDp < 360
 
@@ -283,6 +312,7 @@ fun ActivityLedgerScreen(
                         value = state.query,
                         onValueChange = { onAction(ActivityAction.QueryChanged(it)) },
                         placeholder = "Αναζήτηση κινήσεων",
+                        modifier = Modifier.testTag("activity_search"),
                     )
                 }
                 if (state.hasActiveListScope && (state.visibleItems.isNotEmpty() || state.showingOverviewMonth)) {
