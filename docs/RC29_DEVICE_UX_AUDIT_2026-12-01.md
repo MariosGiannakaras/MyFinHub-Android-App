@@ -336,3 +336,37 @@ repository-wide compile verification. No Android tests run locally; hosted
 exact-head six-gate validation required. Sensitive security workflows and
 process-death recovery are not claimed covered, no physical S24 acceptance or
 release. No new persisted data.
+
+#### Local unlock challenge and credential interaction integrity — #591
+
+PR #590 corrected exact head `2acbc4b09437a9adb80dc96368b5d63567dbdb5a`
+passed all six mandatory gates: Tracking 46681117795 (job 142762425448),
+Android CI 46681117934 (142762427873), UI Quality 46681117739 (screenshot
+142762425819, shard 0 142762426167, shard 1 142762426008, aggregate
+142772849417). Stable base and clean reviews verified; squash merge
+`7a3805ed55e042ed12c87770982112dbeab6997d` has the exact tested tree
+`1d7fbc965ad8474047d69e5460d5f2d602e16ead`.
+
+Local authentication previously reused callbacks across same-owner locks
+and did not serialize multiple PIN checks. Every replacement lock now has
+a distinct transient identity; root and model accept only its foreground
+callbacks. Lifecycle stop/disposal invalidates and cancels an outstanding
+biometric prompt, clears volatile PIN input and prohibits late or duplicate
+callback reuse. The platform gateway refuses to associate a new request
+with an undrained terminal result. Retry and PIN fallback remain explicit;
+errors have visible feedback and competing PIN/biometric actions show busy
+or disabled states. PIN enrollment composition is keyed to the session.
+A single PIN verification may drain across a stop; stale success cannot
+reopen finance, and a real wrong PIN still consumes an attempt so that
+backgrounding cannot evade throttling. Expired throttle cleanup is atomic
+with concurrent failure edits. No new credential persistence, authority
+bypass, API or financial mutation.
+
+Added Compose regressions for replacement/exit and duplicate results,
+biometric error fallback, and fresh PIN/busy interaction; JVM challenge
+and gate regressions and an instrumented concurrent throttle regression.
+Partial exact-blob checkout allows local tracking and source checks, not
+Kotlin execution. Fresh exact-head six-gate CI required. Physical S24
+biometric cancellation and retry, secure background/unlock continuity
+and process-death behavior are not inferred from hosted tests. No release
+or production changes.

@@ -7,10 +7,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.fragment.app.FragmentActivity
 import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.AuthFactor
@@ -125,6 +128,104 @@ class AuthShellTest {
     }
 
     @Test
+    fun lateBiometricResultCannotAuthenticateReplacementChallengeOrExit() {
+        val gateway = DeferredBiometricGateway()
+        val locked = AuthShellUiState.Locked(
+            aal2Session(), false, PinAttemptStatus(true, 5), challengeId = 1L,
+        )
+        var currentState by mutableStateOf<AuthShellUiState>(locked)
+        var successes = 0
+        var fallbacks = 0
+        composeRule.setContent {
+            AuthShellTestContent(
+                state = currentState, biometricGateway = gateway,
+                onBiometricSuccess = { successes++ },
+                onPinFallbackRequested = { fallbacks++ },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(1, gateway.callbacks.size)
+            currentState = locked.copy(challengeId = 2L)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(2, gateway.callbacks.size)
+            gateway.callbacks[0](BiometricResult.Success)
+            gateway.callbacks[0](BiometricResult.PinFallbackRequested)
+            gateway.callbacks[0](BiometricResult.Error(1))
+            assertEquals(0, successes)
+            assertEquals(0, fallbacks)
+            gateway.callbacks[1](BiometricResult.Success)
+            gateway.callbacks[1](BiometricResult.Success)
+            assertEquals(1, successes)
+            currentState = locked.copy(challengeId = 3L)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(3, gateway.callbacks.size)
+            currentState = AuthShellUiState.Login()
+        }
+        composeRule.onNodeWithText("Σύνδεση στο MyFinHub").assertIsDisplayed()
+        composeRule.runOnIdle {
+            gateway.callbacks[2](BiometricResult.Success)
+            assertEquals(1, successes)
+            assertEquals(0, fallbacks)
+            assertEquals(2, gateway.cancelCalls)
+        }
+    }
+
+    @Test
+    fun biometricErrorOffersPinWithoutAutomaticPromptLoop() {
+        val gateway = DeferredBiometricGateway()
+        var currentState by mutableStateOf(
+            AuthShellUiState.Locked(aal2Session(), false, PinAttemptStatus(true, 5), challengeId = 1L),
+        )
+        composeRule.setContent {
+            AuthShellTestContent(
+                state = currentState, biometricGateway = gateway,
+                onPinFallbackRequested = { currentState = currentState.copy(showPin = true) },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { gateway.callbacks.single()(BiometricResult.Error(1)) }
+        composeRule.onNodeWithText("Δεν ολοκληρώθηκαν τα βιομετρικά. Δοκίμασε ξανά ή χρησιμοποίησε το PIN.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("PIN εφαρμογής").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, gateway.callbacks.size) }
+    }
+
+    @Test
+    fun pinDraftIsClearedForReplacementChallengeAndBusyBlocksDuplicateInteraction() {
+        var currentState by mutableStateOf(
+            AuthShellUiState.Locked(aal2Session(), true, PinAttemptStatus(true, 5), challengeId = 1L),
+        )
+        var submitted = 0
+        composeRule.setContent {
+            AuthShellTestContent(
+                state = currentState,
+                biometricGateway = FakeBiometricGateway(BiometricCapability.UNAVAILABLE),
+                onVerifyPin = { pin ->
+                    pin.fill('\u0000')
+                    submitted++
+                    currentState = currentState.copy(pinVerificationBusy = true)
+                },
+            )
+        }
+        composeRule.onNodeWithText("PIN εφαρμογής").performTextInput("1234")
+        composeRule.onNodeWithText("Ξεκλείδωμα με PIN").assertIsEnabled()
+        composeRule.runOnIdle { currentState = currentState.copy(challengeId = 2L) }
+        composeRule.onNodeWithText("Ξεκλείδωμα με PIN").assertIsNotEnabled()
+        composeRule.onNodeWithText("PIN εφαρμογής").performTextInput("4321")
+        composeRule.onNodeWithText("Ξεκλείδωμα με PIN").performClick()
+        composeRule.onNodeWithText("Ξεκλείδωμα με PIN").assertIsNotEnabled()
+        composeRule.onNodeWithText("PIN εφαρμογής").assertIsNotEnabled()
+        composeRule.runOnIdle { assertEquals(1, submitted) }
+        composeRule.runOnIdle { currentState = currentState.copy(pinVerificationBusy = false) }
+        composeRule.onNodeWithText("Ξεκλείδωμα με PIN").assertIsNotEnabled()
+    }
+
+    @Test
     fun logoutTransitionImmediatelyHidesOfflineFinanceContent() {
         var currentState by mutableStateOf<AuthShellUiState>(
             AuthShellUiState.Ready(aal2Session(), offline = true),
@@ -208,6 +309,8 @@ private fun AuthShellTestContent(
     state: AuthShellUiState,
     biometricGateway: BiometricGateway,
     onPinFallbackRequested: () -> Unit = {},
+    onBiometricSuccess: () -> Unit = {},
+    onVerifyPin: (CharArray) -> Unit = { it.fill('\u0000') },
     readyContent: @Composable () -> Unit = {},
 ) {
     MyFinHubTheme {
@@ -219,8 +322,8 @@ private fun AuthShellTestContent(
                 pin.fill('\u0000')
                 confirmation.fill('\u0000')
             },
-            onVerifyPin = { pin -> pin.fill('\u0000') },
-            onBiometricSuccess = {},
+            onVerifyPin = onVerifyPin,
+            onBiometricSuccess = onBiometricSuccess,
             onPinFallbackRequested = onPinFallbackRequested,
             readyContent = readyContent,
             biometricGateway = biometricGateway,
@@ -240,5 +343,21 @@ private class FakeBiometricGateway(
     override fun authenticate(activity: FragmentActivity, callback: (BiometricResult) -> Unit) {
         authenticateCalls += 1
         callback(result)
+    }
+}
+
+private class DeferredBiometricGateway : BiometricGateway {
+    val callbacks = mutableListOf<(BiometricResult) -> Unit>()
+    var cancelCalls = 0
+        private set
+
+    override fun capability(context: Context) = BiometricCapability.AVAILABLE
+
+    override fun authenticate(activity: FragmentActivity, callback: (BiometricResult) -> Unit) {
+        callbacks += callback
+    }
+
+    override fun cancelAuthentication() {
+        cancelCalls++
     }
 }

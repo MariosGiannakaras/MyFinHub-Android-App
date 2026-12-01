@@ -493,14 +493,24 @@ fun MyFinHubRoot(
                         .background(MaterialTheme.colorScheme.background)
                         .statusBarsPadding(),
                 ) {
+                    // Capture the rendered challenge, never the current VM state
+                    // at the later time when a platform callback arrives.
+                    val localLockChallenge = (authState as? AuthShellUiState.Locked)?.challengeId
                     AuthShellScreen(
                         state = authState,
                         onSignIn = authViewModel::signIn,
                         onSubmitTotp = authViewModel::submitTotp,
                         onEnrollPin = authViewModel::enrollPin,
-                        onVerifyPin = authViewModel::verifyPin,
-                        onBiometricSuccess = authViewModel::biometricSucceeded,
-                        onPinFallbackRequested = authViewModel::requestPinFallback,
+                        onVerifyPin = { pin ->
+                            if (localLockChallenge != null) authViewModel.verifyPin(localLockChallenge, pin)
+                            else pin.fill('\u0000')
+                        },
+                        onBiometricSuccess = {
+                            localLockChallenge?.let(authViewModel::biometricSucceeded)
+                        },
+                        onPinFallbackRequested = {
+                            localLockChallenge?.let(authViewModel::requestPinFallback)
+                        },
                         onRetrySharedLock = authViewModel::retrySharedStatus,
                         onVerifySharedPin = authViewModel::verifySharedPin,
                         onRecoverSharedPin = authViewModel::recoverSharedPin,

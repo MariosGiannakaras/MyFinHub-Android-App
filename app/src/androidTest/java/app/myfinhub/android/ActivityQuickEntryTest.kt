@@ -105,8 +105,11 @@ class ActivityQuickEntryTest {
         // Verify the accessible field label and actual accounting-part editor.
         composeRule.onNodeWithText("Συνολικό ποσό")
             .performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Κατανομή ποσού").assertIsDisplayed()
-        composeRule.onNodeWithText("Ποσό μέρους 1").assertIsDisplayed()
+        // The focused total opens the IME and shortens the scrollable viewport.
+        // Match a user's scroll to each control rather than requiring multiple
+        // vertically separated fields to be visible simultaneously.
+        composeRule.onNodeWithText("Κατανομή ποσού").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Ποσό μέρους 1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Προσθήκη μέρους")
             .performScrollTo()
             .assertIsDisplayed()
