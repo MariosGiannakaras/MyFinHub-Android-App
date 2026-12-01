@@ -39,11 +39,10 @@ sealed interface CardSecretUiState {
         val pan: String?,
         val expiry: String?,
         val cvv: String?,
-        val cvvSaving: Boolean = false,
         val message: String? = null,
     ) : CardSecretUiState {
         override fun toString(): String =
-            "Revealed(cardId=$cardId, pan=<redacted>, expiry=<redacted>, cvv=<redacted>, cvvSaving=$cvvSaving, message=$message)"
+            "Revealed(cardId=$cardId, pan=<redacted>, expiry=<redacted>, cvv=<redacted>, message=$message)"
     }
 
     data class Failure(
@@ -198,7 +197,8 @@ class CardSecretViewModel internal constructor(
             emitInvalidCardNotice("Άνοιγμα στοιχείων κάρτας")
             return
         }
-        if (currentCardId == normalized && mutableState.value is CardSecretUiState.Revealed) return
+        if (currentCardId == normalized && (mutableState.value is CardSecretUiState.Revealed ||
+                mutableState.value is CardSecretUiState.Loading)) return
         currentCardId = normalized
         loadServerDetails(normalized)
     }
@@ -348,6 +348,7 @@ class CardSecretViewModel internal constructor(
     }
 
     fun reveal() {
+        if (mutableState.value is CardSecretUiState.Loading) return
         val cardId = currentCardId ?: run {
             emitInvalidCardNotice("Προβολή στοιχείων κάρτας")
             return
@@ -355,60 +356,63 @@ class CardSecretViewModel internal constructor(
         loadServerDetails(cardId)
     }
 
-    fun saveServerSecrets(pan: CharArray, expiry: CharArray) {
+    /** One guarded update for the selected card; null means that field was not edited. */
+    fun saveEditedSecrets(cardId: String, pan: CharArray?, expiry: CharArray?, cvv: CharArray?) {
+        val normalizedPan = try { pan?.concatToString()?.let(CardVaultWriteContract::normalizePan) }
+            finally { pan?.fill('\u0000') }
+        val normalizedExpiry = try { expiry?.concatToString()?.let { CardVaultWriteContract.normalizeExpiry(it) } }
+            finally { expiry?.fill('\u0000') }
+        val normalizedCvv = try { cvv?.concatToString()?.let(CardVaultWriteContract::normalizeCvv) }
+            finally { cvv?.fill('\u0000') }
         val session = currentSession
-        val cardId = currentCardId
-        val panCopy = pan.copyOf()
-        val expiryCopy = expiry.copyOf()
-        pan.fill('\u0000')
-        expiry.fill('\u0000')
-
-        val normalizedPan = try { CardVaultWriteContract.normalizePan(panCopy.concatToString()) } finally { panCopy.fill('\u0000') }
-        val normalizedExpiry = try { CardVaultWriteContract.normalizeExpiry(expiryCopy.concatToString()) } finally { expiryCopy.fill('\u0000') }
-
+        val current = mutableState.value as? CardSecretUiState.Revealed
         if (
             session == null || !serverAccessAllowed || session.assuranceLevel != AssuranceLevel.AAL2 ||
-            cardId == null ||
-            (mutableState.value as? CardSecretUiState.Revealed)?.cardId != cardId
+            cardId != currentCardId || current == null || current.cardId != cardId || !CARD_ID_REGEX.matches(cardId)
         ) {
             mutableNotices.tryEmit(
                 UserNotice(
-                    message = "Τα στοιχεία κάρτας δεν αποθηκεύτηκαν επειδή η ασφαλής συνεδρία ή η κάρτα δεν είναι πλέον διαθέσιμη.",
+                    message = "Τα στοιχεία δεν αποθηκεύτηκαν επειδή η ασφαλής συνεδρία ή η κάρτα δεν είναι πλέον διαθέσιμη.",
                     details = "Ενέργεια: Αποθήκευση στοιχείων κάρτας\nΚατηγορία: STALE_CARD_STATE",
                     diagnosticCode = "MFH-APP-STALE_CARD_STATE",
                 ),
             )
             return
         }
-        if (normalizedPan == null || normalizedExpiry == null) {
-            mutableState.value = CardSecretUiState.Failure(
-                cardId = cardId,
-                message = "Ο αριθμός πρέπει να έχει 16 ψηφία και η λήξη να μην έχει περάσει (MM/YY ή MM/YYYY).",
-                retryable = false,
-            )
+        if (pan == null && expiry == null && cvv == null) return
+        if ((pan != null && normalizedPan == null) ||
+            (expiry != null && normalizedExpiry == null) ||
+            (cvv != null && normalizedCvv == null)
+        ) {
+            mutableState.value = current.copy(message = "Έλεγξε τον αριθμό, τη λήξη και το CVV που άλλαξες.")
             return
         }
 
-        val generation = detailRequestGeneration
+        val update = app.myfinhub.android.core.network.CardSecretUpdate(
+            pan = normalizedPan, expiry = normalizedExpiry, cvv = normalizedCvv,
+        )
+        val generation = ++detailRequestGeneration
         mutableState.value = CardSecretUiState.Saving(cardId)
         viewModelScope.launch {
-            val result = safeApiCall {
-                api.saveCardSecrets(
-                    session,
-                    cardId,
-                    app.myfinhub.android.core.network.CardSecretUpdate(
-                        pan = normalizedPan,
-                        expiry = normalizedExpiry,
-                    ),
-                )
-            }
+            if (!stillCurrent(session, cardId) || generation != detailRequestGeneration) return@launch
+            val result = safeApiCall { api.saveCardSecrets(session, cardId, update) }
             if (!stillCurrent(session, cardId) ||
                 generation != detailRequestGeneration ||
                 mutableState.value !is CardSecretUiState.Saving
             ) return@launch
             when (result) {
-                is ApiResult.Success -> loadServerDetails(cardId, "Ο αριθμός και η λήξη συγχρονίστηκαν στο ασφαλές card vault.")
-                is ApiResult.Failure -> handleServerFailure(cardId, result, "Τα στοιχεία κάρτας δεν αποθηκεύτηκαν στο ασφαλές card vault.")
+                is ApiResult.Success -> {
+                    // Only delete a legacy store when the corresponding complete values
+                    // were confirmed written. The subsequent read handles other migration.
+                    if (normalizedPan != null && normalizedExpiry != null) {
+                        runCatching { cardDetailsVault.delete(cardId) }
+                    }
+                    if (!stillCurrent(session, cardId) || generation != detailRequestGeneration) return@launch
+                    if (normalizedCvv != null) runCatching { cvvVault.delete(cardId) }
+                    if (!stillCurrent(session, cardId) || generation != detailRequestGeneration) return@launch
+                    loadServerDetails(cardId, "Οι αλλαγές συγχρονίστηκαν στο ασφαλές card vault.")
+                }
+                is ApiResult.Failure -> handleServerFailure(cardId, result, "Δεν επιβεβαιώθηκε η αποθήκευση των στοιχείων κάρτας. Έλεγξε ξανά τα ασφαλή στοιχεία πριν επαναλάβεις την αλλαγή.")
             }
         }
     }
@@ -477,73 +481,6 @@ class CardSecretViewModel internal constructor(
                             diagnosticCode = "MFH-CARD-SECRET-SAVE-${result.kind}",
                         ),
                     )
-                }
-            }
-        }
-    }
-
-    fun saveCvv(cvv: CharArray) {
-        val session = currentSession
-        val cardId = currentCardId
-        val current = mutableState.value as? CardSecretUiState.Revealed
-        if (current?.cvvSaving == true) {
-            cvv.fill('\u0000')
-            return
-        }
-        if (session == null || !serverAccessAllowed || session.assuranceLevel != AssuranceLevel.AAL2 ||
-            cardId == null || current?.cardId != cardId
-        ) {
-            cvv.fill('\u0000')
-            mutableNotices.tryEmit(
-                UserNotice(
-                    message = "Το CVV δεν αποθηκεύτηκε επειδή η κάρτα δεν είναι πλέον ανοιχτή.",
-                    details = "Ενέργεια: Αποθήκευση CVV\nΚατηγορία: STALE_CARD_STATE",
-                    diagnosticCode = "MFH-APP-STALE_CARD_STATE",
-                ),
-            )
-            return
-        }
-
-        val copy = cvv.copyOf()
-        cvv.fill('\u0000')
-        if (copy.size != 3 || copy.any { it !in '0'..'9' }) {
-            copy.fill('\u0000')
-            mutableState.value = current.copy(message = "Το CVV πρέπει να έχει ακριβώς 3 αριθμητικά ψηφία.")
-            return
-        }
-
-        val normalized = try { copy.concatToString() } finally { copy.fill('\u0000') }
-        val generation = detailRequestGeneration
-        mutableState.value = current.copy(cvvSaving = true, message = null)
-        viewModelScope.launch {
-            val result = safeApiCall {
-                api.saveCardSecrets(
-                    session,
-                    cardId,
-                    app.myfinhub.android.core.network.CardSecretUpdate(cvv = normalized),
-                )
-            }
-            if (!stillCurrent(session, cardId) ||
-                generation != detailRequestGeneration ||
-                (mutableState.value as? CardSecretUiState.Revealed)?.cvvSaving != true
-            ) return@launch
-            when (result) {
-                is ApiResult.Success -> {
-                    // A CVV-only write cannot prove that legacy PAN/expiry were
-                    // migrated. Keep that encrypted pair until a separate
-                    // successful PAN+expiry migration or complete server read.
-                    runCatching { cvvVault.delete(cardId) }
-                    val latest = mutableState.value as? CardSecretUiState.Revealed ?: return@launch
-                    mutableState.value = latest.copy(
-                        cvv = normalized,
-                        cvvSaving = false,
-                        message = "Το CVV συγχρονίστηκε στο ασφαλές card vault.",
-                    )
-                }
-                is ApiResult.Failure -> {
-                    val latest = mutableState.value as? CardSecretUiState.Revealed
-                    if (latest != null) mutableState.value = latest.copy(cvvSaving = false)
-                    handleServerFailure(cardId, result, "Το CVV δεν αποθηκεύτηκε στο ασφαλές card vault.")
                 }
             }
         }

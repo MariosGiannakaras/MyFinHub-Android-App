@@ -1,6 +1,8 @@
 package app.myfinhub.android.feature.quickentry
 
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -131,7 +133,9 @@ class CreditStatementSelectorComposeTest {
             QuickEntryStatementOption("duplicate", "other-card", "Δεύτερη διπλή", 40.0),
             QuickEntryStatementOption("unique", "card-credit", "Ασφαλής κατάσταση", 35.0),
         )
+        lateinit var focusManager: FocusManager
         rule.setContent {
+            focusManager = LocalFocusManager.current
             MyFinHubTheme {
                 ProductionQuickEntryScreen(
                     state = QuickEntryUiState(
@@ -143,9 +147,10 @@ class CreditStatementSelectorComposeTest {
                 )
             }
         }
-        rule.onNodeWithText("Δήλωση πιστωτικής (προαιρετικά)").fetchSemanticsNode()
-        rule.onNodeWithText("Χωρίς σύνδεση με δήλωση").performScrollTo().performClick()
-        rule.onNodeWithText("Ασφαλής κατάσταση").performClick()
+        rule.waitForIdle()
+        rule.runOnIdle { focusManager.clearFocus(force = true) }
+        openUnlinkedStatementPicker()
+        selectStatementOption("Ασφαλής κατάσταση")
         rule.runOnIdle {
             assertTrue(action is QuickEntryAction.StatementChanged)
             assertEquals("unique", (action as QuickEntryAction.StatementChanged).id)
@@ -184,7 +189,9 @@ class CreditStatementSelectorComposeTest {
         assertEquals(listOf("safe"), projected.creditStatements.map { it.id })
         assertEquals("", projected.statementId)
         var selected: QuickEntryAction? = null
+        lateinit var focusManager: FocusManager
         rule.setContent {
+            focusManager = LocalFocusManager.current
             MyFinHubTheme {
                 ProductionQuickEntryScreen(
                     state = projected,
@@ -193,12 +200,33 @@ class CreditStatementSelectorComposeTest {
                 )
             }
         }
-        rule.onNodeWithText("Χωρίς σύνδεση με δήλωση").performScrollTo().performClick()
-        rule.onNodeWithText(projected.creditStatements.single().label).performClick()
+        rule.waitForIdle()
+        rule.runOnIdle { focusManager.clearFocus(force = true) }
+        openUnlinkedStatementPicker()
+        selectStatementOption(projected.creditStatements.single().label)
         rule.runOnIdle {
             assertTrue(selected is QuickEntryAction.StatementChanged)
             assertEquals("safe", (selected as QuickEntryAction.StatementChanged).id)
         }
+    }
+
+    private fun openUnlinkedStatementPicker() {
+        rule.waitForIdle()
+        rule.onNode(
+            hasContentDescription("Δήλωση πιστωτικής (προαιρετικά): Χωρίς σύνδεση με δήλωση. Αλλαγή επιλογής") and hasClickAction(),
+        ).performScrollTo().performClick()
+        rule.waitUntil(timeoutMillis = 5_000) {
+            rule.onAllNodes(hasTestTag("quick_entry_choice_search")).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun selectStatementOption(label: String) {
+        val option = hasText(label) and hasClickAction()
+        rule.waitUntil(timeoutMillis = 5_000) {
+            rule.onAllNodes(option).fetchSemanticsNodes().size == 1
+        }
+        // The two-row real sheet must still contain the unique payable option.
+        rule.onNode(option).performClick()
     }
 
 }

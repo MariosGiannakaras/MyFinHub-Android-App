@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
+- [ ] Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
 - [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
+Next: Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
 
 
 ## Active Web parity progress
@@ -82,10 +82,10 @@ Next: Validate #598 exact-head six CI gates, integrate only if green and no bloc
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, no open PR, branch android/device-session-revocation-20261201
-Current W6.4: 2026-12-01 #598 source checkpoint: restore existing revoke callback from MyFinHubAppContent Settings route through MobileDeviceSettingsScreen; other-device-only confirmed action, stale confirmation cleared on authority/registry/busy changes; shared strict unique UUID/current guard at VM and legacy UI, no backend changes. Actual production navigation Compose regression authored. Gradle wrapper download unavailable (network unreachable); Kotlin/hosted six gates pending; not integrated yet. No production device revoked.
+Issue #155, PR #601, branch android/unified-card-vault-editor-20261202
+Current W6.4: 2026-12-02 #601 first exact head e5ca2291e7892f58c0d29036f296f2c539af8206: Android CI #46763236190 and Project Tracking #46763236288 PASS. UI Quality #46763249185 screenshot rendered 117, 12 expected card-detail/editor comparisons failed and 105 passed. Official artifact 15546809681 SHA-256 b837f1303223b33ea529b4d8e000cf8b02f003c3f87920d608a7309b1f598254 ZIP CRC PASS; personally inspected all 12 actual 1082×2402 light/dark/large-font variants; protected editing, masked PAN/CVV, unchanged disabled save and explicit load/offline/failure states visually coherent. Replaced only those 12 exact official goldens. Emulator shard 0 failed prebuild on Maven Central HTTP 429; shard 1 completed 241 tests with two failures: stale TopLevelParityTest text and existing statement picker nested-text tap while amount IME active. Updated navigation assertion to new secure edit route and no unauthorized edit/copy controls; both vulnerable statement tests now clear focus, target actual accessible clickable selector, wait for real sheet and unique payable row, preserve collision and dispatched-ID assertions. No runtime change or test suppression. Final exact-head CI pending.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Validate #598 exact-head six CI gates, integrate only if green and no blocking reviews. Then handle #146 end-to-end bank SMS functional and modal UX repair plus #345 safe unified unlock; retain #27 permanent and release/physical acceptance #594.
+Next Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|

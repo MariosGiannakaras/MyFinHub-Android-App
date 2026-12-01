@@ -64,12 +64,13 @@ class TopLevelParityTest {
         composeRule.onNodeWithText("Αφαίρεση από το MyFinHub").assertDoesNotExist()
         composeRule.onNodeWithTag("card_secure_details")
             .assertIsDisplayed().performClick()
-        composeRule.onNodeWithText(
-            "Ο αριθμός, η λήξη και το CVV αποθηκεύονται κρυπτογραφημένα στον κοινό ασφαλή χώρο καρτών και συγχρονίζονται στις εγκεκριμένες εφαρμογές.",
-        ).assertIsDisplayed()
-        assertTrue(runCatching {
-            composeRule.onNodeWithText("Αποκάλυψη στοιχείων").fetchSemanticsNode()
-        }.isFailure)
+        composeRule.onNodeWithText("Επεξεργασία στοιχείων κάρτας").assertIsDisplayed()
+        composeRule.onNodeWithText("Φόρτωση για επεξεργασία").assertIsDisplayed()
+        // The debug host has no authorized vault: never render the edit fields
+        // or a second copy of the wallet values before an authenticated read.
+        composeRule.onNodeWithTag("card_secure_pan_editor").assertDoesNotExist()
+        composeRule.onNodeWithTag("card_secure_cvv_editor").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Αντιγραφή αριθμού").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Πίσω").performClick()
         composeRule.onNodeWithTag("card_secure_details").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Πίσω").performClick()

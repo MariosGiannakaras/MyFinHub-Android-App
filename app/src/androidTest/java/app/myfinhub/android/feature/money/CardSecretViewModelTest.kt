@@ -278,7 +278,7 @@ class CardSecretViewModelTest {
         vm.openCard("card-1")
         val prematurePan = "4000000000000002".toCharArray()
         val prematureExpiry = "09/31".toCharArray()
-        vm.saveServerSecrets(prematurePan, prematureExpiry)
+        vm.saveEditedSecrets("card-1", prematurePan, prematureExpiry, null)
         assertTrue(prematurePan.all { it == '\u0000' })
         assertTrue(prematureExpiry.all { it == '\u0000' })
         assertEquals(0, api.serverSecretWriteCalls)
@@ -287,7 +287,7 @@ class CardSecretViewModelTest {
         vm.attachSession(session.copy(assuranceLevel = AssuranceLevel.AAL1))
         val revokedPan = "4000000000000002".toCharArray()
         val revokedExpiry = "09/31".toCharArray()
-        vm.saveServerSecrets(revokedPan, revokedExpiry)
+        vm.saveEditedSecrets("card-1", revokedPan, revokedExpiry, null)
         assertTrue(revokedPan.all { it == '\u0000' })
         assertTrue(revokedExpiry.all { it == '\u0000' })
         assertEquals(0, api.serverSecretWriteCalls)
@@ -316,7 +316,7 @@ class CardSecretViewModelTest {
 
         val pan = "5555444433331111".toCharArray()
         val expiry = "09/31".toCharArray()
-        viewModel.saveServerSecrets(pan, expiry)
+        viewModel.saveEditedSecrets("card-1", pan, expiry, null)
 
         assertTrue(pan.all { it == '\u0000' })
         assertTrue(expiry.all { it == '\u0000' })
@@ -324,6 +324,66 @@ class CardSecretViewModelTest {
         assertEquals("5555444433331111", api.lastUpdate?.pan)
         assertEquals("09/31", api.lastUpdate?.expiry)
         assertNull(api.lastUpdate?.cvv)
+    }
+
+    @Test
+    fun unifiedEditWritesAllThreeExactlyOnceRejectsStaleCardAndDuplicateSubmission() = runBlocking {
+        val api = FakeCardApi().also { it.writeDelayMillis = 200 }
+        val vm = CardSecretViewModel(application, api, FakeCvvVault(), FakeCardDetailsVault())
+        vm.attachSession(session)
+        vm.openCard("card-1")
+        waitUntil { vm.state.value is CardSecretUiState.Revealed }
+
+        val stale = "789".toCharArray()
+        vm.saveEditedSecrets("other-card", null, null, stale)
+        assertTrue(stale.all { it == '\u0000' })
+        assertEquals(0, api.serverSecretWriteCalls)
+
+        val pan = "4000000000000002".toCharArray()
+        val expiry = "10/2031".toCharArray()
+        val cvv = "987".toCharArray()
+        vm.saveEditedSecrets("card-1", pan, expiry, cvv)
+        assertTrue(pan.all { it == '\u0000' })
+        assertTrue(expiry.all { it == '\u0000' })
+        assertTrue(cvv.all { it == '\u0000' })
+        assertTrue(vm.state.value is CardSecretUiState.Saving)
+        val duplicate = "777".toCharArray()
+        vm.saveEditedSecrets("card-1", null, null, duplicate)
+        assertTrue(duplicate.all { it == '\u0000' })
+        vm.reveal()
+        vm.openCard("card-1")
+        waitUntil { vm.state.value is CardSecretUiState.Revealed }
+        assertEquals(1, api.serverSecretWriteCalls)
+        assertEquals("4000000000000002", api.lastUpdate?.pan)
+        assertEquals("10/31", api.lastUpdate?.expiry)
+        assertEquals("987", api.lastUpdate?.cvv)
+        val saved = vm.state.value as CardSecretUiState.Revealed
+        assertEquals("4000000000000002", saved.pan)
+        assertEquals("10/31", saved.expiry)
+        assertEquals("987", saved.cvv)
+    }
+
+    @Test
+    fun failedUnifiedEditRequiresFreshReadAndDoesNotPublishDraftValues() = runBlocking {
+        val api = FakeCardApi()
+        val vm = CardSecretViewModel(application, api, FakeCvvVault(), FakeCardDetailsVault())
+        vm.attachSession(session)
+        vm.openCard("card-1")
+        waitUntil { vm.state.value is CardSecretUiState.Revealed }
+        api.serverWriteFailure = ApiResult.Failure(ApiFailureKind.SERVER, retryable = true)
+        val cvv = "987".toCharArray()
+        vm.saveEditedSecrets("card-1", null, null, cvv)
+        assertTrue(cvv.all { it == '\u0000' })
+        waitUntil { vm.state.value is CardSecretUiState.Failure }
+        assertEquals(1, api.serverSecretWriteCalls)
+        val failure = vm.state.value as CardSecretUiState.Failure
+        assertTrue(failure.retryable)
+        assertFalse(failure.message.contains("987"))
+        api.serverWriteFailure = null
+        vm.reveal()
+        waitUntil { vm.state.value is CardSecretUiState.Revealed }
+        assertEquals("321", (vm.state.value as CardSecretUiState.Revealed).cvv)
+        assertEquals(1, api.serverSecretWriteCalls)
     }
 
     @Test
@@ -377,11 +437,11 @@ class CardSecretViewModelTest {
         waitUntil { vm.state.value is CardSecretUiState.Revealed }
         val pan15 = "123456789012345".toCharArray()
         val expiry = "12/30".toCharArray()
-        vm.saveServerSecrets(pan15, expiry)
+        vm.saveEditedSecrets("card-1", pan15, expiry, null)
         assertTrue(pan15.all { it == '\u0000' })
         assertTrue(expiry.all { it == '\u0000' })
         assertEquals(0, api.serverSecretWriteCalls)
-        assertTrue(vm.state.value is CardSecretUiState.Failure)
+        assertTrue(vm.state.value is CardSecretUiState.Revealed)
     }
 
     @Test
@@ -392,11 +452,11 @@ class CardSecretViewModelTest {
         vm.openCard("card-1")
         waitUntil { vm.state.value is CardSecretUiState.Revealed }
         val fourDigits = "1234".toCharArray()
-        vm.saveCvv(fourDigits)
+        vm.saveEditedSecrets("card-1", null, null, fourDigits)
         assertTrue(fourDigits.all { it == '\u0000' })
         assertEquals(0, api.serverSecretWriteCalls)
         val threeDigits = "987".toCharArray()
-        vm.saveCvv(threeDigits)
+        vm.saveEditedSecrets("card-1", null, null, threeDigits)
         assertTrue(threeDigits.all { it == '\u0000' })
         waitUntil { api.serverSecretWriteCalls == 1 }
         assertEquals("987", api.lastUpdate?.cvv)
@@ -421,12 +481,11 @@ class CardSecretViewModelTest {
         assertEquals(0, api.serverSecretWriteCalls)
 
         val newCvv = "987".toCharArray()
-        vm.saveCvv(newCvv)
+        vm.saveEditedSecrets("card-1", null, null, newCvv)
         assertTrue(newCvv.all { it == '\u0000' })
         waitUntil {
             api.serverSecretWriteCalls == 1 &&
-                (vm.state.value as? CardSecretUiState.Revealed)?.cvv == "987" &&
-                (vm.state.value as? CardSecretUiState.Revealed)?.cvvSaving == false
+                (vm.state.value as? CardSecretUiState.Revealed)?.cvv == "987"
         }
         assertNull(api.lastUpdate?.pan)
         assertNull(api.lastUpdate?.expiry)
@@ -978,6 +1037,7 @@ private class FakeCardApi(
     var writeDelayMillis: Long = 0
     var committedDeleteDelayMillis: Long = 0
     var serverReadFailure: ApiResult.Failure? = null
+    var serverWriteFailure: ApiResult.Failure? = null
     var serverSecretReadCalls: Int = 0
         private set
     var serverSecretWriteCalls: Int = 0
@@ -1017,6 +1077,7 @@ private class FakeCardApi(
     ): ApiResult<CardSecretWriteReceipt> {
         serverSecretWriteCalls += 1
         if (writeDelayMillis > 0) delay(writeDelayMillis)
+        serverWriteFailure?.let { return it }
         lastUpdate = update
         val current = serverSecrets
         serverSecrets = CardSecrets(

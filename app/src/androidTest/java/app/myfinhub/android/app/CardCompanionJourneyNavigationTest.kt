@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -166,6 +167,41 @@ class CardCompanionJourneyNavigationTest {
         compose.onNodeWithTag("credit_card_ambiguous_roster").assertIsDisplayed()
     }
 
+    @Test fun cardDetailOpensUnifiedEditorAndDispatchesOneSelectedCardUpdate() {
+        val credit = syntheticMoneyCards().last().copy(id = "credit", canonicalKind = "credit")
+        var savedId: String? = null
+        var sent: List<String?>? = null
+        var writes = 0
+        compose.setContent {
+            MyFinHubTheme {
+                MyFinHubAppContent(
+                    homeState = syntheticHomeUiState(),
+                    onHomeAction = {},
+                    moneyState = MoneyUiState(cards = listOf(credit)),
+                    cardSecretState = CardSecretUiState.Revealed("credit", "4242424242421881", "06/31", "731"),
+                    onSaveEditedCardSecrets = { id, pan, expiry, cvv ->
+                        writes++
+                        savedId = id
+                        sent = listOf(pan?.concatToString(), expiry?.concatToString(), cvv?.concatToString())
+                        pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
+                    },
+                )
+            }
+        }
+        compose.onNodeWithText("Κάρτες").performClick()
+        compose.onNodeWithTag("credit_card_credit").performClick()
+        compose.onNodeWithTag("card_secure_details").performScrollTo().performClick()
+        compose.onNodeWithTag("card_secure_pan_editor").assertExists()
+        compose.onNodeWithTag("card_secure_expiry_editor").assertExists()
+        compose.onNodeWithTag("card_secure_cvv_editor").performScrollTo().performTextReplacement("987")
+        compose.onNodeWithTag("card_secure_save").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(1, writes)
+            assertEquals("credit", savedId)
+            assertEquals(listOf(null, null, "987"), sent)
+        }
+    }
+
     @Test fun aMissingCardCannotRenderPreviousRevealedPanOrCallVaultActions() {
         var reveals = 0
         var writes = 0
@@ -177,8 +213,7 @@ class CardCompanionJourneyNavigationTest {
                     card = null,
                     secretState = CardSecretUiState.Revealed("credit", pan, "06/31", "731"),
                     onReveal = { reveals++ },
-                    onSaveServerSecrets = { _, _ -> writes++ },
-                    onSaveCvv = { writes++ },
+                    onSaveEditedSecrets = { _, _, _, _ -> writes++ },
                     onBack = {},
                 )
             }
@@ -186,7 +221,7 @@ class CardCompanionJourneyNavigationTest {
         compose.onNodeWithTag("card_secure_identity_unavailable").assertIsDisplayed()
         compose.onNodeWithText(pan, substring = true).assertDoesNotExist()
         compose.onNodeWithTag("card_secure_pan_editor").assertDoesNotExist()
-        compose.onNodeWithText("Συγχρονισμός CVV").assertDoesNotExist()
+        compose.onNodeWithTag("card_secure_save").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(0, reveals)
             assertEquals(0, writes)

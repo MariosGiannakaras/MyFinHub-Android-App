@@ -181,8 +181,9 @@ internal fun MyFinHubAppContent(
     onCardDetailClosed: (String) -> Unit = {},
     onRevealCardSecrets: () -> Unit = {},
     onHideCardSecrets: () -> Unit = {},
-    onSaveServerCardSecrets: (CharArray, CharArray) -> Unit = { pan, expiry -> pan.fill('\u0000'); expiry.fill('\u0000') },
-    onSaveCvv: (CharArray) -> Unit = { value -> value.fill('\u0000') },
+    onSaveEditedCardSecrets: (String, CharArray?, CharArray?, CharArray?) -> Unit = { _, pan, expiry, cvv ->
+        pan?.fill('\u0000'); expiry?.fill('\u0000'); cvv?.fill('\u0000')
+    },
     onSaveCardDetails: (String, CharArray, CharArray, CharArray) -> Unit = { _, pan, expiry, cvv ->
         pan.fill('\u0000'); expiry.fill('\u0000'); cvv.fill('\u0000')
     },
@@ -884,18 +885,16 @@ internal fun MyFinHubAppContent(
                                 onRevealCardSecrets()
                             }
                         },
-                        onSaveServerSecrets = { pan, expiry ->
-                            if (moneyState.uniqueActiveCardForRoute(route.cardId) != null) {
-                                onSaveServerCardSecrets(pan, expiry)
+                        onSaveEditedSecrets = { id, pan, expiry, cvv ->
+                            if (id == route.cardId && cardSecretAccessAllowed &&
+                                moneyState.uniqueActiveCardForRoute(id) != null
+                            ) {
+                                onSaveEditedCardSecrets(id, pan, expiry, cvv)
                             } else {
-                                pan.fill('\u0000')
-                                expiry.fill('\u0000')
+                                pan?.fill('\u0000')
+                                expiry?.fill('\u0000')
+                                cvv?.fill('\u0000')
                             }
-                        },
-                        onSaveCvv = { cvv ->
-                            if (moneyState.uniqueActiveCardForRoute(route.cardId) != null) {
-                                onSaveCvv(cvv)
-                            } else cvv.fill('\u0000')
                         },
                         onBack = { moneyBackStack.removeLastOrNull() },
                     )
