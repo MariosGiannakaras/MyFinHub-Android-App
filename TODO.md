@@ -5,8 +5,8 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] #580, #576, #584, #586 and #588 integrated into develop. Review #589 IBAN revision/authority/privacy invalidation and truthful reload feedback on android/ux-iban-metadata-guard-20261201. Require six exact-head checks and clean review/stable base.
-- [ ] After #589 integration, complete remaining evidence-based production security/editor lifecycle audit. Do not retain sensitive input or destructive confirmations across revoked authority; do not broaden into inaccessible legacy editors.
+- [ ] #590 merged into develop with exact tested tree. Review #591 local lock challenge identity, credential clearing, prompt cancellation and single-flight PIN/throttle behavior on android/ux-local-lock-challenge-20261201. Require all six exact-head checks, stable base and clean review.
+- [ ] After #591 integration, close any remaining evidence-based production security/editor lifecycle gaps; do not broaden into inaccessible legacy editors or retain sensitive input or destructive confirmations.
 - [ ] Owner physical rc28 SMS normally closed/reopen, permission/delivery diagnostics and separately consented recovery; rc27 SMS failed and no rc28 physical acceptance inferred. The #569–#575 integrated corrections and final reviewed-handoff correction need an explicitly authorized updated artifact for final owner acceptance. Exercise receipt/SMS dialogs, physical camera/gallery/QR, TalkBack, S24 API37, upgrade/queue continuity and Play Protect. Preserve release gates. No stable promotion, production finance test writes, global PIN activation or bypass.
 
 ## Completed foundations
@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: #588 merged develop exact tested tree after external Maven retry (six checks). Review #589 branch android/ux-iban-metadata-guard-20261201: exact IBAN metadata revision/authority/privacy checks, secure transient dialogs, honest failure/reload feedback. Require all six exact-head gates, stable base and clean review before merge. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass; no process-death guarantee.
+Next: #590 merged develop exact tested tree (six checks). Review #591 branch android/ux-local-lock-challenge-20261201: revocation of stale authentication results, single-flight PIN and truthful feedback. Require all six exact-head hosted gates, stable base and clean review before merge. Physical rc29 S24 data/PIN/biometrics/queue continuity, normal SMS delivery and consented recovery, receipt/camera/gallery/QR, TalkBack and Play Protect remain separate unverified observations. No stable promotion, production writes, global PIN activation or bypass; no process-death guarantee.
 
 
 ## Active Web parity progress

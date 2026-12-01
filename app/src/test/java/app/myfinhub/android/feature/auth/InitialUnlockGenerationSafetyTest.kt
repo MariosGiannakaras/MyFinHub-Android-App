@@ -4,6 +4,8 @@ import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.AuthSession
 import app.myfinhub.android.core.security.PinAttemptStatus
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +33,41 @@ class InitialUnlockGenerationSafetyTest {
         )), 7L, 7L))
         assertFalse(mayResumeLockedAuth(session, AuthShellUiState.Loading, 7L, 7L))
         assertFalse(mayResumeLockedAuth(session, AuthShellUiState.Login(), 7L, 7L))
+    }
+
+    @Test fun promptCallbackMustMatchExactForegroundLockChallenge() {
+        val first = locked.copy(challengeId = 4L)
+        val next = first.copy(challengeId = 5L)
+        assertSame(first, currentLocalLockChallenge(first, 4L, true))
+        assertNull(currentLocalLockChallenge(first, 4L, false))
+        assertNull(currentLocalLockChallenge(next, 4L, true))
+        assertSame(next, currentLocalLockChallenge(next, 5L, true))
+        assertNull(currentLocalLockChallenge(next.copy(
+            session = session.copy(userId = "different-owner"), challengeId = 6L,
+        ), 5L, true))
+        assertNull(currentLocalLockChallenge(AuthShellUiState.Loading, 4L, true))
+        assertNull(currentLocalLockChallenge(AuthShellUiState.Login(), 4L, true))
+        assertNull(currentLocalLockChallenge(AuthShellUiState.Ready(session), 4L, true))
+    }
+
+    @Test fun singleFlightGateRejectsRepeatAndLateCompletionAndAllowsFreshAttempt() {
+        val gate = LocalUnlockAttemptGate()
+        val first = requireNotNull(gate.begin())
+        assertTrue(gate.isBusy)
+        assertNull(gate.begin())
+        assertFalse(gate.finish(Any()))
+        assertTrue(gate.isBusy)
+        assertTrue(gate.finish(first))
+        assertFalse(gate.isBusy)
+        val second = requireNotNull(gate.begin())
+        assertFalse(gate.finish(first))
+        assertTrue(gate.invalidate())
+        assertFalse(gate.invalidate())
+        val third = requireNotNull(gate.begin())
+        assertFalse(gate.finish(second))
+        assertTrue(gate.isBusy)
+        assertTrue(gate.finish(third))
+        assertFalse(gate.isBusy)
     }
 
     @Test fun delayedInitialUnlockCannotPublishAfterLogoutOrNewAuthGeneration() {

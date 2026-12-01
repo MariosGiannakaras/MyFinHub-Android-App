@@ -33,6 +33,7 @@ import app.myfinhub.android.core.ui.toUserNotice
 import app.myfinhub.android.core.ui.unexpectedUserNotice
 import app.myfinhub.android.feature.bankalert.BankSmsInboxStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -65,6 +66,9 @@ sealed interface AuthShellUiState {
         val showPin: Boolean,
         val pinStatus: PinAttemptStatus,
         val message: String? = null,
+        // Transient identity; production assigns a new value at every lock.
+        val challengeId: Long = 0L,
+        val pinVerificationBusy: Boolean = false,
     ) : AuthShellUiState
 
     /** Existing local authentication has completed; the server privacy gate has not. */
@@ -133,6 +137,14 @@ internal fun mayResumeLockedAuth(
 ): Boolean = startedEpoch == currentEpoch &&
     (state as? AuthShellUiState.Locked)?.session == expectedSession
 
+/** A callback must belong to the lock challenge that launched it. */
+internal fun currentLocalLockChallenge(
+    state: AuthShellUiState,
+    challengeId: Long,
+    foreground: Boolean,
+): AuthShellUiState.Locked? = (state as? AuthShellUiState.Locked)
+    ?.takeIf { foreground && it.challengeId == challengeId }
+
 /** Loading is the only valid destination of a pending initial server session validation. */
 internal fun mayPublishInitialUnlock(
     state: AuthShellUiState,
@@ -200,6 +212,10 @@ class AuthShellViewModel(
     private var leaseJob: Job? = null
     private var touchJob: Job? = null
     private var authTransitionEpoch = 0L
+    private var nextLocalLockChallenge = 0L
+    // Do not release this gate on ON_STOP: a suspended verifier/throttle edit
+    // must finish before the next challenge can start another PIN verification.
+    private val localPinAttempt = LocalUnlockAttemptGate()
     private var appForeground = true
     private var validatingUnlockSession: AuthSession? = null
 
@@ -472,6 +488,8 @@ class AuthShellViewModel(
             showPin = false,
             // Provisional UI only; PIN verification consults persisted throttle.
             pinStatus = app.myfinhub.android.core.security.PinAttemptStatus(true, 5),
+            challengeId = ++nextLocalLockChallenge,
+            pinVerificationBusy = localPinAttempt.isBusy,
         )
         val epoch = authTransitionEpoch
         viewModelScope.launch {
@@ -483,31 +501,36 @@ class AuthShellViewModel(
         }
     }
 
-    fun requestPinFallback() {
-        val current = mutableState.value as? AuthShellUiState.Locked ?: return
-        publishedAuthState = current.copy(showPin = true, message = null)
+    fun requestPinFallback(challengeId: Long) {
+        val current = currentLocalLockChallenge(mutableState.value, challengeId, appForeground) ?: return
+        if (!localPinAttempt.isBusy) publishedAuthState = current.copy(showPin = true, message = null)
     }
 
-    fun biometricSucceeded() {
-        if (!appForeground) return
-        val current = mutableState.value as? AuthShellUiState.Locked ?: return
+    fun biometricSucceeded(challengeId: Long) {
+        val current = currentLocalLockChallenge(mutableState.value, challengeId, appForeground) ?: return
+        if (localPinAttempt.isBusy) return
         validateUnlockedSession(current.session)
     }
 
-    fun verifyPin(pin: CharArray) {
-        if (!appForeground) {
+    fun verifyPin(challengeId: Long, pin: CharArray) {
+        val current = currentLocalLockChallenge(mutableState.value, challengeId, appForeground)
+        if (current == null) {
             pin.fill('\u0000')
             return
         }
-        val current = mutableState.value as? AuthShellUiState.Locked ?: run {
+        val attempt = localPinAttempt.begin() ?: run {
             pin.fill('\u0000')
             return
         }
         val epoch = authTransitionEpoch
         val pinCopy = pin.copyOf()
         pin.fill('\u0000')
-        viewModelScope.launch {
-            fun stillLocked() = mayResumeLockedAuth(
+        val busyState = current.copy(pinVerificationBusy = true, message = null)
+        publishedAuthState = busyState
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            fun stillLocked() = currentLocalLockChallenge(
+                mutableState.value, challengeId, appForeground,
+            ) != null && mayResumeLockedAuth(
                 current.session, mutableState.value, epoch, authTransitionEpoch,
             )
             try {
@@ -516,7 +539,7 @@ class AuthShellViewModel(
                 val status = pinLimiter.status(now)
                 if (!stillLocked()) return@launch
                 if (!status.allowed) {
-                    publishedAuthState = current.copy(
+                    publishedAuthState = busyState.copy(
                         showPin = true,
                         pinStatus = status,
                         message = lockMessage(status),
@@ -529,10 +552,12 @@ class AuthShellViewModel(
                     pinLimiter.recordSuccess()
                     if (stillLocked()) validateUnlockedSession(current.session)
                 } else {
-                    if (!stillLocked()) return@launch
-                    val next = pinLimiter.recordFailure(now)
+                    // A real wrong-PIN verification counts even if ON_STOP
+                    // invalidated its UI meanwhile. It can never reopen finance
+                    // or reset the penalty; skipping it would permit evasion.
+                    val next = pinLimiter.recordFailure(System.currentTimeMillis())
                     if (stillLocked()) {
-                        publishedAuthState = current.copy(
+                        publishedAuthState = busyState.copy(
                             showPin = true,
                             pinStatus = next,
                             message = if (next.allowed) {
@@ -541,13 +566,20 @@ class AuthShellViewModel(
                                 lockMessage(next)
                             },
                         )
+                    } else {
+                        // This device's penalty is still authoritative for the
+                        // replacement lock, but its old result/message is not.
+                        val replacement = mutableState.value as? AuthShellUiState.Locked
+                        if (replacement?.pinVerificationBusy == true) {
+                            publishedAuthState = replacement.copy(pinStatus = next)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (stillLocked()) {
-                    publishedAuthState = current.copy(showPin = true, message = "Το τοπικό ξεκλείδωμα δεν ολοκληρώθηκε.")
+                    publishedAuthState = busyState.copy(showPin = true, message = "Το τοπικό ξεκλείδωμα δεν ολοκληρώθηκε.")
                     mutableNotices.emit(
                         unexpectedUserNotice(
                             operation = "Έλεγχος τοπικού PIN",
@@ -558,6 +590,13 @@ class AuthShellViewModel(
                 }
             } finally {
                 pinCopy.fill('\u0000')
+                localPinAttempt.finish(attempt)
+                // A new lock may already be visible while the old attempt was
+                // draining. Release its busy indicator, never its authority.
+                val locked = mutableState.value as? AuthShellUiState.Locked
+                if (locked?.pinVerificationBusy == true) {
+                    publishedAuthState = locked.copy(pinVerificationBusy = false)
+                }
             }
         }
     }
@@ -1011,6 +1050,8 @@ class AuthShellViewModel(
         showPin = showPin,
         pinStatus = pinLimiter.status(System.currentTimeMillis()),
         message = message,
+        challengeId = ++nextLocalLockChallenge,
+        pinVerificationBusy = localPinAttempt.isBusy,
     )
 
     private suspend fun reportAuthFailure(failure: AuthResult.Failure, operation: String) {

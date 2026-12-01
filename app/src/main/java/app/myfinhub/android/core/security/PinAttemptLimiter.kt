@@ -5,7 +5,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import kotlinx.coroutines.flow.first
 
 private val Context.pinThrottleDataStore by preferencesDataStore(name = "local_pin_throttle")
 
@@ -38,29 +37,23 @@ class DataStorePinAttemptLimiter(
     }
 
     override suspend fun status(nowMillis: Long): PinAttemptStatus {
-        val preferences = context.pinThrottleDataStore.data.first()
-        val lockedUntil = preferences[LOCKED_UNTIL_KEY] ?: 0L
-        if (lockedUntil > nowMillis) {
-            return PinAttemptStatus(
-                allowed = false,
-                attemptsRemaining = 0,
-                retryAfterMillis = lockedUntil - nowMillis,
-            )
-        }
-
-        if (lockedUntil != 0L) {
-            context.pinThrottleDataStore.edit { prefs ->
-                prefs.remove(LOCKED_UNTIL_KEY)
-                prefs[FAILURE_COUNT_KEY] = 0
+        var current = PinAttemptStatus(false, 0)
+        // Inspect and clear an expired penalty atomically; a concurrent refresh
+        // must never clear failures recorded by an intervening verification.
+        context.pinThrottleDataStore.edit { preferences ->
+            val lockedUntil = preferences[LOCKED_UNTIL_KEY] ?: 0L
+            if (lockedUntil > nowMillis) {
+                current = PinAttemptStatus(false, 0, lockedUntil - nowMillis)
+            } else {
+                if (lockedUntil != 0L) {
+                    preferences.remove(LOCKED_UNTIL_KEY)
+                    preferences[FAILURE_COUNT_KEY] = 0
+                }
+                val failures = preferences[FAILURE_COUNT_KEY] ?: 0
+                current = PinAttemptStatus(true, (maxAttempts - failures).coerceAtLeast(0))
             }
-            return PinAttemptStatus(true, maxAttempts)
         }
-
-        val failures = preferences[FAILURE_COUNT_KEY] ?: 0
-        return PinAttemptStatus(
-            allowed = true,
-            attemptsRemaining = (maxAttempts - failures).coerceAtLeast(0),
-        )
+        return current
     }
 
     override suspend fun recordFailure(nowMillis: Long): PinAttemptStatus {
