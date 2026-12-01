@@ -1,6 +1,8 @@
 package app.myfinhub.android.app
 
 import android.app.Activity
+import app.myfinhub.android.core.network.reviewableAccountIbanRevision
+import app.myfinhub.android.feature.utilities.AmountVisibilityPreference
 import app.myfinhub.android.feature.receipt.ReceiptImportHost
 import android.content.Context
 import androidx.compose.foundation.background
@@ -601,23 +603,25 @@ fun MyFinHubRoot(
                                 onSaveLoanMetadata = financeViewModel::saveLoanMetadata,
                                 onSaveSavingsGoal = financeViewModel::saveSavingsGoal,
                                 onDeleteSavingsGoal = financeViewModel::deleteSavingsGoal,
-                                onSaveAccountIban = { id, rawIban ->
+                                onSaveAccountIban = { id, rawIban, reviewedRevision ->
                                     val sessionReady = authViewModel.currentSharedReady()
                                     val ready = financeViewModel.state.value as? FinanceProductState.Ready
                                     val account = ready?.projection?.moneyState?.accounts?.singleOrNull { it.id == id }
-                                    val eligible = account?.canonicalKind in setOf("bank", "savings")
-                                    if (!accountMetadataSaving && accountMetadataLoaded &&
-                                        metadataSessionKey != null && sessionReady != null &&
-                                        !sessionReady.offline && eligible &&
+                                    val sessionAuthorized = sessionReady != null && !sessionReady.offline &&
                                         metadataSessionKey?.let {
                                             mayPublishRootServerSnapshot(it, sessionReady)
-                                        } == true) {
+                                        } == true
+                                    val currentRevision = reviewableAccountIbanRevision(
+                                        account?.id, account?.canonicalKind, accountMetadata[id],
+                                        accountMetadataLoaded, AmountVisibilityPreference.read(context),
+                                        sessionAuthorized, accountMetadataSaving,
+                                    )
+                                    if (sessionReady != null && currentRevision == reviewedRevision) {
                                         val session = sessionReady.session
-                                        val revision = accountMetadata[id]?.revision ?: 0L
                                         accountMetadataSaving = true
                                         accountMetadataWriteJob = accountMetadataScope.launch {
                                             val response = accountMetadataApi.updateAccountIban(
-                                                session, id, rawIban, revision,
+                                                session, id, rawIban, reviewedRevision,
                                             )
                                             val fresh = authViewModel.currentSharedReady()
                                                 ?: return@launch
@@ -642,12 +646,20 @@ fun MyFinHubRoot(
                                                         if (reload is ApiResult.Success) {
                                                             accountMetadata = reload.value
                                                             accountMetadataLoaded = true
+                                                            snackbarHostState.showSnackbar(
+                                                                "Η αλλαγή δεν επιβεβαιώθηκε. Τα στοιχεία ανανεώθηκαν.")
+                                                        } else {
+                                                            snackbarHostState.showSnackbar(
+                                                                "Η αλλαγή δεν επιβεβαιώθηκε και τα στοιχεία δεν ανανεώθηκαν. Δοκίμασε ξανά μετά την επανασύνδεση.")
                                                         }
-                                                        snackbarHostState.showSnackbar(
-                                                            "Η αλλαγή δεν επιβεβαιώθηκε. Ελέγχθηκαν ξανά τα metadata.")
                                                     }
                                                 }
                                             }
+                                        }
+                                    } else if (sessionAuthorized) {
+                                        accountMetadataScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Τα στοιχεία ή η πρόσβαση άλλαξαν. Άνοιξε ξανά τη φόρμα IBAN.")
                                         }
                                     }
                                 },
@@ -780,7 +792,7 @@ private fun FinanceProductSurface(
     onSaveLoanMetadata: (app.myfinhub.android.feature.money.LoanMetadataEditRequest) -> Unit,
     onSaveSavingsGoal: (String?, String, String, String?) -> Unit,
     onDeleteSavingsGoal: (String) -> Unit,
-    onSaveAccountIban: (String, String?) -> Unit,
+    onSaveAccountIban: (String, String?, Long) -> Unit,
     accountMetadataSaving: Boolean,
     onCardDetailOpened: (String) -> Unit,
     onCardDetailClosed: (String) -> Unit,

@@ -13,6 +13,27 @@ data class AccountMetadataRecord(
         "AccountMetadataRecord(accountId=$accountId, iban=<redacted>, revision=$revision)"
 }
 
+/**
+ * Revision that can be reviewed and submitted for this exact eligible account.
+ * Absence of metadata for an authorized, loaded account is revision zero.
+ * No raw IBAN is retained in an edit key or mutation guard.
+ */
+internal fun reviewableAccountIbanRevision(
+    accountId: String?,
+    canonicalKind: String?,
+    record: AccountMetadataRecord?,
+    metadataLoaded: Boolean,
+    amountsVisible: Boolean,
+    capabilityAvailable: Boolean,
+    saving: Boolean,
+): Long? {
+    if (accountId == null || canonicalKind !in setOf("bank", "savings") ||
+        !metadataLoaded || !amountsVisible || !capabilityAvailable || saving ||
+        (record != null && record.accountId != accountId)
+    ) return null
+    return record?.revision ?: 0L
+}
+
 /** Equivalent to Web normalizeIban and isValidIban; null means no IBAN configured. */
 internal fun normalizeIban(raw: String?): String? =
     raw?.filterNot { ch ->

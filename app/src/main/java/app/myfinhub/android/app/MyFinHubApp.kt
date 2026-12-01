@@ -146,7 +146,7 @@ internal fun MyFinHubAppContent(
     onHomeAction: (HomeAction) -> Unit,
     accountMetadata: Map<String, AccountMetadataRecord> = emptyMap(),
     accountMetadataLoaded: Boolean = false,
-    onSaveAccountIban: ((String, String?) -> Unit)? = null,
+    onSaveAccountIban: ((String, String?, Long) -> Unit)? = null,
     accountMetadataSaving: Boolean = false,
     activityState: ActivityUiState = ActivityUiState(),
     activityHistoricalBalance: ((app.myfinhub.android.feature.activity.ActivityItem) -> Double?)? = null,
@@ -748,13 +748,14 @@ internal fun MyFinHubAppContent(
                         ibanRecord = account?.let { accountMetadata[it.id] },
                         accountMetadataLoaded = accountMetadataLoaded,
                         onSaveAccountIban = onSaveAccountIban?.let { save ->
-                            { id: String, iban: String? ->
-                                // An open edit dialog must not save after a finance refresh
-                                // invalidates the routed account's source identity.
+                            { id: String, iban: String?, reviewedRevision: Long ->
+                                // The root revalidates the live account, visibility, session
+                                // and reviewed revision before accepting the mutation.
                                 if (id == route.accountId &&
                                     moneyProviderState.uniqueAccountForRoute(id) != null &&
-                                    !accountMetadataSaving
-                                ) save(id, iban)
+                                    accountMetadataLoaded && !accountMetadataSaving &&
+                                    (accountMetadata[id]?.revision ?: 0L) == reviewedRevision
+                                ) save(id, iban, reviewedRevision)
                             }
                         },
                         accountMetadataSaving = accountMetadataSaving,
