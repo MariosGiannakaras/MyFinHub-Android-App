@@ -134,7 +134,10 @@ fun MyFinHubRoot(
             when (event) {
                 Lifecycle.Event.ON_START -> authViewModel.onAppForegrounded()
                 Lifecycle.Event.ON_RESUME -> updateViewModel.onAppResumed()
-                Lifecycle.Event.ON_STOP -> authViewModel.onAppBackgrounded()
+                Lifecycle.Event.ON_STOP -> {
+                    authViewModel.onAppBackgrounded()
+                    updateViewModel.clearSession()
+                }
                 else -> Unit
             }
         }
@@ -396,13 +399,23 @@ fun MyFinHubRoot(
         lastSuccessfulSync = if (financeSessionAuthorized) lastSuccessfulSync else null,
         lastDiagnosticCode = lastDiagnosticCode,
     )
+    fun currentUpdateSession() = authViewModel.currentSharedReady()
+        ?.takeUnless { it.offline }?.session
+    fun updateActionAuthorized() = currentUpdateSession()?.let(updateViewModel::matchesSession) == true
     val updateController = UpdateController(
         state = updateState,
-        check = { updateViewModel.checkForUpdates() },
-        download = updateViewModel::downloadAvailableUpdate,
-        install = updateViewModel::installReadyUpdate,
+        check = { if (updateActionAuthorized()) updateViewModel.checkForUpdates() },
+        download = { if (updateActionAuthorized()) updateViewModel.downloadAvailableUpdate() },
+        install = {
+            val authorized = currentUpdateSession()
+            if (authorized != null && updateViewModel.matchesSession(authorized)) {
+                updateViewModel.installReadyUpdate { currentUpdateSession() == authorized }
+            }
+        },
         openInstallPermission = {
-            updateViewModel.installPermissionIntent()?.let { intent -> context.startActivity(intent) }
+            if (updateActionAuthorized()) {
+                updateViewModel.installPermissionIntent()?.let { intent -> context.startActivity(intent) }
+            }
         },
     )
 

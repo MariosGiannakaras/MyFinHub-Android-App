@@ -37,14 +37,19 @@ class PackageInstallerUpdateInstaller(private val context: Context) {
         Uri.parse("package:${context.packageName}"),
     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    fun install(file: File, release: UpdateRelease): UpdateFailureKind? {
+    fun install(
+        file: File,
+        release: UpdateRelease,
+        mayCommit: () -> Boolean = { true },
+    ): UpdateFailureKind? {
+        if (!mayCommit()) return UpdateFailureKind.AUTH_REQUIRED
         if (!canRequestInstalls()) return UpdateFailureKind.INSTALL_PERMISSION_REQUIRED
         val installer = context.packageManager.packageInstaller
         val params = userConfirmedUpdateSessionParams(context.packageName, file.length())
         val sessionId = try {
             installer.createSession(params)
         } catch (_: Exception) {
-            return UpdateFailureKind.INSTALL_BLOCKED
+            return if (!canRequestInstalls()) UpdateFailureKind.INSTALL_PERMISSION_REQUIRED else UpdateFailureKind.INSTALL_FAILED
         }
         return try {
             installer.openSession(sessionId).use { session ->
@@ -63,6 +68,14 @@ class PackageInstallerUpdateInstaller(private val context: Context) {
                     statusIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
+                if (!mayCommit()) {
+                    installer.abandonSession(sessionId)
+                    return UpdateFailureKind.AUTH_REQUIRED
+                }
+                if (!canRequestInstalls()) {
+                    installer.abandonSession(sessionId)
+                    return UpdateFailureKind.INSTALL_PERMISSION_REQUIRED
+                }
                 session.commit(statusPendingIntent.intentSender)
             }
             null

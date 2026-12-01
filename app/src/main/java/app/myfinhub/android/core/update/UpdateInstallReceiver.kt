@@ -19,8 +19,11 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                 }
-                confirmation?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity)
                 UpdateInstallStatusStore.write(context, InstallStatus.PENDING_USER_ACTION, versionCode)
+                val launched = confirmation != null && runCatching {
+                    context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.isSuccess
+                if (!launched) UpdateInstallStatusStore.write(context, InstallStatus.FAILURE, versionCode)
             }
             PackageInstaller.STATUS_SUCCESS ->
                 UpdateInstallStatusStore.write(context, InstallStatus.SUCCESS, versionCode)
@@ -46,7 +49,14 @@ object UpdateInstallStatusStore {
     private const val KEY_STATUS = "status"
     private const val KEY_VERSION = "version"
 
+    @Synchronized
     fun write(context: Context, status: InstallStatus, versionCode: Long) {
+        if (versionCode <= 0L) return
+        val (previous, previousVersion) = read(context)
+        // Every newer release has its own identity. A late callback must not
+        // erase a block recorded for this version or a newer release.
+        if (versionCode < previousVersion ||
+            (versionCode == previousVersion && previous == InstallStatus.BLOCKED)) return
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_STATUS, status.name)
@@ -54,6 +64,7 @@ object UpdateInstallStatusStore {
             .apply()
     }
 
+    @Synchronized
     fun read(context: Context): Pair<InstallStatus, Long> {
         val preferences = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val status = runCatching {
@@ -62,7 +73,13 @@ object UpdateInstallStatusStore {
         return status to preferences.getLong(KEY_VERSION, -1L)
     }
 
-    fun clear(context: Context) {
+    @Synchronized
+    fun clearFailureForVersion(context: Context, versionCode: Long) {
+        if (read(context) == (InstallStatus.FAILURE to versionCode)) clear(context)
+    }
+
+    @Synchronized
+    internal fun clear(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 }
