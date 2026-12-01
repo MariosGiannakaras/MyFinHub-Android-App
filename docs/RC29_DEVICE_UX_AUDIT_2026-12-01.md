@@ -80,3 +80,29 @@ fixture. Fresh exact-head hosted validation is required: previously
 regenerated PNGs are stale after this shared icon/feedback pass; do not
 accept or mirror them. Review fresh official renders, then adopt only
 verified candidates and rerun required gates. No production write or new APK.
+
+## Exact-head visual acceptance checkpoint — PR #580
+
+On source head `dfdffdb15045e8c0c149cc7398e3ba92b4fa6bed`, Project
+Tracking run 46603304655 and Android CI run 46603304640 succeeded.
+UI Quality run 46603304695: both S24 emulator shards and aggregate passed
+(jobs 142489660539, 142489660968, 142495393648); screenshot-regression
+job 142489660914 failed at the comparison with the old references and
+successfully regenerated candidates. Downloaded exact-head artifact
+15465560398 and verified SHA-256
+`bb36cebe142a4900a45b2367ee6623f99585d6943b81c96ad586ca85acbb52df`.
+
+Reviewed all 43 changed/new candidate renders (39 modified, 4 new);
+74 others byte-identical, no removals, total 117. Checked image difference
+bounds and candidate contact sheets for Home graphs/attention and selected
+navigation, Activity edit reason and pending icons, card security section
+placement, savings/legacy retained screens, Quick Entry check/calendar and
+missing-amount footer, receipt chooser and Settings in light/dark/150%
+where provided. Deltas match intended changes; 150% content extending below
+the viewport is intentional scroll content: Quick Entry, Activity, Settings
+and ReceiptImportChoices have vertical scrolling. The receipt preview is
+content-only; production AlertDialog retains explicit Cancel separately.
+No physical interaction/TalkBack acceptance inferred. Adopted only the
+43 reviewed official PNGs, with all public mirrors synchronized from the
+goldens; the final baseline commit requires fresh exact-head CI before
+integration. No release or production finance writes.
