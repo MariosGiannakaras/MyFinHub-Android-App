@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Complete #146 secure inbox/recovery PR exact-head CI and actual light/dark/large-font screenshot review, repair any failures, merge only when all gates pass; then continue #345 unified unlock. #594 remains physical/release gate.
+- [ ] Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
 - [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Complete #146 secure inbox/recovery PR exact-head CI and actual light/dark/large-font screenshot review, repair any failures, merge only when all gates pass; then continue #345 unified unlock. #594 remains physical/release gate.
+Next: Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
 
 
 ## Active Web parity progress
@@ -82,10 +82,10 @@ Next: Complete #146 secure inbox/recovery PR exact-head CI and actual light/dark
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, no open PR, branch android/bank-sms-ux-recovery-20261202
-Current W6.4: 2026-12-02 #146: carried forward source-only prepared commit 966e3ca25bc92bc3f00ace0a3b5654dfe7bc0157 onto latest develop, retaining strict two-layout Piraeus capture with normalized header, explicit owner consent, 48h recovery filter, encrypted pending queue and explicit review/save. Secure screen-like scrollable inbox separates permissions from work, restores inbox on pending review/manual input cancellation, reports blocked/revoked recovery, preserves amount visibility. Added source regressions for normalized layouts/OTP rejection, recovery guard loss, navigation, configuration and light/dark large-font screenshots. Hosted Android compile, screenshot review/goldens and both emulator shards pending; local SDK/compiler unavailable. No production data/backend mutation or new APK.
+Issue #155, PR #602, branch android/bank-sms-ux-recovery-20261202
+Current W6.4: 2026-12-02 #602 exact head c9cf113f64da2b916aa50338711019f345262c27: Android CI #46827532710 and Project Tracking #46827532700 PASS, UI Quality #46827532698 both emulator shards PASS (262 + 242 = 504 tests). Screenshot renderer 119 tests, 116 passed; three expected UI reference failures (changed pending row and two new inbox previews). Official artifact 15578786216 SHA-256 07b3d581b342e31b62b58c97fcd397d293d6f363c6e9fabb7bc09a9786cab75c ZIP CRC PASS; inspected all three actual 1082×2402 images, light/dark 150% font inbox fixed close/manual fallback, pending action, privacy-hidden amounts and scrollable rows. Updated only these three official reference PNGs; final exact-head gates pending. No runtime change or test suppression. Physical S24 capture/recovery and release remain unverified.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Complete #146 secure inbox/recovery PR exact-head CI and actual light/dark/large-font screenshot review, repair any failures, merge only when all gates pass; then continue #345 unified unlock. #594 remains physical/release gate.
+Next Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|
