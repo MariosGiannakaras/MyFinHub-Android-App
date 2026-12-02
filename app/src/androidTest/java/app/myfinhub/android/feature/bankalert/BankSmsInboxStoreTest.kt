@@ -304,7 +304,10 @@ class BankSmsInboxStoreTest {
             assertTrue(reopened.enableRecovery(owner))
             assertEquals(BankSmsAdmission.INACTIVE, reopened.receiveRecovered(owner, recovery, "Piraeus", 105, message))
             val fresh = requireNotNull(reopened.recoveryConsent(owner))
-            assertEquals(0, rows().use { scanBankSmsRows(it, owner, reopened, fresh, 10L, 200L) { false } }.added)
+            val permissionLost = rows().use { scanBankSmsRows(it, owner, reopened, fresh, 10L, 200L) { false } }
+            assertEquals(0, permissionLost.added)
+            assertTrue(permissionLost.accessLost)
+            assertFalse(permissionLost.failed)
             reopened.reconcileOwner(other)
             assertNull(reopened.recoveryConsent(owner))
             assertNull(reopened.broadcastStatus(owner))
@@ -340,6 +343,7 @@ class BankSmsInboxStoreTest {
                 true
             } }
             assertEquals(1, revoked.added)
+            assertTrue(revoked.accessLost)
             assertEquals(1, store.list(owner).size)
         } finally { store.disable(); directory.deleteRecursively() }
     }

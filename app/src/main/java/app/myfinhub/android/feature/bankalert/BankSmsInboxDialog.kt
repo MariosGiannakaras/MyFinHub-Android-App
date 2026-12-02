@@ -10,9 +10,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import app.myfinhub.android.designsystem.MyFinHubIcons
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -69,6 +81,9 @@ internal fun BankSmsInboxDialog(
     var names by remember(owner) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var failed by remember(owner) { mutableStateOf(false) }
     var loaded by remember(owner) { mutableStateOf(false) }
+    var accessError by remember(owner) { mutableStateOf<String?>(null) }
+    var aliasLookupFailed by remember(owner) { mutableStateOf(false) }
+    var configurationExpanded by remember(owner) { mutableStateOf(false) }
     var optedIn by remember(owner) { mutableStateOf(store.enabled(owner)) }
     var smsGranted by remember { mutableStateOf(hasBankSmsPermission(context)) }
     var recoveryOptedIn by remember(owner) { mutableStateOf(store.recoveryConsent(owner) != null) }
@@ -89,7 +104,7 @@ internal fun BankSmsInboxDialog(
         notificationsGranted = bankSmsNotificationsEnabled(context)
         readGranted = hasBankSmsReadPermission(context)
         retry++
-        if (readGranted) onCheckNow()
+        if (readGranted && store.recoveryConsent(owner) != null && mayEdit()) onCheckNow()
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -113,17 +128,20 @@ internal fun BankSmsInboxDialog(
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { rows = emptyList(); failed = true }
         loaded = true
-        names = try { aliases.list(owner).associate { merchantAliasKey(it.bankName) to it.nickname } }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { emptyMap() }
+        names = try {
+            aliases.list(owner).associate { merchantAliasKey(it.bankName) to it.nickname }
+                .also { aliasLookupFailed = false }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { aliasLookupFailed = true; emptyMap() }
     }
     fun requestAccess() {
         if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED) return
+        accessError = null
         scope.launch {
             try {
                 // Consent is explicit and owner-bound; Android permission must also be granted.
                 val enabled = mayEdit() && store.enable(owner)
-                if (!enabled) { failed = true; return@launch }
+                if (!enabled) { accessError = "Δεν αποθηκεύτηκε η συναίνεση λήψης."; return@launch }
                 if (!mayEdit()) return@launch
                 optedIn = true
                 val requested = buildList {
@@ -133,19 +151,20 @@ internal fun BankSmsInboxDialog(
                 if (requested.isNotEmpty()) permissions.launch(requested.toTypedArray())
                 retry++
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { failed = true }
+            catch (_: Exception) { accessError = "Δεν ολοκληρώθηκε η ενεργοποίηση λήψης ή η αίτηση άδειας."; retry++ }
         }
     }
     fun requestRecovery() {
         if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED) return
+        accessError = null
         try {
-            if (!store.enableRecovery(owner)) { failed = true; return }
+            if (!store.enableRecovery(owner)) { accessError = "Δεν αποθηκεύτηκε η συναίνεση ανάκτησης."; return }
             if (!mayEdit()) return
             recoveryOptedIn = true
             if (!hasBankSmsReadPermission(context)) permissions.launch(arrayOf(Manifest.permission.READ_SMS))
             else onCheckNow()
             retry++
-        } catch (_: Exception) { failed = true }
+        } catch (_: Exception) { accessError = "Δεν ολοκληρώθηκε η ενεργοποίηση ανάκτησης ή η αίτηση άδειας."; retry++ }
     }
     fun openSettings(intent: () -> Intent) {
         if (!mayEdit()) return
@@ -157,16 +176,105 @@ internal fun BankSmsInboxDialog(
     val permissionUi = bankSmsPermissionUi(
         optedIn, smsGranted, notificationPermissionGranted, notificationsGranted, recoveryOptedIn, readGranted,
     )
-    AlertDialog(
+    val visibleRows = rows.filterNot { it.id in discardedIds }
+    Dialog(
         onDismissRequest = { if (!discarding) onDismiss() },
-        title = { Text("Εισερχόμενα τραπεζικά SMS") },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Αναγνωρισμένες κινήσεις Πειραιώς, μόνο στη συσκευή. Δεν καταχωρίζονται αυτόματα και δεν αποθηκεύονται τα κείμενα SMS ή τα υπόλοιπα.")
+        properties = DialogProperties(
+            securePolicy = SecureFlagPolicy.SecureOn,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        BankSmsInboxFrame(
+            count = visibleRows.count { it.eventId !in existingEventIds },
+            closingEnabled = !discarding,
+            onClose = onDismiss,
+            onManual = { if (!discarding && mayEdit()) onManual() },
+            manualEnabled = !discarding && mayEdit(),
+        ) {
+            if (BuildConfig.BANK_SMS_CAPTURE_ENABLED) {
+                Text(permissionUi.captureStatus,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("bank_sms_capture_status"))
+            }
+            TextButton(
+                onClick = { configurationExpanded = !configurationExpanded },
+                modifier = Modifier.fillMaxWidth().testTag("bank_sms_configuration_toggle"),
+            ) {
+                Icon(MyFinHubIcons.Settings, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text(if (configurationExpanded) "  Επιστροφή στις εκκρεμότητες" else "  Ρυθμίσεις λήψης και ανάκτησης")
+            }
+            accessError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("bank_sms_access_error"))
+            }
+            if (settingsOpenFailed) Text(
+                "Δεν άνοιξαν οι ρυθμίσεις Android. Δοκίμασε από τις ρυθμίσεις της συσκευής.",
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("bank_sms_settings_error"),
+            )
+            if (!configurationExpanded) {
+                if (BuildConfig.BANK_SMS_CAPTURE_ENABLED) {
+                    if (permissionUi.showCaptureRequest) {
+                        Text("Η λήψη αναγνωρίζει μόνο ειδοποιήσεις Πειραιώς, χωρίς αυτόματη καταχώριση ή αποθήκευση ωμού SMS.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = ::requestAccess, enabled = loaded && !failed && mayEdit(),
+                            modifier = Modifier.fillMaxWidth().testTag("bank_sms_enable")) {
+                            Text(permissionUi.captureRequestLabel)
+                        }
+                    }
+                    if (optedIn && (!recoveryOptedIn || !readGranted)) {
+                        TextButton(onClick = { configurationExpanded = true },
+                            modifier = Modifier.testTag("bank_sms_recovery_setup")) { Text("Ρύθμιση ανάκτησης χαμένων SMS") }
+                    }
+                    if (recoveryOptedIn && readGranted) {
+                            TextButton(onClick = { if (mayEdit()) onCheckNow() }, enabled = !scanning && mayEdit(),
+                                modifier = Modifier.testTag("bank_sms_check_now")) { Text("Έλεγχος τώρα") }
+                            if (scanning) Text("Έλεγχος πρόσφατων SMS…")
+                            else scanResult?.let { result ->
+                                Text(when {
+                                    result.accessLost -> "Ο έλεγχος διακόπηκε: άλλαξε η άδεια ή η συναίνεση ανάκτησης."
+                                    result.failed -> "Δεν ολοκληρώθηκε ο έλεγχος SMS. Δοκίμασε ξανά."
+                                    result.limited -> "Ο έλεγχος έφτασε στο όριο. Έλεγξε τις εκκρεμότητες."
+                                    result.added > 0 -> "Βρέθηκαν ${result.added} νέες εκκρεμείς κινήσεις."
+                                    else -> "Δεν βρέθηκαν νέες αναγνωρισμένες κινήσεις."
+                                }, modifier = Modifier.testTag("bank_sms_scan_result"))
+                                if (result.missingSentTime > 0) Text("Ορισμένα SMS δεν είχαν ασφαλές αναγνωριστικό χρόνου και παραλείφθηκαν.")
+                                if (result.unsupported > 0) Text("Υπήρχαν και μη υποστηριζόμενα μηνύματα, που αγνοήθηκαν.")
+                            }
+                    }
+                }
+                if (!loaded) Text("Φόρτωση εκκρεμοτήτων…", style = MaterialTheme.typography.bodyMedium)
+                if (failed) {
+                    Text("Δεν ήταν δυνατή η πρόσβαση στην τοπική ουρά.", color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { retry++ }) { Text("Δοκίμασε ξανά") }
+                } else if (loaded && visibleRows.isEmpty()) {
+                    Text("Δεν υπάρχουν εκκρεμείς κινήσεις.", style = MaterialTheme.typography.bodyLarge)
+                }
+                if (aliasLookupFailed) {
+                    Text("Δεν φορτώθηκαν τα τοπικά ψευδώνυμα. Εμφανίζονται οι αρχικές ονομασίες.",
+                        color = MaterialTheme.colorScheme.error)
+                }
+                if (discarding) Text("Απόρριψη SMS…")
+                if (visibleRows.size >= BankSmsInboxStore.MAX_PENDING) Text("Η ουρά είναι γεμάτη. Έλεγξε τις εκκρεμότητες πριν από νέα λήψη.", color = MaterialTheme.colorScheme.error)
+                visibleRows.forEach { row ->
+                    BankSmsInboxPendingRow(
+                        row = row,
+                        displayName = names[merchantAliasKey(row.merchant)] ?: row.merchant,
+                        amountsVisible = amountsVisible,
+                        recorded = row.eventId in existingEventIds,
+                        activeDraft = row.id == activeDraftId,
+                        canHandle = canHandle(row),
+                        onReview = { if (canHandle(row)) onReview(row) },
+                        onDiscard = { if (canHandle(row)) discard = row },
+                    )
+                }
+            }
+            if (configurationExpanded) {
+                Text("Μόνο αναγνωρισμένες κινήσεις Πειραιώς, με ρητή συναίνεση. Δεν αποθηκεύονται κείμενα SMS ή υπόλοιπα.",
+                    style = MaterialTheme.typography.bodySmall)
                 if (BuildConfig.BANK_SMS_CAPTURE_ENABLED) {
                     BankSmsCapturePermissionControls(
                         state = permissionUi,
+                        showStatus = false,
                         canRequest = loaded && !failed && mayEdit(),
                         canOpenSettings = mayEdit(),
                         onRequest = ::requestAccess,
@@ -188,7 +296,7 @@ internal fun BankSmsInboxDialog(
                     Text("Ανάκτηση χαμένων SMS", style = MaterialTheme.typography.titleSmall)
                     Text("Προαιρετικά, με ξεχωριστή άδεια ανάγνωσης SMS, έλεγχος μόνο μηνυμάτων Πειραιώς των τελευταίων 48 ωρών όταν ανοίγει η εφαρμογή. Χωρίς ανάγνωση άλλων αποστολέων.")
                     if (!recoveryOptedIn || !readGranted) {
-                        TextButton(onClick = ::requestRecovery, enabled = optedIn && loaded && !failed,
+                        TextButton(onClick = ::requestRecovery, enabled = optedIn && loaded && !failed && mayEdit(),
                             modifier = Modifier.testTag("bank_sms_enable_recovery")) {
                             Text(if (recoveryOptedIn) "Χορήγηση άδειας ανάγνωσης" else "Ενεργοποίηση ανάκτησης")
                         }
@@ -197,62 +305,21 @@ internal fun BankSmsInboxDialog(
                         BankSmsReadPermissionSettings(
                             state = permissionUi, canOpenSettings = mayEdit(), onReadSettings = ::openAppPermissions,
                         )
-                    } else {
-                        TextButton(onClick = { if (mayEdit()) onCheckNow() }, enabled = !scanning,
-                            modifier = Modifier.testTag("bank_sms_check_now")) { Text("Έλεγχος τώρα") }
-                        if (scanning) Text("Έλεγχος πρόσφατων SMS…")
-                        else scanResult?.let { result ->
-                            Text(when {
-                                result.failed -> "Δεν ολοκληρώθηκε ο έλεγχος SMS. Δοκίμασε ξανά."
-                                result.limited -> "Ο έλεγχος έφτασε στο όριο. Έλεγξε τις εκκρεμότητες."
-                                result.added > 0 -> "Βρέθηκαν ${result.added} νέες εκκρεμείς κινήσεις."
-                                else -> "Δεν βρέθηκαν νέες αναγνωρισμένες κινήσεις."
-                            }, modifier = Modifier.testTag("bank_sms_scan_result"))
-                            if (result.missingSentTime > 0) Text("Ορισμένα SMS δεν είχαν ασφαλές αναγνωριστικό χρόνου και παραλείφθηκαν.")
-                            if (result.unsupported > 0) Text("Υπήρχαν και μη υποστηριζόμενα μηνύματα, που αγνοήθηκαν.")
-                        }
                     }
                     if (recoveryOptedIn) TextButton(onClick = {
-                        if (mayEdit()) try { store.disableRecovery(owner); retry++ } catch (_: Exception) { failed = true }
+                        if (mayEdit()) try { store.disableRecovery(owner); retry++ } catch (_: Exception) { accessError = "Δεν αποθηκεύτηκε η αλλαγή ρύθμισης."; retry++ }
                     }) { Text("Απενεργοποίηση ανάκτησης") }
                     if (optedIn) TextButton(onClick = {
                         if (mayEdit()) {
                             // Synchronous consent revocation precedes any further broadcasts.
                             try { store.disable(); retry++ }
-                            catch (_: Exception) { failed = true }
+                            catch (_: Exception) { accessError = "Δεν αποθηκεύτηκε η αλλαγή ρύθμισης."; retry++ }
                         }
                     }) { Text("Απενεργοποίηση λήψης") }
                 } else Text("Η αυτόματη λήψη δεν διατίθεται σε αυτή την έκδοση.")
-                if (settingsOpenFailed) Text(
-                    "Δεν άνοιξαν οι ρυθμίσεις Android. Δοκίμασε από τις ρυθμίσεις της συσκευής.",
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("bank_sms_settings_error"),
-                )
-                if (failed) {
-                    Text("Δεν ήταν δυνατή η πρόσβαση στην τοπική ουρά.", color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { retry++ }) { Text("Δοκίμασε ξανά") }
-                } else if (loaded && rows.none { it.id !in discardedIds }) Text("Δεν υπάρχουν εκκρεμείς κινήσεις.")
-                if (discarding) Text("Απόρριψη SMS…")
-                val visibleRows = rows.filterNot { it.id in discardedIds }
-                if (visibleRows.size >= BankSmsInboxStore.MAX_PENDING) Text("Η ουρά είναι γεμάτη. Έλεγξε τις εκκρεμότητες πριν από νέα λήψη.", color = MaterialTheme.colorScheme.error)
-                visibleRows.forEach { row ->
-                    BankSmsInboxPendingRow(
-                        row = row,
-                        displayName = names[merchantAliasKey(row.merchant)] ?: row.merchant,
-                        amountsVisible = amountsVisible,
-                        recorded = row.eventId in existingEventIds,
-                        activeDraft = row.id == activeDraftId,
-                        canHandle = canHandle(row),
-                        onReview = { if (canHandle(row)) onReview(row) },
-                        onDiscard = { if (canHandle(row)) discard = row },
-                    )
-                }
-                TextButton(onClick = { if (!discarding && mayEdit()) onManual() }, enabled = !discarding,
-                    modifier = Modifier.testTag("bank_alert_import")) { Text("Χειροκίνητη εισαγωγή κειμένου (εφεδρικά)") }
             }
-        },
-        confirmButton = { TextButton(onClick = { if (!discarding) onDismiss() }, enabled = !discarding) { Text("Κλείσιμο") } },
-    )
+        }
+    }
     discard?.let { row ->
         AlertDialog(
             onDismissRequest = { discard = null },
@@ -281,6 +348,50 @@ internal fun BankSmsInboxDialog(
     }
 }
 
+/** Screen-like inbox surface: fixed navigation and manual fallback, independently scrollable work. */
+@Composable
+internal fun BankSmsInboxFrame(
+    count: Int,
+    closingEnabled: Boolean,
+    onClose: () -> Unit,
+    onManual: () -> Unit,
+    manualEnabled: Boolean,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.90f),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(MyFinHubIcons.Message, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Εισερχόμενα τραπεζικά SMS", style = MaterialTheme.typography.titleLarge)
+                    Text("$count εκκρεμείς κινήσεις", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onClose, enabled = closingEnabled) {
+                    Icon(MyFinHubIcons.Clear, contentDescription = "Κλείσιμο")
+                }
+            }
+            HorizontalDivider()
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
+            )
+            HorizontalDivider()
+            OutlinedButton(onClick = onManual, enabled = manualEnabled,
+                modifier = Modifier.fillMaxWidth().testTag("bank_alert_import")) {
+                Text("Επικόλληση SMS")
+            }
+        }
+    }
+}
+
 /** Owner-independent render of one already-authorized pending record. */
 @Composable
 internal fun BankSmsInboxPendingRow(
@@ -293,19 +404,28 @@ internal fun BankSmsInboxPendingRow(
     onReview: () -> Unit,
     onDiscard: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(displayName, style = MaterialTheme.typography.titleSmall)
-        Text("${row.date} ${row.time} · " + amountVisibilityText("${BigDecimal.valueOf(row.cents, 2).toPlainString()} €", amountsVisible))
-        if (row.lastFour.isNotEmpty()) Text("Πιστωτική • ${row.lastFour}") else Text("Αγορά με κάρτα")
-        if (recorded) Text("Έχει ήδη καταχωριστεί ή περιμένει συγχρονισμό.")
-        else if (activeDraft) Text(
-            "Σε επεξεργασία στη φόρμα καταχώρισης. Αποθήκευσε ή απόρριψε πρώτα τη φόρμα.",
-            modifier = Modifier.testTag("bank_sms_editing_${row.id}"),
-        ) else Row {
-            TextButton(onClick = onReview, enabled = canHandle,
-                modifier = Modifier.testTag("bank_sms_review_${row.id}")) { Text("Έλεγχος") }
-            TextButton(onClick = onDiscard, enabled = canHandle,
-                modifier = Modifier.testTag("bank_sms_discard_${row.id}")) { Text("Απόρριψη") }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(displayName, style = MaterialTheme.typography.titleMedium)
+            Text(amountVisibilityText("${BigDecimal.valueOf(row.cents, 2).toPlainString()} €", amountsVisible),
+                style = MaterialTheme.typography.titleLarge)
+            Text("${row.date} · ${row.time}", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+            if (row.lastFour.isNotEmpty()) Text("Πιστωτική • ${row.lastFour}") else Text("Αγορά με κάρτα")
+            if (recorded) Text("Έχει ήδη καταχωριστεί ή περιμένει συγχρονισμό.")
+            else if (activeDraft) Text(
+                "Σε επεξεργασία στη φόρμα καταχώρισης. Αποθήκευσε ή απόρριψε πρώτα τη φόρμα.",
+                modifier = Modifier.testTag("bank_sms_editing_${row.id}"),
+            ) else {
+                Button(onClick = onReview, enabled = canHandle,
+                    modifier = Modifier.fillMaxWidth().testTag("bank_sms_review_${row.id}")) { Text("Έλεγχος κίνησης") }
+                TextButton(onClick = onDiscard, enabled = canHandle,
+                    modifier = Modifier.fillMaxWidth().testTag("bank_sms_discard_${row.id}")) { Text("Απόρριψη") }
+            }
         }
     }
 }

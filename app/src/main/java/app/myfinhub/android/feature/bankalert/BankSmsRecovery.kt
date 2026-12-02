@@ -25,6 +25,7 @@ internal data class BankSmsScanResult(
     val missingSentTime: Int = 0,
     val limited: Boolean = false,
     val failed: Boolean = false,
+    val accessLost: Boolean = false,
 )
 
 /**
@@ -42,7 +43,7 @@ internal suspend fun recoverRecentBankSms(
     now: Long = System.currentTimeMillis(),
 ): BankSmsScanResult = withContext(Dispatchers.IO) {
     if (!hasBankSmsReadPermission(context) || store.recoveryConsent(owner) != consent) {
-        return@withContext BankSmsScanResult()
+        return@withContext BankSmsScanResult(accessLost = true)
     }
     val minimum = (now - BANK_SMS_RECOVERY_HOURS * 60L * 60L * 1000L).coerceAtLeast(0)
     val columns = arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.DATE_SENT, Telephony.Sms.DATE, Telephony.Sms.BODY)
@@ -75,7 +76,10 @@ internal suspend fun scanBankSmsRows(
         var inspected = 0
         while (cursor.moveToNext()) {
             currentCoroutineContext().ensureActive()
-            if (!permitted() || store.recoveryConsent(owner) != consent) break
+            if (!permitted() || store.recoveryConsent(owner) != consent) {
+                result = result.copy(accessLost = true)
+                break
+            }
             if (++inspected > BANK_SMS_MAX_SCAN) { result = result.copy(limited = true); break }
             val sender = cursor.getString(0)
             val sent = cursor.getLong(1)
@@ -88,7 +92,7 @@ internal suspend fun scanBankSmsRows(
                 BankSmsAdmission.ADDED -> result = result.copy(added = result.added + 1)
                 BankSmsAdmission.UNSUPPORTED -> result = result.copy(unsupported = result.unsupported + 1)
                 BankSmsAdmission.FULL -> { result = result.copy(limited = true); break }
-                BankSmsAdmission.INACTIVE -> break
+                BankSmsAdmission.INACTIVE -> { result = result.copy(accessLost = true); break }
                 BankSmsAdmission.DUPLICATE -> Unit
                 BankSmsAdmission.FAILED -> result = result.copy(failed = true)
             }

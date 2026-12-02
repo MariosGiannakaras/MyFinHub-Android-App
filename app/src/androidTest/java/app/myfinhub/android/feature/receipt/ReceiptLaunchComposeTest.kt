@@ -90,8 +90,21 @@ class ReceiptLaunchComposeTest {
         composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().performClick()
         if (tag == "bank_alert_import") {
             composeRule.onNodeWithTag("bank_sms_inbox").performScrollTo().performClick()
-            composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+            // The redesigned inbox keeps the manual fallback fixed, outside the scrolling list.
+            composeRule.onNodeWithTag(tag).assertIsDisplayed().performClick()
         } else composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+    }
+
+    @Test
+    fun manualBankTextCancelReturnsToInboxWithoutRetainingText() {
+        showHost()
+        startReceipt("bank_alert_import")
+        composeRule.onNodeWithTag("bank_alert_text").performTextReplacement("SYNTHETIC SMS")
+        composeRule.onNodeWithText("Ακύρωση").performClick()
+        composeRule.onNodeWithTag("bank_alert_text").assertDoesNotExist()
+        composeRule.onNodeWithTag("bank_alert_import").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("bank_alert_text").assertExists()
+        composeRule.onNodeWithText("SYNTHETIC SMS", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -228,6 +241,12 @@ class ReceiptLaunchComposeTest {
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
             }
+            // The default inbox shows review work, not the long permission configuration.
+            composeRule.onNodeWithTag("bank_sms_enable_recovery").assertDoesNotExist()
+            composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
+            composeRule.onNodeWithTag(tag).assertDoesNotExist()
+            composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("•••• €", substring = true).assertExists()
             composeRule.onNodeWithText("13.00 €", substring = true).assertDoesNotExist()
             composeRule.runOnIdle { AmountVisibilityPreference.write(instrumentation.targetContext, true) }
@@ -240,6 +259,9 @@ class ReceiptLaunchComposeTest {
             composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().assertTextContains("13.00")
             composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
             composeRule.onNodeWithTag("receipt_review_cancel").performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+            }
             assertTrue(store.list(owner.userId).any { it.id == row.id })
         } finally {
             AmountVisibilityPreference.write(instrumentation.targetContext, originalVisibility)
@@ -301,7 +323,7 @@ class ReceiptLaunchComposeTest {
             composeRule.onNodeWithTag(draftReview).assertDoesNotExist()
             composeRule.onNodeWithTag(draftDiscard).assertDoesNotExist()
             composeRule.onNodeWithTag(otherReview).performScrollTo().assertIsEnabled()
-            composeRule.onNodeWithTag(otherDiscard).performClick()
+            composeRule.onNodeWithTag(otherDiscard).performScrollTo().performClick()
             // A live authority change after the confirmation opened must not remove the row.
             composeRule.runOnIdle { liveBlocked.value = other.id }
             composeRule.onNodeWithTag("bank_sms_confirm_discard").assertIsNotEnabled()
@@ -318,7 +340,7 @@ class ReceiptLaunchComposeTest {
             assertTrue(!store.receive(consent, "Piraeus", now + 1, message))
             composeRule.runOnIdle { activeDraft.value = null }
             composeRule.onNodeWithTag(draftReview).performScrollTo().assertIsEnabled()
-            composeRule.onNodeWithTag(draftDiscard).performClick()
+            composeRule.onNodeWithTag(draftDiscard).performScrollTo().performClick()
             // If canonical save/queue state arrives now, the still-open confirm is revoked.
             composeRule.runOnIdle { recorded.value = setOf(draft.eventId) }
             composeRule.onNodeWithTag("bank_sms_confirm_discard").assertIsNotEnabled()

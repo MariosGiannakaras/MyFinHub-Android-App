@@ -46,8 +46,9 @@ internal fun BankSmsCapturePermissionControls(
     onRequest: () -> Unit,
     onReceiveSettings: () -> Unit,
     onNotificationSettings: () -> Unit,
+    showStatus: Boolean = true,
 ) {
-    Text(state.captureStatus, modifier = Modifier.testTag("bank_sms_capture_status"))
+    if (showStatus) Text(state.captureStatus, modifier = Modifier.testTag("bank_sms_capture_status"))
     if (state.showCaptureRequest) TextButton(
         onClick = onRequest, enabled = canRequest, modifier = Modifier.testTag("bank_sms_enable"),
     ) { Text(state.captureRequestLabel) }

@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
+- [ ] Complete #146 secure inbox/recovery PR exact-head CI and actual light/dark/large-font screenshot review, repair any failures, merge only when all gates pass; then continue #345 unified unlock. #594 remains physical/release gate.
 - [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
+Next: Complete #146 secure inbox/recovery PR exact-head CI and actual light/dark/large-font screenshot review, repair any failures, merge only when all gates pass; then continue #345 unified unlock. #594 remains physical/release gate.
 
 
 ## Active Web parity progress
@@ -82,10 +82,10 @@ Next: Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, PR #601, branch android/unified-card-vault-editor-20261202
-Current W6.4: 2026-12-02 #601 first exact head e5ca2291e7892f58c0d29036f296f2c539af8206: Android CI #46763236190 and Project Tracking #46763236288 PASS. UI Quality #46763249185 screenshot rendered 117, 12 expected card-detail/editor comparisons failed and 105 passed. Official artifact 15546809681 SHA-256 b837f1303223b33ea529b4d8e000cf8b02f003c3f87920d608a7309b1f598254 ZIP CRC PASS; personally inspected all 12 actual 1082×2402 light/dark/large-font variants; protected editing, masked PAN/CVV, unchanged disabled save and explicit load/offline/failure states visually coherent. Replaced only those 12 exact official goldens. Emulator shard 0 failed prebuild on Maven Central HTTP 429; shard 1 completed 241 tests with two failures: stale TopLevelParityTest text and existing statement picker nested-text tap while amount IME active. Updated navigation assertion to new secure edit route and no unauthorized edit/copy controls; both vulnerable statement tests now clear focus, target actual accessible clickable selector, wait for real sheet and unique payable row, preserve collision and dispatched-ID assertions. No runtime change or test suppression. Final exact-head CI pending.
+Issue #155, no open PR, branch android/bank-sms-ux-recovery-20261202
+Current W6.4: 2026-12-02 #146: carried forward source-only prepared commit 966e3ca25bc92bc3f00ace0a3b5654dfe7bc0157 onto latest develop, retaining strict two-layout Piraeus capture with normalized header, explicit owner consent, 48h recovery filter, encrypted pending queue and explicit review/save. Secure screen-like scrollable inbox separates permissions from work, restores inbox on pending review/manual input cancellation, reports blocked/revoked recovery, preserves amount visibility. Added source regressions for normalized layouts/OTP rejection, recovery guard loss, navigation, configuration and light/dark large-font screenshots. Hosted Android compile, screenshot review/goldens and both emulator shards pending; local SDK/compiler unavailable. No production data/backend mutation or new APK.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Complete #601 corrected exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #146 SMS and #345 unified unlock. #594 remains physical/release gate.
+Next Complete #146 secure inbox/recovery PR exact-head CI and actual light/dark/large-font screenshot review, repair any failures, merge only when all gates pass; then continue #345 unified unlock. #594 remains physical/release gate.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|
