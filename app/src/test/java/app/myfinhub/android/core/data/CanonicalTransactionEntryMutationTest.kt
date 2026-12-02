@@ -1,5 +1,8 @@
 package app.myfinhub.android.core.data
 
+import app.myfinhub.android.app.projectCanonicalProduct
+import app.myfinhub.android.app.projectPendingUi
+import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -20,6 +23,139 @@ class CanonicalTransactionEntryMutationTest {
             CanonicalPurchaseFundingDraft("credit", "card-credit", 7.65),
         ),
     )
+
+    private fun transferWithFee() = CanonicalTransactionEntryDraft(
+        kind = "transfer", date = "2026-09-02", amount = 40.0,
+        fromAccountId = "acc-main", toAccountId = "acc-cash",
+        linkedFee = CanonicalLinkedFeeDraft(2.35, "Άλλο"),
+    )
+
+    @Test
+    fun linkedTransferFeeCountsOnlyCommissionAndReplaysAtomically() {
+        val mutation = createCanonicalTransactionEntryMutation(document, transferWithFee(), "transfer", now)
+        val pending = PendingCanonicalMutationIntent.fromMutation(mutation, "transfer-intent")
+        assertEquals(setOf("transfer", "transfer:fee"), pending.affectedTransactionIds)
+        assertTrue(!pending.isSatisfiedBy(document))
+        val result = pending.asMutation().apply(document)
+        assertEquals(2, result.canonicalEvents().size)
+        assertEquals(2.35, result.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(957.65, result.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(140.0, result.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        val group = requireNotNull(result.linkedFeeGroup("transfer"))
+        assertTrue(group.matches(requireNotNull(result.linkedFeeGroup("transfer:fee"))))
+        assertEquals("transfer", group.fee.string("feeForEventId"))
+        assertEquals(result.raw, pending.asMutation().apply(result).raw)
+        assertTrue(pending.isSatisfiedBy(result))
+
+        val principalOnly = AppendCanonicalEvent(group.principal, now).apply(document)
+        assertTrue(!pending.isSatisfiedBy(principalOnly))
+        assertTrue(runCatching { pending.asMutation().apply(principalOnly) }.isFailure)
+        assertTrue(runCatching { AppendCanonicalEvent(group.fee, now).apply(document) }.isFailure)
+    }
+
+    @Test
+    fun linkedFeeGroupDateEditAndDeleteRetainBothIdentitiesAndRejectStaleReplay() {
+        val result = createCanonicalTransactionEntryMutation(document, transferWithFee(), "transfer", now).apply(document)
+        val group = requireNotNull(result.linkedFeeGroup("transfer"))
+        val edit = EditCanonicalActivity("transfer", "Moved", "", "2026-09-03T10:00:00Z",
+            date = "2026-09-03", expectedLinkedFee = group)
+        val intent = PendingCanonicalMutationIntent.fromMutation(edit, "group-date")
+        assertTrue(!intent.isSatisfiedBy(result))
+        val edited = intent.asMutation().apply(result)
+        assertEquals(setOf("2026-09-03"), edited.canonicalEvents().map { it.date }.toSet())
+        assertEquals(group.ids, edited.canonicalEvents().map { it.id }.toSet())
+        assertTrue(intent.isSatisfiedBy(edited))
+        assertEquals(edited.raw, intent.asMutation().apply(edited).raw)
+        assertTrue(runCatching { EditCanonicalActivity("transfer:fee", "Unsafe", "Άλλο", now,
+            date = "2026-09-05").apply(result) }.isFailure)
+        assertTrue(runCatching { DeleteCanonicalActivity("transfer", now).apply(result) }.isFailure)
+
+        val stale = result.copy(raw = JsonObject(result.raw + ("state" to result.state.updated("events",
+            JsonArray(listOf(group.principal, group.fee.updated("note", JsonPrimitive("Web changed fee"))))))))
+        assertTrue(!intent.isSatisfiedBy(stale))
+        assertTrue(runCatching { intent.asMutation().apply(stale) }.isFailure)
+
+        val deleteGroup = requireNotNull(edited.linkedFeeGroup("transfer"))
+        val deletion = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("transfer", now, deleteGroup), "delete-pair")
+        val removed = deletion.asMutation().apply(edited)
+        assertTrue(deletion.isSatisfiedBy(removed))
+        assertEquals(setOf("transfer", "transfer:fee"), deletion.deletedTransactionIds)
+        assertTrue(removed.canonicalEvents().isEmpty())
+        assertEquals(document.accountBalances("2026-09-03"), removed.accountBalances("2026-09-03"))
+        assertEquals(listOf(intent, deletion), compactPendingMutationIntents(listOf(intent), deletion))
+
+        val feeOnly = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("transfer:fee", now, group), "delete-fee")
+        val noFee = feeOnly.asMutation().apply(result)
+        assertEquals(setOf("transfer:fee"), feeOnly.deletedTransactionIds)
+        assertEquals(setOf("transfer", "transfer:fee"), feeOnly.affectedTransactionIds)
+        assertTrue(feeOnly.isSatisfiedBy(noFee))
+        assertEquals("transfer", noFee.canonicalEvents().single().id)
+        assertEquals(0.0, noFee.monthlyFlow("2026-09").expense, 0.001)
+    }
+
+    @Test
+    fun linkedFeePendingProjectionMarksBothRowsButRestoresOnlyDeletedRows() {
+        val today = LocalDate.parse("2026-09-02")
+        val append = PendingCanonicalMutationIntent.fromMutation(
+            createCanonicalTransactionEntryMutation(document, transferWithFee(), "transfer", now), "append-pair")
+        val appended = append.asMutation().apply(document)
+        val projected = projectPendingUi(projectCanonicalProduct(appended, today), document, listOf(append), today)
+        assertEquals(setOf("transfer", "transfer:fee"),
+            projected.activityState.items.filter { it.pendingSync }.map { it.id }.toSet())
+        val group = requireNotNull(appended.linkedFeeGroup("transfer"))
+        for (target in group.ids) {
+            val delete = PendingCanonicalMutationIntent.fromMutation(DeleteCanonicalActivity(target, now, group), "delete")
+            val removed = delete.asMutation().apply(appended)
+            val pending = projectPendingUi(projectCanonicalProduct(removed, today), appended, listOf(delete), today)
+            val items = pending.activityState.items.filter { it.id in group.ids }
+            assertEquals(2, items.size)
+            assertTrue(items.all { it.pendingSync })
+            assertEquals(delete.deletedTransactionIds,
+                items.filter { it.pendingLabel == "Εκκρεμεί διαγραφή" }.map { it.id }.toSet())
+        }
+    }
+
+    @Test
+    fun linkedFeeRejectsInvalidCategoryFractionalAmountAndDuplicatePair() {
+        val draft = transferWithFee()
+        for (invalid in listOf(
+            draft.copy(linkedFee = CanonicalLinkedFeeDraft(2.351, "Άλλο")),
+            draft.copy(linkedFee = CanonicalLinkedFeeDraft(0.0, "Άλλο")),
+            draft.copy(linkedFee = CanonicalLinkedFeeDraft(2.35, "Missing")),
+            draft.copy(kind = "income", accountId = "acc-main", fromAccountId = null, toAccountId = null),
+        )) assertTrue(runCatching { createCanonicalTransactionEntryMutation(document, invalid, "invalid", now) }.isFailure)
+        val mutation = createCanonicalTransactionEntryMutation(document, draft, "transfer", now)
+        val result = mutation.apply(document)
+        val group = requireNotNull(result.linkedFeeGroup("transfer"))
+        val duplicate = result.copy(raw = JsonObject(result.raw + ("state" to result.state.updated("events",
+            JsonArray(listOf(group.principal, group.fee, group.fee.updated("id", JsonPrimitive("duplicate"))))))))
+        assertTrue(runCatching { mutation.apply(duplicate) }.isFailure)
+        assertTrue(runCatching { DeleteCanonicalActivity("transfer", now, group).apply(duplicate) }.isFailure)
+    }
+
+    @Test
+    fun linkedCreditPaymentFeeDoesNotReduceCardDebtOrDoubleCountPrincipal() {
+        val purchased = createCanonicalTransactionEntryMutation(document,
+            CanonicalTransactionEntryDraft(kind = "card_purchase", date = "2026-09-02", amount = 50.0,
+                cardId = "card-credit", category = "Τρόφιμα"), "purchase", now).apply(document)
+        val payment = createCanonicalTransactionEntryMutation(purchased,
+            CanonicalTransactionEntryDraft(kind = "card_payment", date = "2026-09-02", amount = 20.0,
+                fromAccountId = "acc-main", cardId = "card-credit", linkedFee = CanonicalLinkedFeeDraft(1.25, "Άλλο")),
+            "payment", now)
+        val result = payment.apply(purchased)
+        assertEquals(30.0, result.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+        assertEquals(51.25, result.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(978.75, result.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(3, result.canonicalEvents().size)
+        assertEquals(result.raw, payment.apply(result).raw)
+        val group = requireNotNull(result.linkedFeeGroup("payment"))
+        assertTrue(runCatching {
+            EditCanonicalActivity("payment", "Moved", "", now,
+                date = "2026-09-01", expectedLinkedFee = group).apply(result)
+        }.isFailure)
+    }
 
     @Test
     fun mixedFundingIsOneExpenseAndReplayDoesNotDuplicateIt() {

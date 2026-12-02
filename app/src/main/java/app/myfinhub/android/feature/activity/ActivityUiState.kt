@@ -2,6 +2,7 @@ package app.myfinhub.android.feature.activity
 
 import java.text.Collator
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
+import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
@@ -79,6 +80,8 @@ data class ActivityItem(
     val fundingSources: List<ActivityFundingSource> = emptyList(),
     /** Original independent expense; used for optimistic conflict checks, never persisted by the UI. */
     val expenseCorrectionSnapshot: JsonObject? = null,
+    val linkedFeeGroup: CanonicalLinkedFeeGroup? = null,
+    val linkedFeeInvalid: Boolean = false,
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
@@ -332,7 +335,7 @@ data class ActivityUiState(
      * Compose buttons can outlive a changing pending-sync/duplicate/deleted row.
      */
     fun canMutateCurrentActivity(id: String, mutationBlocked: Boolean): Boolean =
-        !mutationBlocked && uniqueItem(id)?.pendingSync == false
+        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid } == true
 
     /**
      * Preserve the exact Web TransactionsPage source contract independently from
@@ -677,8 +680,9 @@ sealed interface ActivityAction {
         val subcategory: String? = null,
         val legacy: ActivityLegacyEdit? = null,
         val expenseCorrection: CanonicalExpenseCorrection? = null,
+        val expectedLinkedFee: CanonicalLinkedFeeGroup? = null,
     ) : ActivityAction
-    data class Delete(val id: String) : ActivityAction
+    data class Delete(val id: String, val expectedLinkedFee: CanonicalLinkedFeeGroup? = null) : ActivityAction
 }
 
 fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiState = when (action) {

@@ -58,6 +58,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -67,6 +68,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.myfinhub.android.designsystem.MyFinHubBackButton
@@ -508,6 +511,37 @@ fun ProductionQuickEntryScreen(
                         onSelected = { onAction(QuickEntryAction.StatementChanged(it)) },
                         searchable = true,
                     )
+                }
+            }
+
+            if (state.canUseLinkedFee) {
+                TextButton(
+                    enabled = editorEnabled,
+                    onClick = { onAction(QuickEntryAction.SetLinkedFee(!state.feeEnabled)) },
+                    modifier = Modifier.testTag("quick_entry_linked_fee"),
+                ) { Text(if (state.feeEnabled) "Αφαίρεση προμήθειας" else "Προσθήκη προμήθειας") }
+                if (state.feeEnabled) {
+                    MyFinHubOutlinedField(
+                        enabled = editorEnabled,
+                        value = state.feeAmountText,
+                        onValueChange = { onAction(QuickEntryAction.FeeAmountChanged(it)) },
+                        label = "Ποσό προμήθειας",
+                        modifier = Modifier.testTag("quick_entry_fee_amount"),
+                        suffix = { Text("€") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                        visualTransformation = if (amountsVisible || LocalInspectionMode.current)
+                            VisualTransformation.None else PasswordVisualTransformation(),
+                    )
+                    CompactChoice(
+                        enabled = editorEnabled,
+                        label = "Κατηγορία προμήθειας",
+                        selectedId = state.feeCategory,
+                        choices = state.expenseCategories.map { it.name to it.name },
+                        onSelected = { onAction(QuickEntryAction.FeeCategoryChanged(it)) },
+                        searchable = true,
+                    )
+                    Text("Μόνο η προμήθεια καταγράφεται ως έξοδο.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
 

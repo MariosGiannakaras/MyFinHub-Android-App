@@ -396,6 +396,25 @@ class ProductionQuickEntryScreenTest {
         }
     }
 
+    @Test
+    fun linkedFeeRequiresExactCentsAndExplicitExpenseCategory() {
+        var state by mutableStateOf(validState(QuickEntryKind.TRANSFER))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        composeRule.onNodeWithTag("quick_entry_linked_fee").performScrollTo().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_fee_amount").performScrollTo().performTextReplacement("2,351")
+        composeRule.runOnIdle { state = reduceQuickEntry(state, QuickEntryAction.FeeCategoryChanged("Τρόφιμα")) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_fee_amount").performTextReplacement("2,35")
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals("15,00", state.amountText)
+            assertEquals(2.35, state.canonicalLinkedFeeDraft()!!.amount, 0.001)
+        }
+    }
+
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(
         kind = kind,
         amountText = if (kind == QuickEntryKind.RECONCILIATION) "" else "15,00",

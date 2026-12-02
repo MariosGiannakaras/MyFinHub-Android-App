@@ -40,6 +40,7 @@ data class CanonicalTransactionEntryDraft(
     val actualBalance: Double? = null,
     val parts: List<CanonicalTransactionSplitDraft> = emptyList(),
     val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
+    val linkedFee: CanonicalLinkedFeeDraft? = null,
 )
 
 /**
@@ -409,7 +410,17 @@ fun createCanonicalTransactionEntryMutation(
     val finalEvent = if (ruled.string("note").isNullOrBlank()) {
         JsonObject(ruled + ("note" to JsonPrimitive(defaultTransactionNote(draft.kind))))
     } else ruled
-    return AppendCanonicalEvent(event = finalEvent, nowIso = nowIso)
+    val fee = draft.linkedFee?.let {
+        require(draft.kind in linkedFeePrincipalKinds && draft.loanId == null &&
+            draft.recurringId == null && draft.funding.isEmpty()) {
+            "Η προμήθεια επιτρέπεται μόνο σε ανεξάρτητη μεταφορά, ανάληψη ή πληρωμή κάρτας."
+        }
+        val principalCents = exactPositivePurchaseCents(requireNotNull(draft.amount))
+        val feeCents = exactPositivePurchaseCents(it.amount)
+        require(principalCents <= MAX_SAFE_CANONICAL_CENTS - feeCents) { "Η συνολική χρέωση είναι εκτός ορίου." }
+        document.buildLinkedFee(finalEvent, it, nowIso)
+    }
+    return AppendCanonicalEvent(event = finalEvent, nowIso = nowIso, linkedFee = fee)
 }
 
 private val SUPPORTED_TRANSACTION_ENTRY_KINDS = setOf(

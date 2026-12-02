@@ -43,6 +43,7 @@ import app.myfinhub.android.core.data.CompleteCanonicalCardSecretCleanup
 import app.myfinhub.android.core.data.RestoreCanonicalCard
 import app.myfinhub.android.core.data.DeleteCanonicalActivity
 import app.myfinhub.android.core.data.EditCanonicalActivity
+import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
 import app.myfinhub.android.core.data.EncryptedFinanceLocalStore
 import app.myfinhub.android.core.data.FinanceLocalRestoreException
 import app.myfinhub.android.core.data.FinanceLocalSnapshot
@@ -542,7 +543,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
      * than one original history entry through a deep link or stale back stack.
      */
     private fun canMutateActivity(ready: FinanceProductState.Ready, id: String): Boolean {
-        if (ready.projection.activityState.isUniqueMutationTarget(id)) return true
+        if (ready.projection.activityState.isUniqueMutationTarget(id) &&
+            ready.projection.activityState.uniqueItem(id)?.linkedFeeInvalid != true) return true
         mutableNotices.tryEmit(
             UserNotice(
                 message = "Η κίνηση δεν μπορεί να τροποποιηθεί με ασφάλεια.",
@@ -573,10 +575,11 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                         legacyFromAccountId = action.legacy?.fromAccountId,
                         legacyToAccountId = action.legacy?.toAccountId,
                         expenseCorrection = action.expenseCorrection,
+                        expectedLinkedFee = action.expectedLinkedFee,
                     ),
                 )
             }
-            is ActivityAction.Delete -> deleteTransaction(action.id)
+            is ActivityAction.Delete -> deleteTransaction(action.id, action.expectedLinkedFee)
             is ActivityAction.NavigateOverviewMonth -> {
                 if (action.delta !in setOf(-1, 1)) return
                 updateReady { ready ->
@@ -598,12 +601,12 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    private fun deleteTransaction(transactionId: String) {
+    private fun deleteTransaction(transactionId: String, expectedLinkedFee: CanonicalLinkedFeeGroup?) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
         val id = transactionId.trim()
         if (!canMutateActivity(ready, id)) return
-        applyMutation(DeleteCanonicalActivity(id, Instant.now().toString()))
+        applyMutation(DeleteCanonicalActivity(id, Instant.now().toString(), expectedLinkedFee))
     }
 
     /** Future purchase cycle configuration: already stored statement IDs are immutable. */
@@ -1983,7 +1986,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 }
             } finally {
                 mutationLaunchInFlight = false
-                if (mutation is EditCanonicalActivity && mutation.expenseCorrection != null) {
+                if (mutation is EditCanonicalActivity &&
+                    (mutation.expenseCorrection != null || mutation.expectedLinkedFee != null)) {
                     expenseCorrectionCompletion++
                     val current = mutableState.value as? FinanceProductState.Ready
                     if (current != null) mutableState.value = current.copy(
@@ -2330,7 +2334,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         )
 
     private fun pendingTransactionIds(): Set<String> =
-        pendingMutations.mapNotNull(PendingCanonicalMutationIntent::affectedTransactionId)
+        pendingMutations.flatMap(PendingCanonicalMutationIntent::affectedTransactionIds)
             .filter(String::isNotBlank)
             .toSet()
 

@@ -102,10 +102,13 @@ fun createCanonicalEventMutation(
 data class AppendCanonicalEvent(
     val event: JsonObject,
     val nowIso: String,
+    val linkedFee: JsonObject? = null,
 ) : CanonicalFinanceMutation {
     override val description: String = "Αποθήκευση κίνησης"
 
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
+        require(event.string("feeForEventId") == null) { "Η προμήθεια χρειάζεται ενιαία καταχώριση με την κύρια κίνηση." }
+        linkedFee?.let { return document.appendLinkedFee(event, it, nowIso) }
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")
         if (events.any { (it as? JsonObject)?.string("id") == id }) return document
@@ -214,6 +217,7 @@ data class EditCanonicalActivity(
     val legacyFromAccountId: String? = null,
     val legacyToAccountId: String? = null,
     val expenseCorrection: CanonicalExpenseCorrection? = null,
+    val expectedLinkedFee: CanonicalLinkedFeeGroup? = null,
 ) : CanonicalFinanceMutation {
     override val description: String = "Αποθήκευση αλλαγών κίνησης"
 
@@ -236,7 +240,53 @@ data class EditCanonicalActivity(
             sameExpenseSnapshot(current, prepared.event) && prepared.statements == document.state.array("creditStatements")
         }.getOrDefault(false)
 
+    private fun correctedLinkedGroup(): CanonicalLinkedFeeGroup {
+        val expected = requireNotNull(expectedLinkedFee)
+        expected.validate()
+        require(transactionId in expected.ids && expenseCorrection == null && legacyType == null)
+        val newDate = date?.trim()?.also { LocalDate.parse(it) }
+        fun update(row: JsonObject): JsonObject {
+            val selected = row.string("id") == transactionId
+            var next = row
+            if (selected) {
+                next = next.updated("note", JsonPrimitive(note.trim()))
+                    .updated("category", category.trim().takeIf(String::isNotBlank)?.let(::JsonPrimitive))
+                if (subcategory != null) next = next.updated("subcategory",
+                    subcategory.trim().takeIf(String::isNotBlank)?.let(::JsonPrimitive))
+            }
+            if (newDate != null && newDate != row.string("date"))
+                next = next.updated("date", JsonPrimitive(newDate))
+            return if (selected || next != row) next.updated("updatedAt", JsonPrimitive(nowIso)) else row
+        }
+        return CanonicalLinkedFeeGroup(update(expected.principal), update(expected.fee)).also { it.validate() }
+    }
+
+    internal fun linkedFeeEditSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
+        runCatching {
+            val current = document.linkedFeeGroup(transactionId) ?: return@runCatching false
+            current.matches(correctedLinkedGroup())
+        }.getOrDefault(false)
+
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
+        if (expectedLinkedFee != null && linkedFeeEditSatisfiedBy(document)) return document
+        val linkedGroup = document.requireExpectedLinkedFeeGroup(transactionId, expectedLinkedFee)
+        if (linkedGroup != null) {
+            val corrected = correctedLinkedGroup()
+            document.validateLinkedPaymentDateChange(linkedGroup, corrected, nowIso)
+            val oldCategory = linkedGroup.fee.string("category")
+            val newCategory = corrected.fee.string("category")
+            require(newCategory == oldCategory || document.feeCategoryExists(newCategory.orEmpty())) {
+                "Διάλεξε διαθέσιμη κατηγορία προμήθειας."
+            }
+            val events = document.state.array("events").map { row ->
+                when ((row as? JsonObject)?.string("id")) {
+                    linkedGroup.principalId -> corrected.principal
+                    linkedGroup.feeId -> corrected.fee
+                    else -> row
+                }
+            }
+            return document.withMutableState(document.state.updated("events", JsonArray(events)), nowIso)
+        }
         if (expenseCorrection != null) {
             val current = requireNotNull(document.uniqueCorrectableExpense(transactionId)) {
                 "Η αγορά δεν είναι πλέον διαθέσιμη για ασφαλή διόρθωση."
@@ -349,6 +399,7 @@ data class EditCanonicalActivity(
 data class DeleteCanonicalActivity(
     val transactionId: String,
     val nowIso: String,
+    val expectedLinkedFee: CanonicalLinkedFeeGroup? = null,
 ) : CanonicalFinanceMutation {
     override val description: String = "Διαγραφή κίνησης"
 
@@ -356,6 +407,13 @@ data class DeleteCanonicalActivity(
         val id = transactionId.trim()
         require(id.isNotBlank()) { "Η κίνηση δεν είναι πλέον διαθέσιμη." }
 
+        if (expectedLinkedFee != null && document.linkedDeleteSatisfied(id, expectedLinkedFee)) return document
+        val group = document.requireExpectedLinkedFeeGroup(id, expectedLinkedFee)
+        if (group != null) {
+            val removeIds = if (id == group.principalId) group.ids else setOf(group.feeId)
+            val events = document.state.array("events").filterNot { (it as? JsonObject)?.string("id") in removeIds }
+            return document.withMutableState(document.state.updated("events", JsonArray(events)), nowIso)
+        }
         val events = document.state.array("events")
         val eventIndex = events.indexOfFirst { (it as? JsonObject)?.string("id") == id }
         if (eventIndex >= 0) {

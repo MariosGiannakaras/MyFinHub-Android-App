@@ -107,12 +107,27 @@ fun ProductionQuickEntryFundingDarkLargeFontScreenshot() {
     ProductionQuickEntryFixture(darkTheme = true, multiFunding = true)
 }
 
+@PreviewTest
+@Preview(name = "production_quick_entry_linked_fee_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionQuickEntryLinkedFeeLightScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = false, kind = QuickEntryKind.TRANSFER, linkedFee = true)
+}
+
+@PreviewTest
+@Preview(name = "production_quick_entry_linked_fee_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionQuickEntryLinkedFeeDarkLargeFontScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = true, kind = QuickEntryKind.TRANSFER, linkedFee = true)
+}
+
 @Composable
 private fun ProductionQuickEntryFixture(
     darkTheme: Boolean,
     kind: QuickEntryKind = QuickEntryKind.EXPENSE,
     missingAmount: Boolean = false,
     multiFunding: Boolean = false,
+    linkedFee: Boolean = false,
 ) {
     MyFinHubTheme(darkTheme = darkTheme) {
         ProductionQuickEntryScreen(
@@ -132,6 +147,9 @@ private fun ProductionQuickEntryFixture(
                     QuickEntryFundingRow("funding-1", "account:acc-cash", "30.10"),
                     QuickEntryFundingRow("funding-2", "credit:card-credit", "12.50"),
                 ) else emptyList(),
+                feeEnabled = linkedFee,
+                feeAmountText = if (linkedFee) "2.35" else "",
+                feeCategory = if (linkedFee) "Άλλο" else "",
                 dateText = "2026-09-04",
                 dirty = true,
             ),
