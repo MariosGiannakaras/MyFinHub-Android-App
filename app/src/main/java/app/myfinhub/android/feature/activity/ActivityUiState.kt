@@ -1,6 +1,11 @@
 package app.myfinhub.android.feature.activity
 
 import java.text.Collator
+import app.myfinhub.android.core.data.CanonicalExpenseCorrection
+import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
+import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
+import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
+import kotlinx.serialization.json.JsonObject
 import java.time.YearMonth
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -72,6 +77,8 @@ data class ActivityItem(
     /** Canonical event split parts in server order, not analytics-only aggregates. */
     val splitParts: List<ActivitySplitPart> = emptyList(),
     val fundingSources: List<ActivityFundingSource> = emptyList(),
+    /** Original independent expense; used for optimistic conflict checks, never persisted by the UI. */
+    val expenseCorrectionSnapshot: JsonObject? = null,
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
@@ -620,6 +627,26 @@ data class ActivityLegacyEdit(
     val toAccountId: String? = null,
 )
 
+/** The corrected total is the exact sum of the explicitly selected payment rows. */
+internal fun activityExpenseFundingDraft(
+    keys: List<String>, amounts: List<String>, available: Set<String>,
+): List<CanonicalPurchaseFundingDraft>? {
+    if (keys.size !in 1..12 || keys.size != amounts.size ||
+        keys.distinct().size != keys.size || !available.containsAll(keys) ||
+        keys.any { (it.substringBefore(':') !in setOf("account", "credit")) ||
+            it.substringAfter(':', "").isBlank() } ||
+        keys.none { it.startsWith("account:") } || keys.count { it.startsWith("credit:") } > 1
+    ) return null
+    var total = 0L
+    return keys.zip(amounts).map { (key, text) ->
+        val cents = text.toCurrencyCentsOrNull()?.takeIf { it in 1..MAX_SAFE_CANONICAL_CENTS }
+            ?: return null
+        if (total > MAX_SAFE_CANONICAL_CENTS - cents) return null
+        total += cents
+        CanonicalPurchaseFundingDraft(key.substringBefore(':'), key.substringAfter(':'), cents / 100.0)
+    }
+}
+
 sealed interface ActivityAction {
     data class QueryChanged(val value: String) : ActivityAction
     data object ToggleSortDirection : ActivityAction
@@ -649,6 +676,7 @@ sealed interface ActivityAction {
         val date: String? = null,
         val subcategory: String? = null,
         val legacy: ActivityLegacyEdit? = null,
+        val expenseCorrection: CanonicalExpenseCorrection? = null,
     ) : ActivityAction
     data class Delete(val id: String) : ActivityAction
 }

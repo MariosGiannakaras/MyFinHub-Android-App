@@ -97,6 +97,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
+import app.myfinhub.android.core.data.correctableExpenseSnapshots
 
 /** UI-only projection of the current canonical server document. */
 data class CanonicalProductProjection(
@@ -243,6 +244,7 @@ val uniqueEventCounterpartyIds = document.state.array("events")
     .mapNotNull { (id, rows) ->
         if (rows.size == 1) id to rows.single().string("counterpartyId") else null
     }.toMap()
+val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
 val activityItems = buildActivityItems(
     legacy, events, accountNames, activityCardLabels, legacyOverrideIds,
 ).map { item ->
@@ -259,6 +261,8 @@ val activityItems = buildActivityItems(
         financeExpenseContribution = signed?.second,
         counterpartyId = if (item.isLegacyTransaction) null
             else uniqueEventCounterpartyIds[item.id],
+        expenseCorrectionSnapshot = if (item.isLegacyTransaction) null
+            else expenseCorrectionSnapshots[item.id],
     )
 }
 

@@ -76,6 +76,96 @@ class CanonicalTransactionEntryMutationTest {
     }
 
     @Test
+    fun correctMixedExpenseReplacesLedgerExactlyOnceAndPendingReceiptChecksFinancialFields() {
+        val original = createCanonicalTransactionEntryMutation(document, mixedDraft(), "mixed", now).apply(document)
+        val snapshot = original.state.array("events").single() as JsonObject
+        val correction = CanonicalExpenseCorrection(snapshot, listOf(
+            CanonicalPurchaseFundingDraft("account", "acc-main", 30.25),
+            CanonicalPurchaseFundingDraft("credit", "card-credit", 9.75),
+        ))
+        val pending = PendingCanonicalMutationIntent.fromMutation(
+            EditCanonicalActivity("mixed", snapshot.string("note").orEmpty(), "Τρόφιμα",
+                "2026-09-02T11:00:00Z", expenseCorrection = correction), "correct-mixed")
+        assertTrue(!pending.isSatisfiedBy(original))
+        val result = pending.asMutation().apply(original)
+        assertTrue(pending.isSatisfiedBy(result))
+        assertEquals(result.raw, pending.asMutation().apply(result).raw)
+        val event = result.canonicalEvents().single()
+        assertEquals("mixed", event.id)
+        assertEquals(40.0, event.amount, 0.001)
+        assertEquals(correction.sources, event.funding)
+        assertEquals(40.0, result.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(100.0, result.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        assertEquals(969.75, result.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(9.75, result.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+        val updated = result.state.array("events").single() as JsonObject
+        assertEquals(snapshot["createdAt"], updated["createdAt"])
+        assertEquals(snapshot["source"], updated["source"])
+
+        val normalized = updated.updated("amount", JsonPrimitive(40))
+        assertTrue(sameExpenseSnapshot(updated, normalized))
+        val nextPending = PendingCanonicalMutationIntent.fromMutation(
+            EditCanonicalActivity("mixed", "Metadata only", "Άλλο", now), "later-edit")
+        assertEquals(listOf(pending, nextPending),
+            compactPendingMutationIntents(listOf(pending), nextPending))
+
+        val single = EditCanonicalActivity("mixed", "Corrected", "Άλλο", "2026-09-02T12:00:00Z",
+            expenseCorrection = CanonicalExpenseCorrection(updated,
+                listOf(CanonicalPurchaseFundingDraft("account", "acc-cash", 18.0))))
+            .apply(result)
+        assertTrue(single.canonicalEvents().single().funding.isEmpty())
+        assertEquals(null, single.canonicalEvents().single().cardId)
+        assertEquals(18.0, single.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(82.0, single.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        assertEquals(0.0, single.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+        assertTrue(!pending.isSatisfiedBy(single))
+        assertTrue(runCatching { pending.asMutation().apply(single) }.isFailure)
+    }
+
+    @Test
+    fun expenseCorrectionRejectsStaleDeletedLinkedDuplicateAndInvalidSources() {
+        val original = createCanonicalTransactionEntryMutation(document, mixedDraft(), "mixed", now).apply(document)
+        val snapshot = original.state.array("events").single() as JsonObject
+        fun changed(events: List<JsonObject>) = original.copy(raw = JsonObject(original.raw +
+            ("state" to original.state.updated("events", JsonArray(events)))))
+        val mutation = EditCanonicalActivity("mixed", "Corrected", "Άλλο", "2026-09-02T11:00:00Z",
+            expenseCorrection = CanonicalExpenseCorrection(snapshot, mixedDraft().funding))
+        val linked = snapshot.updated("feeForEventId", JsonPrimitive("transfer"))
+        val recurring = snapshot.updated("recurringId", JsonPrimitive("recurring"))
+        val stale = snapshot.updated("note", JsonPrimitive("Changed on Web"))
+        listOf(changed(emptyList()), changed(listOf(snapshot, snapshot)),
+            changed(listOf(linked)), changed(listOf(recurring)), changed(listOf(stale))).forEach {
+            assertTrue(runCatching { mutation.apply(it) }.isFailure)
+            assertTrue(!PendingCanonicalMutationIntent.fromMutation(mutation, "correct")
+                .isSatisfiedBy(it))
+        }
+        listOf(
+            listOf(CanonicalPurchaseFundingDraft("credit", "card-credit", 20.0)),
+            listOf(CanonicalPurchaseFundingDraft("account", "missing", 20.0)),
+            listOf(CanonicalPurchaseFundingDraft("account", "acc-main", 20.001)),
+            listOf(CanonicalPurchaseFundingDraft("account", "acc-main", 0.0)),
+            listOf(mixedDraft().funding.first(), mixedDraft().funding.first()),
+        ).forEach { invalid ->
+            assertTrue(runCatching { mutation.copy(expenseCorrection =
+                CanonicalExpenseCorrection(snapshot, invalid)).apply(original) }.isFailure)
+        }
+    }
+
+    @Test
+    fun singleAccountExpenseCanBecomeMixedWithoutChangingEventId() {
+        val original = createCanonicalTransactionEntryMutation(document, mixedDraft().copy(
+            funding = emptyList(), accountId = "acc-main"), "ordinary", now).apply(document)
+        val snapshot = original.state.array("events").single() as JsonObject
+        val corrected = EditCanonicalActivity("ordinary", "Mixed now", "Άλλο", "2026-09-02T11:00:00Z",
+            expenseCorrection = CanonicalExpenseCorrection(snapshot, mixedDraft().funding)).apply(original)
+        assertEquals("ordinary", corrected.canonicalEvents().single().id)
+        assertEquals(mixedDraft().funding, corrected.canonicalEvents().single().funding)
+        assertEquals(20.0, corrected.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(1000.0, corrected.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(87.65, corrected.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+    }
+
+    @Test
     fun twoRealAccountSourcesDoNotCreateCreditDebt() {
         val draft = mixedDraft().copy(funding = listOf(
             CanonicalPurchaseFundingDraft("account", "acc-cash", 12.35),

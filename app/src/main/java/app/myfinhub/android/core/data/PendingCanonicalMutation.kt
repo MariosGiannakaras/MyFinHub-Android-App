@@ -207,6 +207,9 @@ data class PendingCanonicalMutationIntent(
             legacyAccountId = payload.string("legacyAccountId"),
             legacyFromAccountId = payload.string("legacyFromAccountId"),
             legacyToAccountId = payload.string("legacyToAccountId"),
+            expenseCorrection = payload["expenseCorrection"]?.let {
+                CanonicalExpenseCorrection.fromJson(it as JsonObject)
+            },
         )
         PendingMutationKind.DELETE_ACTIVITY -> DeleteCanonicalActivity(
             transactionId = payload.string("transactionId").orEmpty(),
@@ -550,7 +553,10 @@ data class PendingCanonicalMutationIntent(
                 (it as? JsonObject)?.string("id") == eventId
             }
         }
-        PendingMutationKind.EDIT_ACTIVITY -> {
+        PendingMutationKind.EDIT_ACTIVITY -> if ("expenseCorrection" in payload) {
+            runCatching { (asMutation() as EditCanonicalActivity).expenseCorrectionSatisfiedBy(document) }
+                .getOrDefault(false)
+        } else {
             val id = payload.string("transactionId").orEmpty()
             val expectedNote = payload.string("note").orEmpty().trim()
             val expectedCategory = payload.string("category").orEmpty().trim()
@@ -839,6 +845,7 @@ data class PendingCanonicalMutationIntent(
                     mutation.legacyAccountId?.let { put("legacyAccountId", JsonPrimitive(it)) }
                     mutation.legacyFromAccountId?.let { put("legacyFromAccountId", JsonPrimitive(it)) }
                     mutation.legacyToAccountId?.let { put("legacyToAccountId", JsonPrimitive(it)) }
+                    mutation.expenseCorrection?.let { put("expenseCorrection", it.toJson()) }
                 }),
                 syncState = syncState,
             )
@@ -1249,6 +1256,11 @@ fun compactPendingMutationIntents(
     }
 
     if (next.kind == PendingMutationKind.EDIT_ACTIVITY && !transactionId.isNullOrBlank()) {
+        // Financial edits depend on the exact preceding snapshot; never collapse that chain.
+        if ("expenseCorrection" in next.payload || current.any {
+                it.kind == PendingMutationKind.EDIT_ACTIVITY && it.affectedTransactionId == transactionId &&
+                    "expenseCorrection" in it.payload
+            }) return current + next
         return current.filterNot {
             it.kind == PendingMutationKind.EDIT_ACTIVITY &&
                 it.affectedTransactionId == transactionId &&
