@@ -361,7 +361,7 @@ fun ProductionQuickEntryScreen(
             if (receiptImport != null && state.kind == QuickEntryKind.EXPENSE &&
                 state.amountText.isBlank() && state.note.isBlank() && state.recurringId.isBlank() &&
                 state.counterpartyId.isBlank() && !state.debitExpenseRequiresAccountChoice &&
-                !state.persisted && !savedLocally && !state.receiptDraft
+                !state.persisted && !savedLocally && !state.receiptDraft && !state.multiFunding
             ) {
                 OutlinedButton(
                     onClick = {
@@ -382,7 +382,7 @@ fun ProductionQuickEntryScreen(
                 modifier = Modifier.semantics { heading() },
             )
 
-            if (state.kind.needsPrimaryAccount) {
+            if (state.kind.needsPrimaryAccount && !state.multiFunding) {
                 val primaryAccounts = if (state.bankAlertDraft) state.accounts.filter { it.isPiraeusFundingAccount }
                     else state.accounts
                 CompactChoice(
@@ -394,6 +394,20 @@ fun ProductionQuickEntryScreen(
                     onSelected = { onAction(QuickEntryAction.AccountChanged(it)) },
                     searchable = true,
                 )
+            }
+
+            if (state.canUseMultiFunding || state.multiFunding) {
+                TextButton(
+                    enabled = editorEnabled,
+                    onClick = { onAction(QuickEntryAction.SetMultiFunding(!state.multiFunding)) },
+                    modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                        .testTag("quick_entry_multi_funding"),
+                ) {
+                    Text(if (state.multiFunding) "Χρήση μίας πηγής" else "Πληρωμή από περισσότερες πηγές")
+                }
+                if (state.multiFunding) {
+                    ProductionFundingEditor(state, onAction, editorEnabled)
+                }
             }
 
             if (state.kind.needsTransferAccounts || state.kind == QuickEntryKind.CARD_PAYMENT) {
@@ -887,6 +901,65 @@ private fun AdvancedKindSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProductionFundingEditor(
+    state: QuickEntryUiState,
+    onAction: (QuickEntryAction) -> Unit,
+    enabled: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
+        Text("Πηγές πληρωμής", style = MaterialTheme.typography.titleMedium)
+        Text("Μία αγορά, έως μία πιστωτική. Κάθε πηγή καταχωρίζεται μόνο για το δικό της ποσό.",
+            style = MaterialTheme.typography.bodySmall)
+        val choices = state.fundingChoices()
+        state.fundingRows.forEachIndexed { index, row ->
+            // The keyed group keeps the correct selector sheet attached if an earlier row is removed.
+            androidx.compose.runtime.key(row.id) {
+                CompactChoice(
+                    enabled = enabled,
+                    label = "Πηγή ${index + 1}",
+                    selectedId = row.sourceKey,
+                    choices = choices,
+                    searchable = true,
+                    onSelected = { onAction(QuickEntryAction.FundingSourceChanged(row.id, it)) },
+                )
+                MyFinHubOutlinedField(
+                    enabled = enabled,
+                    value = row.amountText,
+                    onValueChange = { onAction(QuickEntryAction.FundingAmountChanged(row.id, it)) },
+                    label = "Ποσό πηγής ${index + 1}",
+                    modifier = Modifier.testTag("quick_entry_funding_amount_${row.id}"),
+                    suffix = { Text("€") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                )
+                if (state.fundingRows.size > 2) {
+                    TextButton(
+                        enabled = enabled,
+                        onClick = { onAction(QuickEntryAction.RemoveFundingRow(row.id)) },
+                        modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                            .semantics { contentDescription = "Αφαίρεση πηγής ${index + 1}" },
+                    ) { Text("Αφαίρεση") }
+                }
+            }
+        }
+        if (state.fundingRows.size < 12) {
+            MyFinHubOutlinedAction(
+                enabled = enabled, label = "Προσθήκη πηγής", icon = MyFinHubIcons.Add,
+                onClick = { onAction(QuickEntryAction.AddFundingRow) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        val sum = state.fundingAllocatedCents()
+        Text(
+            "Άθροισμα πηγών: " + (sum?.let {
+                String.format(java.util.Locale.forLanguageTag("el-GR"), "%.2f €", it / 100.0)
+            } ?: "—"),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("quick_entry_funding_total"),
+        )
     }
 }
 

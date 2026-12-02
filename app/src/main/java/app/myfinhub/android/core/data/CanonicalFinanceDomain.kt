@@ -70,6 +70,7 @@ data class CanonicalEvent(
     val creditDelta: Double,
     /** Web treats missing/null savingAmount differently from an explicit numeric zero. */
     val savingAmountWasProvided: Boolean = false,
+    val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
 )
 
 data class CanonicalScheduledItem(
@@ -220,6 +221,13 @@ fun CanonicalFinanceDocument.canonicalEvents(): List<CanonicalEvent> =
             savingAmountWasProvided = event.number("savingAmount") != null,
             receivableDelta = event.number("receivableDelta") ?: 0.0,
             creditDelta = event.number("creditDelta") ?: 0.0,
+            funding = if (event.string("kind") == "expense") event.array("funding").mapNotNull { raw ->
+                val row = raw as? JsonObject ?: return@mapNotNull null
+                val kind = row.string("kind")?.takeIf { it == "account" || it == "credit" } ?: return@mapNotNull null
+                val id = row.string("sourceId")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val amount = row.number("amount")?.takeIf { it.isFinite() && it > 0.0 } ?: return@mapNotNull null
+                CanonicalPurchaseFundingDraft(kind, id, amount)
+            }.takeIf { it.size >= 2 && it.size == event.array("funding").size }.orEmpty() else emptyList(),
         )
     }
 

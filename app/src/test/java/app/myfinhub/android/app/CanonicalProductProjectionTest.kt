@@ -1238,7 +1238,7 @@ class CanonicalProductProjectionTest {
                    "note":"Mixed 100 euro purchase","cardId":"card-A",
                    "statementId":"statement-A","amount":100,
                    "creditDelta":-40,"funding":[
-                     {"kind":"cash","amount":60},{"kind":"credit","amount":40}]},
+                     {"kind":"account","sourceId":"cash","amount":60},{"kind":"credit","sourceId":"card-A","amount":40}]},
                  {"id":"cash-only","date":"2026-10-21","kind":"expense",
                    "cardId":"card-A","statementId":"statement-A","amount":30,
                    "creditDelta":-30}
@@ -1246,6 +1246,9 @@ class CanonicalProductProjectionTest {
         """.trimIndent()).jsonObject)
         val before = doc.raw
         val projected = projectCanonicalProduct(doc, LocalDate.of(2026, 10, 22))
+        val activity = projected.activityState.items.single { it.id == "credit-split" }
+        assertEquals(listOf(60.0, 40.0), activity.fundingSources.map { it.amount })
+        assertEquals(listOf("Cash", "Main credit"), activity.fundingSources.map { it.label })
         val card = projected.moneyState.cards.single { it.id == "card-A" }
         assertEquals(listOf("credit-split"), card.activity.map { it.id })
         assertEquals(-40.0, card.activity.single().amount, 0.001)

@@ -177,16 +177,18 @@ class WebCreditStatementEventPreparationTest {
     }
 
     @Test fun mixedFundingExpenseCreatesStatementButPlainExpenseDoesNot() {
-        val expense = JsonObject(event("m1", "2026-10-20", "expense", "visa")
-            .toMutableMap().apply {
-                put("amount", JsonPrimitive(130.0))
-                put("creditDelta", JsonPrimitive(-40.0))
-                put("funding", kotlinx.serialization.json.JsonArray(listOf(
-                    JsonObject(mapOf("kind" to JsonPrimitive("cash"), "amount" to JsonPrimitive(90.0))),
-                    JsonObject(mapOf("kind" to JsonPrimitive("credit"), "amount" to JsonPrimitive(40.0)))
-                )))
-            })
-        val first = append(data, expense)
+        val withCash = data.copy(raw = JsonObject(data.raw + ("seed" to
+            Json.parseToJsonElement("""{"accounts":[{"id":"cash","kind":"cash","name":"Cash"}]}""").jsonObject)))
+        val first = createCanonicalTransactionEntryMutation(
+            withCash,
+            CanonicalTransactionEntryDraft(
+                kind = "expense", date = "2026-10-20", amount = 130.0,
+                funding = listOf(
+                    CanonicalPurchaseFundingDraft("account", "cash", 90.0),
+                    CanonicalPurchaseFundingDraft("credit", "visa", 40.0),
+                ),
+            ), "m1", now,
+        ).apply(withCash)
         val created = first.state.array("creditStatements").single() as JsonObject
         assertEquals("visa:2026-10-25", created.string("id"))
         assertEquals(created.string("id"),

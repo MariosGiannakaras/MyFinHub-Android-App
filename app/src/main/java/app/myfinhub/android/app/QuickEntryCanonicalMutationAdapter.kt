@@ -7,6 +7,8 @@ import app.myfinhub.android.core.data.CanonicalTransactionSplitDraft
 import app.myfinhub.android.core.data.createCanonicalTransactionEntryMutation
 import app.myfinhub.android.feature.quickentry.QuickEntryKind
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
+import app.myfinhub.android.feature.quickentry.canonicalFundingDrafts
+import app.myfinhub.android.feature.quickentry.multiFunding
 
 internal fun createQuickEntryCanonicalMutation(
     document: CanonicalFinanceDocument,
@@ -31,7 +33,7 @@ internal fun createQuickEntryCanonicalMutation(
         note = state.note,
         category = state.category.takeIf { state.kind.usesCategory },
         subcategory = state.subcategory.takeIf { state.kind.usesCategory && it.isNotBlank() },
-        accountId = state.accountId.takeIf { state.kind.needsPrimaryAccount },
+        accountId = state.accountId.takeIf { state.kind.needsPrimaryAccount && !state.multiFunding },
         fromAccountId = state.fromAccountId.takeIf {
             state.kind.needsTransferAccounts || state.kind == QuickEntryKind.CARD_PAYMENT
         },
@@ -55,6 +57,7 @@ internal fun createQuickEntryCanonicalMutation(
         // The explicit source remains correct even if the user note says Pay & Save.
         savingSource = if (state.kind == QuickEntryKind.SAVING) "manual_transfer" else null,
         actualBalance = actualBalance,
+        funding = state.canonicalFundingDrafts(),
         parts = if (state.kind == QuickEntryKind.SPLIT) {
             state.splitParts.map { part ->
                 CanonicalTransactionSplitDraft(

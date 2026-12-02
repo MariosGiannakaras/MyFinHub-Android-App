@@ -6,11 +6,87 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CanonicalTransactionEntryMutationTest {
     private val document = transactionEntryFixture()
     private val now = "2026-09-02T10:00:00Z"
+
+    private fun mixedDraft() = CanonicalTransactionEntryDraft(
+        kind = "expense", date = "2026-09-02", amount = 20.0, category = "Τρόφιμα",
+        funding = listOf(
+            CanonicalPurchaseFundingDraft("account", "acc-cash", 12.35),
+            CanonicalPurchaseFundingDraft("credit", "card-credit", 7.65),
+        ),
+    )
+
+    @Test
+    fun mixedFundingIsOneExpenseAndReplayDoesNotDuplicateIt() {
+        val mutation = createCanonicalTransactionEntryMutation(document, mixedDraft(), "mixed", now)
+        val pending = PendingCanonicalMutationIntent.fromMutation(mutation, "intent-mixed")
+        val result = pending.asMutation().apply(document)
+        val event = result.canonicalEvents().single()
+        assertEquals("mixed", event.id)
+        assertEquals("expense", event.kind)
+        assertEquals("acc-cash", event.accountId)
+        assertEquals("card-credit", event.cardId)
+        assertEquals(listOf(-12.35, -7.65), event.legs.map { it.amount })
+        assertEquals(mixedDraft().funding, event.funding)
+        assertEquals(20.0, result.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(87.65, result.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        assertEquals(7.65, result.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+        assertEquals(result.raw, pending.asMutation().apply(result).raw)
+
+        val edited = EditCanonicalActivity("mixed", "New description", "Άλλο", now).apply(result)
+        assertEquals(event.funding, edited.canonicalEvents().single().funding)
+        assertEquals(event.legs, edited.canonicalEvents().single().legs)
+        val deleted = DeleteCanonicalActivity("mixed", now).apply(edited)
+        assertTrue(deleted.canonicalEvents().isEmpty())
+        assertEquals(document.accountBalances("2026-09-02"), deleted.accountBalances("2026-09-02"))
+        assertEquals(0.0, deleted.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+    }
+
+    @Test
+    fun mixedFundingRejectsDuplicateUnknownCardOrFractionalAmountsAndStaleReplay() {
+        val valid = mixedDraft()
+        listOf(
+            valid.copy(amount = 20.01),
+            valid.copy(funding = listOf(valid.funding.first(), valid.funding.first())),
+            valid.copy(funding = listOf(valid.funding.first(), valid.funding.last().copy(sourceId = "card-debit"))),
+            valid.copy(funding = listOf(valid.funding.first().copy(amount = 12.351), valid.funding.last())),
+            valid.copy(funding = listOf(valid.funding.first().copy(sourceId = "missing"), valid.funding.last())),
+            valid.copy(accountId = "acc-main"),
+            valid.copy(kind = "split"),
+        ).forEachIndexed { index, draft ->
+            assertTrue("invalid draft $index", runCatching {
+                createCanonicalTransactionEntryMutation(document, draft, "invalid-$index", now)
+            }.isFailure)
+        }
+        val immutable = createCanonicalTransactionEntryMutation(document, valid, "stale", now)
+        val cards = document.state.array("cards")
+        val stale = document.copy(raw = JsonObject(document.raw + ("state" to JsonObject(
+            document.state + ("cards" to JsonArray(cards.map {
+                val row = it as JsonObject
+                if (row.string("id") == "card-credit") JsonObject(row + ("active" to JsonPrimitive(false))) else row
+            }))
+        ))))
+        assertTrue(runCatching { immutable.apply(stale) }.isFailure)
+        assertEquals(0, stale.canonicalEvents().size)
+    }
+
+    @Test
+    fun twoRealAccountSourcesDoNotCreateCreditDebt() {
+        val draft = mixedDraft().copy(funding = listOf(
+            CanonicalPurchaseFundingDraft("account", "acc-cash", 12.35),
+            CanonicalPurchaseFundingDraft("account", "acc-main", 7.65),
+        ))
+        val result = createCanonicalTransactionEntryMutation(document, draft, "two-accounts", now).apply(document)
+        assertEquals(null, result.canonicalEvents().single().cardId)
+        assertEquals(992.35, result.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(20.0, result.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(0.0, result.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+    }
 
     @Test
     fun incomeAndRefund_creditAssetButHaveDifferentFlowSemantics() {

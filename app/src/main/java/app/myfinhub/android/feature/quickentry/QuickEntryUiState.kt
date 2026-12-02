@@ -167,6 +167,7 @@ data class QuickEntryUiState(
     val bankAlertDraft: Boolean = false,
     val bankAlertCardLastFour: String? = null,
     val bankSmsInboxId: String? = null,
+    val fundingRows: List<QuickEntryFundingRow> = emptyList(),
 ) {
     /** Pending inbox record is reserved until this unsaved reviewed draft is reset or saved. */
     val activeBankSmsDraftId: String?
@@ -230,6 +231,11 @@ sealed interface QuickEntryAction {
     data class PersonChanged(val value: String) : QuickEntryAction
     data class ExpectedReturnDateChanged(val value: String) : QuickEntryAction
     data class ActualBalanceChanged(val value: String) : QuickEntryAction
+    data class SetMultiFunding(val enabled: Boolean) : QuickEntryAction
+    data object AddFundingRow : QuickEntryAction
+    data class RemoveFundingRow(val id: String) : QuickEntryAction
+    data class FundingSourceChanged(val id: String, val key: String) : QuickEntryAction
+    data class FundingAmountChanged(val id: String, val value: String) : QuickEntryAction
     data object ApplySuggestedExpenseSplit : QuickEntryAction
     data object AddSplitPart : QuickEntryAction
     data class RemoveSplitPart(val id: String) : QuickEntryAction
@@ -274,6 +280,34 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
     is QuickEntryAction.PersonChanged -> state.changed(person = action.value)
     is QuickEntryAction.ExpectedReturnDateChanged -> state.changed(expectedReturnDateText = action.value)
     is QuickEntryAction.ActualBalanceChanged -> state.changed(actualBalanceText = action.value)
+    is QuickEntryAction.SetMultiFunding -> {
+        if (action.enabled && !state.canUseMultiFunding) state
+        else if (action.enabled && state.fundingRows.isEmpty()) state.withFundingRows(listOf(
+            QuickEntryFundingRow("funding-1", state.accountId.takeIf { idExists(state, it) }
+                ?.let { "account:$it" }.orEmpty()),
+            QuickEntryFundingRow("funding-2"),
+        ))
+        else if (!action.enabled && state.fundingRows.isNotEmpty()) state.withFundingRows(emptyList())
+        else state
+    }
+    QuickEntryAction.AddFundingRow -> {
+        if (!state.multiFunding || !state.canUseMultiFunding || state.fundingRows.size >= 12) state
+        else {
+            val ids = state.fundingRows.map { it.id }.toSet()
+            val id = (1..12).map { "funding-$it" }.first { it !in ids }
+            state.withFundingRows(state.fundingRows + QuickEntryFundingRow(id))
+        }
+    }
+    is QuickEntryAction.RemoveFundingRow -> {
+        if (state.fundingRows.size <= 2) state
+        else state.withFundingRows(state.fundingRows.filterNot { it.id == action.id })
+    }
+    is QuickEntryAction.FundingSourceChanged -> state.withFundingRows(state.fundingRows.map {
+        if (it.id == action.id) it.copy(sourceKey = action.key) else it
+    })
+    is QuickEntryAction.FundingAmountChanged -> state.withFundingRows(state.fundingRows.map {
+        if (it.id == action.id) it.copy(amountText = action.value) else it
+    })
     QuickEntryAction.ApplySuggestedExpenseSplit -> {
         val prepared = state.safeWebExpenseSplitSuggestions()
         if (prepared.isEmpty()) state else state.copy(
@@ -390,6 +424,7 @@ private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEnt
 
     return state.copy(
         kind = kind,
+        fundingRows = emptyList(),
         receiptDraft = false,
         bankAlertDraft = false,
         bankAlertCardLastFour = null,
@@ -585,6 +620,7 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
         bankAlertDraft = false,
         bankAlertCardLastFour = null,
         bankSmsInboxId = null,
+        fundingRows = emptyList(),
         amountText = "",
         dateText = LocalDate.now().toString(),
         note = "",
@@ -629,7 +665,10 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
         }
     }
 
-    if (state.kind.needsPrimaryAccount && !idExists(state, state.accountId)) {
+    if (state.multiFunding) {
+        state.fundingProblem()?.let { return state.invalid(it) }
+    }
+    if (state.kind.needsPrimaryAccount && !state.multiFunding && !idExists(state, state.accountId)) {
         return state.invalid("Διάλεξε διαθέσιμο λογαριασμό.")
     }
 
