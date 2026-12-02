@@ -83,6 +83,11 @@ import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.designsystem.WebCategoryIconPolicy
 import app.myfinhub.android.designsystem.rememberWebCategoryIcon
 import app.myfinhub.android.core.data.moneyToCents
+import app.myfinhub.android.core.data.CanonicalExpenseCorrection
+import app.myfinhub.android.core.data.canonicalExpenseCorrectionSources
+import app.myfinhub.android.core.data.sameExpenseSnapshot
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.ui.FinanceCacheNotice
 import app.myfinhub.android.feature.quickentry.DateEntryField
 import app.myfinhub.android.feature.utilities.amountVisibilityText
@@ -1528,6 +1533,9 @@ fun ActivityEditScreen(
     onBack: () -> Unit,
     onSave: (String, String, String, String, ActivityLegacyEdit?) -> Unit,
     onSaved: () -> Unit,
+    expenseFundingChoices: List<Pair<String, String>> = emptyList(),
+    expenseCorrectionCompletion: Long = 0,
+    onSaveExpense: ((String, String, String, String, CanonicalExpenseCorrection) -> Unit)? = null,
 ) {
     if (item == null) {
         Scaffold(
@@ -1577,6 +1585,39 @@ fun ActivityEditScreen(
     var category by rememberSaveable(item.id) { mutableStateOf(item.category.orEmpty()) }
     var subcategory by rememberSaveable(item.id) { mutableStateOf(item.subcategory.orEmpty()) }
     val isLegacy = item.isLegacyTransaction
+    // Capture once, including across saved-instance restoration: a refreshed Web
+    // revision must not silently become the expected version of an open editor.
+    val expectedExpenseJson = rememberSaveable(item.id) {
+        item.expenseCorrectionSnapshot?.toString().orEmpty()
+    }
+    val expectedExpense = remember(expectedExpenseJson) {
+        runCatching { Json.parseToJsonElement(expectedExpenseJson) as JsonObject }.getOrNull()
+    }
+    val originalExpenseSources = remember(expectedExpense) {
+        expectedExpense?.let(::canonicalExpenseCorrectionSources).orEmpty()
+    }
+    val editExpense = !isLegacy && onSaveExpense != null && originalExpenseSources.isNotEmpty()
+    var expenseKeys by rememberSaveable(item.id) {
+        mutableStateOf(ArrayList(originalExpenseSources.map { "${it.kind}:${it.sourceId}" }))
+    }
+    var expenseAmounts by rememberSaveable(item.id) {
+        mutableStateOf(ArrayList(originalExpenseSources.map {
+            String.format(Locale.US, "%.2f", it.amount)
+        }))
+    }
+    var requestedExpenseCorrection by rememberSaveable(item.id) { mutableStateOf(false) }
+    var requestedExpenseCompletion by rememberSaveable(item.id) { mutableStateOf(0L) }
+    val correctedSources = activityExpenseFundingDraft(expenseKeys, expenseAmounts,
+        expenseFundingChoices.map { it.first }.toSet())
+    // Historical inactive sources do not prevent an otherwise metadata-only edit.
+    val draftSources = activityExpenseFundingDraft(expenseKeys, expenseAmounts, expenseKeys.toSet())
+    val expenseDirty = editExpense && draftSources != originalExpenseSources
+    val expenseVersionChanged = editExpense && (item.expenseCorrectionSnapshot?.let { current ->
+        expectedExpense?.let { sameExpenseSnapshot(current, it) }
+    } != true)
+    val needsExpenseCorrection = expenseDirty || (editExpense &&
+        originalExpenseSources.any { it.kind == "credit" } &&
+        date != expectedExpense?.get("date")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content })
     var legacyType by rememberSaveable(item.id) { mutableStateOf(item.canonicalKind) }
     var legacyAmountText by rememberSaveable(item.id) {
         mutableStateOf((if (item.canonicalKind == "expense") -item.amount else item.amount).toString())
@@ -1641,11 +1682,12 @@ fun ActivityEditScreen(
     val dirty = date != item.rawDate.take(10) ||
         note != item.note ||
         category != item.category.orEmpty() ||
-        subcategory != item.subcategory.orEmpty() || legacyDirty
+        subcategory != item.subcategory.orEmpty() || legacyDirty || expenseDirty
     // Imported and canonical transactions may have no description; account/date/
     // category corrections must not force the owner to fabricate a note.
     val valid = parsedDate != null &&
-        (!isLegacy || (legacyAmountValid && legacyAccountValid))
+        (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
+        (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null)
 
     val saveBusy = mutationInFlight || (saveRequested && !mutationBlocked)
     val saveHint = when {
@@ -1655,6 +1697,8 @@ fun ActivityEditScreen(
         parsedDate == null -> "Συμπλήρωσε έγκυρη ημερομηνία."
         isLegacy && !legacyAmountValid -> "Συμπλήρωσε έγκυρο ποσό."
         isLegacy && !legacyAccountValid -> "Επίλεξε τους κατάλληλους λογαριασμούς."
+        expenseVersionChanged -> "Η αγορά άλλαξε. Άνοιξε ξανά την κίνηση."
+        needsExpenseCorrection && correctedSources == null -> "Επίλεξε διαφορετικές διαθέσιμες πηγές με θετικά ακριβή ποσά (έως μία πιστωτική)."
         !dirty -> "Δεν υπάρχουν αλλαγές για αποθήκευση."
         else -> null
     }
@@ -1684,7 +1728,13 @@ fun ActivityEditScreen(
         requestedLegacyAccountId,
         requestedLegacyFromAccountId,
         requestedLegacyToAccountId,
+        item.expenseCorrectionSnapshot,
+        requestedExpenseCorrection,
+        expenseCorrectionCompletion,
     ) {
+        val expensePersisted = !requestedExpenseCorrection ||
+            (item.expenseCorrectionSnapshot?.let(::canonicalExpenseCorrectionSources) == draftSources &&
+                draftSources != null && item.expenseCorrectionSnapshot != expectedExpense)
         val legacyPersisted = !isLegacy || (
             item.canonicalKind == requestedLegacyType &&
                 runCatching { moneyToCents(
@@ -1696,11 +1746,14 @@ fun ActivityEditScreen(
                         item.toAccountId == requestedLegacyToAccountId
                 } else item.accountId == requestedLegacyAccountId)
         )
-        val persisted = saveRequested &&
+        val expenseAttemptFinished = !requestedExpenseCorrection ||
+            (!mutationInFlight && expenseCorrectionCompletion != requestedExpenseCompletion)
+        val persisted = saveRequested && expenseAttemptFinished &&
+            (!requestedExpenseCorrection || !mutationBlocked) &&
             item.rawDate.take(10) == requestedDate &&
             item.note == requestedNote &&
             item.category.orEmpty() == requestedCategory &&
-            item.subcategory.orEmpty() == requestedSubcategory && legacyPersisted
+            item.subcategory.orEmpty() == requestedSubcategory && legacyPersisted && expensePersisted
         when {
             persisted -> {
                 saveRequested = false
@@ -1709,12 +1762,13 @@ fun ActivityEditScreen(
             }
             // A synchronous mutation rejection can block before any in-flight
             // callback. Release the submit lock so Back/Discard still works.
-            saveRequested && mutationBlocked && !mutationInFlight -> {
+            saveRequested && !mutationInFlight &&
+                (mutationBlocked || (requestedExpenseCorrection && expenseAttemptFinished)) -> {
                 saveRequested = false
                 observedMutationInFlight = false
             }
             saveRequested && mutationInFlight -> observedMutationInFlight = true
-            saveRequested && observedMutationInFlight && !mutationInFlight -> {
+            saveRequested && !requestedExpenseCorrection && observedMutationInFlight && !mutationInFlight -> {
                 saveRequested = false
                 observedMutationInFlight = false
             }
@@ -1757,8 +1811,13 @@ fun ActivityEditScreen(
                             requestedLegacyAccountId = legacyAccountId
                             requestedLegacyFromAccountId = legacyFromAccountId
                             requestedLegacyToAccountId = legacyToAccountId
+                            requestedExpenseCorrection = needsExpenseCorrection
+                            requestedExpenseCompletion = expenseCorrectionCompletion
                             saveRequested = true
-                            onSave(
+                            if (needsExpenseCorrection) requireNotNull(onSaveExpense)(
+                                date, note.trim(), category, subcategory,
+                                CanonicalExpenseCorrection(requireNotNull(expectedExpense), requireNotNull(correctedSources)),
+                            ) else onSave(
                                 date, note.trim(), category, subcategory,
                                 if (isLegacy) ActivityLegacyEdit(
                                     type = legacyType,
@@ -1875,6 +1934,63 @@ fun ActivityEditScreen(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+            } else if (editExpense) {
+                val fieldsEnabled = !mutationInFlight && !saveRequested && !item.pendingSync
+                ActivityReadField("Τύπος", item.typeLabel)
+                Text("Πηγές πληρωμής", style = MaterialTheme.typography.titleMedium)
+                Text("Το συνολικό ποσό υπολογίζεται από τις πηγές. Η αγορά παραμένει μία κίνηση.",
+                    style = MaterialTheme.typography.bodySmall)
+                expenseKeys.forEachIndexed { index, sourceKey ->
+                    androidx.compose.runtime.key(index) {
+                        val originalLabel = originalExpenseSources.firstOrNull {
+                            "${it.kind}:${it.sourceId}" == sourceKey
+                        }?.let { source ->
+                            item.fundingSources.getOrNull(originalExpenseSources.indexOf(source))?.label
+                                ?: item.accountLabel
+                        }
+                        val choices = if (expenseFundingChoices.none { it.first == sourceKey } &&
+                            originalLabel != null) expenseFundingChoices + (sourceKey to "$originalLabel · Μη διαθέσιμη")
+                        else expenseFundingChoices
+                        S3ChoiceField(
+                            label = "Πηγή ${index + 1}", selectedId = sourceKey, choices = choices,
+                            enabled = fieldsEnabled,
+                            onSelected = { selected ->
+                                expenseKeys = ArrayList(expenseKeys).apply { this[index] = selected }
+                            },
+                            placeholder = "Επίλεξε πηγή πληρωμής",
+                        )
+                        MyFinHubOutlinedField(
+                            value = expenseAmounts[index],
+                            onValueChange = { value ->
+                                expenseAmounts = ArrayList(expenseAmounts).apply { this[index] = value }
+                            },
+                            label = "Ποσό πηγής ${index + 1}",
+                            modifier = Modifier.testTag("activity_expense_funding_amount_$index"),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            visualTransformation = if (amountsVisible || LocalInspectionMode.current)
+                                VisualTransformation.None else PasswordVisualTransformation(),
+                            enabled = fieldsEnabled,
+                        )
+                        if (expenseKeys.size > 1) TextButton(
+                            enabled = fieldsEnabled,
+                            onClick = {
+                                expenseKeys = ArrayList(expenseKeys).apply { removeAt(index) }
+                                expenseAmounts = ArrayList(expenseAmounts).apply { removeAt(index) }
+                            },
+                        ) { Text("Αφαίρεση πηγής ${index + 1}") }
+                    }
+                }
+                if (expenseKeys.size < 12) OutlinedButton(
+                    enabled = fieldsEnabled,
+                    onClick = {
+                        expenseKeys = ArrayList(expenseKeys).apply { add("") }
+                        expenseAmounts = ArrayList(expenseAmounts).apply { add("") }
+                    },
+                ) { Text("Προσθήκη πηγής") }
+                ActivityReadField("Συνολικό ποσό", draftSources?.sumOf { it.amount }?.let { total ->
+                    amountVisibilityText(String.format(Locale.forLanguageTag("el-GR"), "%.2f €", total),
+                        amountsVisible || LocalInspectionMode.current)
+                } ?: "—")
             } else {
                 ActivityReadField(
                     "Ποσό",

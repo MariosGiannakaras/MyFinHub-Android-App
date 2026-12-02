@@ -97,6 +97,7 @@ import app.myfinhub.android.feature.quickentry.QuickEntryBackGuard
 import app.myfinhub.android.feature.quickentry.QuickEntryKind
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
+import app.myfinhub.android.feature.quickentry.fundingChoices
 import app.myfinhub.android.feature.quickentry.QuickEntryViewModel
 import app.myfinhub.android.feature.utilities.AppDiagnosticsSnapshot
 import app.myfinhub.android.feature.utilities.FrontendUtilitiesAction
@@ -153,6 +154,7 @@ internal fun MyFinHubAppContent(
     onActivityAction: (ActivityAction) -> Unit = {},
     activityMutationInFlight: Boolean = false,
     activityMutationBlocked: Boolean = false,
+    expenseCorrectionCompletion: Long = 0,
     quickEntryState: QuickEntryUiState = QuickEntryUiState(),
     onQuickEntryAction: (QuickEntryAction) -> Unit = {},
     quickEntryMutationInFlight: Boolean = false,
@@ -617,6 +619,17 @@ internal fun MyFinHubAppContent(
                             }
                         },
                         onSaved = { activeBackStack.removeLastOrNull() },
+                        expenseFundingChoices = quickEntryState.fundingChoices(),
+                        expenseCorrectionCompletion = expenseCorrectionCompletion,
+                        onSaveExpense = { date, note, category, subcategory, correction ->
+                            if (activityState.canMutateCurrentActivity(
+                                    route.eventId, activityMutationBlocked || activityMutationInFlight,
+                                )
+                            ) onActivityAction(ActivityAction.SaveEdit(
+                                id = route.eventId, note = note, category = category,
+                                date = date, subcategory = subcategory, expenseCorrection = correction,
+                            ))
+                        },
                     )
                 }
                 entry<AppRoute.CategoryActivity> { route ->

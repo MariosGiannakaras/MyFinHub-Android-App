@@ -12,7 +12,7 @@ import org.junit.Test
 class WebCreditStatementEventPreparationTest {
     private val now = "2026-10-15T11:45:00Z"
     private val data = CanonicalFinanceDocument(Json.parseToJsonElement("""
-      {"seed":{"accounts":[]},"state":{"cards":[
+      {"seed":{"accounts":[{"id":"cash","name":"Cash","kind":"cash"}]},"state":{"cards":[
         {"id":"visa","kind":"credit","active":true,
           "statementClosingDay":25,"statementDueDay":5,"statementBoundaryRule":"next-cycle"},
         {"id":"debit","kind":"debit","active":true}
@@ -32,6 +32,24 @@ class WebCreditStatementEventPreparationTest {
 
     private fun append(doc: CanonicalFinanceDocument, e: JsonObject): CanonicalFinanceDocument =
         AppendCanonicalEvent(e, now).apply(doc)
+
+    @Test fun movingMixedPurchaseToDifferentCycleKeepsIdentityAndReassignsOnlyItsCreditShare() {
+        val sources = listOf(CanonicalPurchaseFundingDraft("account", "cash", 20.0),
+            CanonicalPurchaseFundingDraft("credit", "visa", 5.0))
+        val original = createCanonicalTransactionEntryMutation(data,
+            CanonicalTransactionEntryDraft(kind = "expense", date = "2026-10-24", amount = 25.0,
+                funding = sources, note = "Mixed"), "mixed", now).apply(data)
+        val snapshot = original.state.array("events").single() as JsonObject
+        assertEquals("visa:2026-10-25", snapshot.string("statementId"))
+        val corrected = EditCanonicalActivity("mixed", "Mixed", "", "2026-10-26T11:00:00Z",
+            date = "2026-10-26", expenseCorrection = CanonicalExpenseCorrection(snapshot, sources))
+            .apply(original)
+        val updated = corrected.state.array("events").single() as JsonObject
+        assertEquals("mixed", updated.string("id"))
+        assertEquals("visa:2026-11-25", updated.string("statementId"))
+        assertEquals(2, corrected.state.array("creditStatements").size)
+        assertEquals(-5.0, corrected.canonicalEvents().single().creditDelta, 0.001)
+    }
 
     @Test fun purchasesUseWebNextCycleRuleAndReuseStatementOnReplay() {
         val first = append(data, event("p1","2026-10-24","card_purchase","visa"))

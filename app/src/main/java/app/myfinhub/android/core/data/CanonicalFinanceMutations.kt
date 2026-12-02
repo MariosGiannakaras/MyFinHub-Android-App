@@ -213,10 +213,48 @@ data class EditCanonicalActivity(
     val legacyAccountId: String? = null,
     val legacyFromAccountId: String? = null,
     val legacyToAccountId: String? = null,
+    val expenseCorrection: CanonicalExpenseCorrection? = null,
 ) : CanonicalFinanceMutation {
     override val description: String = "Αποθήκευση αλλαγών κίνησης"
 
+    private fun corrected(document: CanonicalFinanceDocument): PreparedCanonicalCreditStatementEvent {
+        val correction = requireNotNull(expenseCorrection)
+        require(legacyType == null && correction.expected.string("id") == transactionId)
+        val normalizedDate = date?.trim()?.also { LocalDate.parse(it) }
+        var metadata = correction.expected.updated("note", JsonPrimitive(note.trim()))
+            .updated("category", category.trim().takeIf(String::isNotBlank)?.let(::JsonPrimitive))
+        if (normalizedDate != null) metadata = metadata.updated("date", JsonPrimitive(normalizedDate))
+        if (subcategory != null) metadata = metadata.updated("subcategory",
+            subcategory.trim().takeIf(String::isNotBlank)?.let(::JsonPrimitive))
+        return document.correctedExpense(correction, metadata, nowIso)
+    }
+
+    internal fun expenseCorrectionSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
+        runCatching {
+            val current = document.uniqueCorrectableExpense(transactionId) ?: return@runCatching false
+            val prepared = corrected(document)
+            sameExpenseSnapshot(current, prepared.event) && prepared.statements == document.state.array("creditStatements")
+        }.getOrDefault(false)
+
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
+        if (expenseCorrection != null) {
+            val current = requireNotNull(document.uniqueCorrectableExpense(transactionId)) {
+                "Η αγορά δεν είναι πλέον διαθέσιμη για ασφαλή διόρθωση."
+            }
+            if (expenseCorrectionSatisfiedBy(document)) return document
+            require(sameExpenseSnapshot(current, expenseCorrection.expected)) {
+                "Η αγορά άλλαξε στο μεταξύ. Άνοιξε ξανά την κίνηση."
+            }
+            val prepared = corrected(document)
+            val events = document.state.array("events").map {
+                if (it == current) prepared.event else it
+            }
+            var state = document.state.updated("events", JsonArray(events))
+            if (prepared.statements != document.state.array("creditStatements")) {
+                state = state.updated("creditStatements", JsonArray(prepared.statements))
+            }
+            return document.withMutableState(state, nowIso)
+        }
         val normalizedNote = note.trim()
         require(normalizedNote.isNotBlank()) { "Η σημείωση δεν μπορεί να είναι κενή." }
         val normalizedCategory = category.trim()

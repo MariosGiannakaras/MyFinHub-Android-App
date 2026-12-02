@@ -887,6 +887,7 @@ private fun FinanceProductSurface(
                         onActivityAction = onActivityAction,
                         activityMutationInFlight = state.saving,
                         activityMutationBlocked = state.saving || state.issue != null,
+                        expenseCorrectionCompletion = state.expenseCorrectionCompletion,
                         quickEntryState = projection.quickEntryState,
                         onQuickEntryAction = onQuickEntryAction,
                         quickEntryMutationInFlight = state.saving,

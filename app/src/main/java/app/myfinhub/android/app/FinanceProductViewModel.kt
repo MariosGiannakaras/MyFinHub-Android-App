@@ -169,6 +169,7 @@ sealed interface FinanceProductState {
         val pendingReviewCount: Int = 0,
         /** Always reflects the durable queue, even when pending UI is intentionally hidden online. */
         val backupPendingChangeCount: Int = 0,
+        val expenseCorrectionCompletion: Long = 0,
     ) : FinanceProductState
     data class Failure(
         val message: String,
@@ -295,6 +296,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     /** A rejected canonical GET blocks remote money writes until a fresh validated GET. */
     private var serverReadBlocked = false
     private var mutationLaunchInFlight = false
+    private var expenseCorrectionCompletion = 0L
     private var loadJob: Job? = null
     private var mutationJob: Job? = null
     private var providerCatalogJob: Job? = null
@@ -570,6 +572,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                         legacyAccountId = action.legacy?.accountId,
                         legacyFromAccountId = action.legacy?.fromAccountId,
                         legacyToAccountId = action.legacy?.toAccountId,
+                        expenseCorrection = action.expenseCorrection,
                     ),
                 )
             }
@@ -1980,6 +1983,13 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 }
             } finally {
                 mutationLaunchInFlight = false
+                if (mutation is EditCanonicalActivity && mutation.expenseCorrection != null) {
+                    expenseCorrectionCompletion++
+                    val current = mutableState.value as? FinanceProductState.Ready
+                    if (current != null) mutableState.value = current.copy(
+                        expenseCorrectionCompletion = expenseCorrectionCompletion,
+                    )
+                }
             }
         }
     }
@@ -2278,6 +2288,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             latestPendingChange = if (exposePending) latestPendingChangeUi() else null,
             pendingReviewCount = counts.visibleReviewCount,
             backupPendingChangeCount = counts.blockingBackupCount,
+            expenseCorrectionCompletion = expenseCorrectionCompletion,
         )
     }
 
@@ -2303,6 +2314,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             latestPendingChange = if (exposePending) latestPendingChangeUi() else null,
             pendingReviewCount = counts.visibleReviewCount,
             backupPendingChangeCount = counts.blockingBackupCount,
+            expenseCorrectionCompletion = expenseCorrectionCompletion,
         )
     }
 

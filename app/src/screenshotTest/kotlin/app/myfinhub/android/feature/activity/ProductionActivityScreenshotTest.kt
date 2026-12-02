@@ -253,3 +253,46 @@ private fun pendingActivityItems(): List<ActivityItem> = listOf(
         accountId = "piraeus-payroll",
     ),
 )
+
+@PreviewTest
+@Preview(name = "production_activity_expense_correction_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivityExpenseCorrectionLightScreenshot() { ProductionActivityExpenseCorrectionFixture(false) }
+
+@PreviewTest
+@Preview(name = "production_activity_expense_correction_dark", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivityExpenseCorrectionDarkScreenshot() { ProductionActivityExpenseCorrectionFixture(true) }
+
+@PreviewTest
+@Preview(name = "production_activity_expense_correction_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionActivityExpenseCorrectionLargeFontScreenshot() { ProductionActivityExpenseCorrectionFixture(false) }
+
+@Composable
+private fun ProductionActivityExpenseCorrectionFixture(darkTheme: Boolean) {
+    val snapshot = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"mixed","kind":"expense","date":"2026-10-20","note":"Εβδομαδιαίες αγορές",
+         "amount":20,"category":"Τρόφιμα","accountId":"cash","cardId":"visa","creditDelta":-7.65,
+         "funding":[{"kind":"account","sourceId":"cash","amount":12.35},
+                    {"kind":"credit","sourceId":"visa","amount":7.65}],
+         "legs":[{"accountId":"cash","amount":-12.35},{"accountId":"credit-card","amount":-7.65}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val item = ActivityItem("mixed", "20 Οκτ", ActivityKind.EXPENSE, "Εβδομαδιαίες αγορές",
+        "Εβδομαδιαίες αγορές", -20.0, "Μετρητά + Πιστωτική", "Τρόφιμα",
+        rawDate = "2026-10-20", accountId = "cash", cardId = "visa",
+        fundingSources = listOf(ActivityFundingSource("Μετρητά", 12.35),
+            ActivityFundingSource("Πιστωτική • 1881", 7.65)),
+        expenseCorrectionSnapshot = snapshot)
+    MyFinHubTheme(darkTheme = darkTheme) {
+        ActivityEditScreen(
+            item = item, categoryOptions = listOf(ActivityCategoryOption("Τρόφιμα", emptyList())),
+            mutationInFlight = false, mutationBlocked = false, onBack = {},
+            onSave = { _, _, _, _, _ -> }, onSaved = {},
+            expenseFundingChoices = listOf("account:cash" to "Μετρητά",
+                "credit:visa" to "Πιστωτική • 1881"),
+            onSaveExpense = { _, _, _, _, _ -> },
+        )
+    }
+}

@@ -18,14 +18,24 @@ internal val QuickEntryUiState.canUseMultiFunding get() =
         !bankAlertDraft && !debitExpenseRequiresAccountChoice
 
 /** Namespaced keys preserve distinct card/account IDs without changing their canonical identity. */
-internal fun QuickEntryUiState.fundingChoices(): List<Pair<String, String>> =
-    accounts.filter { account ->
+internal fun QuickEntryUiState.fundingChoices(): List<Pair<String, String>> {
+    val options = accounts.filter { account ->
         account.kind != "credit" && account.id != "credit-card" && account.id.isNotBlank() &&
             account.id == account.id.trim() && accounts.count { it.id == account.id } == 1
     }.map { "account:${it.id}" to it.label } +
         creditCards.filter { card ->
             card.id.isNotBlank() && card.id == card.id.trim() && creditCards.count { it.id == card.id } == 1
-        }.map { "credit:${it.id}" to "Πιστωτική · ${it.label}" }
+        }.map { "credit:${it.id}" to it.label.let { label ->
+            if (label.startsWith("Πιστωτική")) label else "Πιστωτική · $label"
+        } }
+    val counts = options.groupingBy { it.second.trim().lowercase(java.util.Locale.ROOT) }.eachCount()
+    val suffixCounts = options.groupingBy { it.first.takeLast(8) }.eachCount()
+    return options.map { (key, label) ->
+        val suffix = key.takeLast(8).takeIf { suffixCounts[it] == 1 } ?: key
+        key to if (label.isBlank() || counts[label.trim().lowercase(java.util.Locale.ROOT)] != 1)
+            "${label.ifBlank { "Πηγή πληρωμής" }} · $suffix" else label
+    }
+}
 
 internal fun QuickEntryUiState.withFundingRows(rows: List<QuickEntryFundingRow>) = copy(
     fundingRows = rows, dirty = true, validationMessage = null, savedSummary = null,
