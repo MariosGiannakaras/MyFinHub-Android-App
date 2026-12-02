@@ -46,6 +46,42 @@ class SharedAppLockApiContractTest {
         }
     }
 
+    @Test fun firstSetupDoesNotUnlockOrOverwriteAnAlreadyConfiguredPin() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = api(server)
+            server.enqueueJson("""{"ok":true,$status}""")
+            assertEquals(SharedAppLockResult.Success(SharedAppLockConfiguration.Configured(
+                SharedAppLockStatus(true, 5, 0))), api.configure(owner, "1234".toCharArray()))
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/auth/app-lock", request.url.encodedPath)
+            assertEquals("Bearer synthetic-owner", request.headers["Authorization"])
+            assertNull(request.headers["Cookie"])
+            assertEquals("""{"action":"configure","newPin":"1234"}""", request.body!!.utf8())
+            server.enqueueJson("""{"ok":false,$status,"error":"APP_LOCK_ALREADY_CONFIGURED"}""")
+            assertEquals(SharedAppLockResult.Success(SharedAppLockConfiguration.AlreadyConfigured(
+                SharedAppLockStatus(true, 5, 0))), api.configure(owner, "5678".toCharArray()))
+            server.takeRequest()
+            for (bad in listOf(
+                """{"ok":true,$status,"unlockToken":"$syntheticTicket"}""",
+                """{"ok":false,$status,"error":"APP_LOCK_WRONG_PIN"}""",
+                """{"ok":true,"enabled":false,"idleMinutes":5,"retryAfterMs":0}""",
+            )) {
+                server.enqueueJson(bad)
+                assertEquals(SharedAppLockFailure.MALFORMED_RESPONSE,
+                    (api.configure(owner, "1234".toCharArray()) as SharedAppLockResult.Failure).kind)
+                server.takeRequest()
+            }
+            val count = server.requestCount
+            assertEquals(SharedAppLockFailure.INVALID_INPUT,
+                (api.configure(owner, "123".toCharArray()) as SharedAppLockResult.Failure).kind)
+            assertTrue(api.configure(owner.copy(assuranceLevel = AssuranceLevel.AAL1), "1234".toCharArray())
+                is SharedAppLockResult.Failure)
+            assertEquals(count, server.requestCount)
+        }
+    }
+
     @Test fun verifyOnlyIssuesRedactedTicketForExactOwnerBearerAndAal2() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -155,4 +191,72 @@ class SharedAppLockApiContractTest {
             }
         }
     }
+
+    @Test fun biometricEnrollmentUsesTheSamePinLeaseButCompletionCannotMintAnother() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = api(server)
+            val nonce = "b".repeat(43)
+            server.enqueueJson("""{"available":true,"enrolled":false}""")
+            assertEquals(SharedAppLockResult.Success(SharedBiometricStatus(true, false)), api.biometricStatus(owner))
+            assertEquals("/api/auth/app-lock-biometric", server.takeRequest().url.encodedPath)
+            server.enqueueJson("""{"ok":true,$status,"unlockToken":"$syntheticTicket","nonce":"$nonce"}""")
+            val result = api.beginBiometricEnrollment(owner, "1234".toCharArray())
+                as SharedAppLockResult.Success<SharedBiometricEnrollment>
+            assertEquals(nonce, result.value.nonce)
+            val proof = result.value.verification as SharedAppLockVerification.Verified
+            assertEquals(syntheticTicket, proof.ticket.valueFor(owner))
+            val request = server.takeRequest()
+            assertEquals("Bearer synthetic-owner", request.headers["Authorization"])
+            assertNull(request.headers["Cookie"])
+            assertEquals("""{"action":"begin-enroll","pin":"1234"}""", request.body!!.utf8())
+            server.enqueueJson("""{"ok":true,"enrolled":true}""")
+            assertEquals(SharedAppLockResult.Success(Unit), api.completeBiometricEnrollment(owner, nonce, "sig", listOf("leaf","root")))
+            assertEquals("""{"action":"complete","nonce":"$nonce","signature":"sig","chain":["leaf","root"]}""", server.takeRequest().body!!.utf8())
+            server.enqueueJson("""{"ok":true,"enrolled":true,"unlockToken":"$syntheticTicket"}""")
+            assertTrue(api.completeBiometricEnrollment(owner, nonce, "sig", listOf("leaf","root")) is SharedAppLockResult.Failure)
+        }
+    }
+
+    @Test fun biometricChallengeAndLocalSuccessAreNotAnUnlockWithoutExactServerTicket() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = api(server)
+            val nonce = "c".repeat(43)
+            server.enqueueJson("""{"ok":true,"nonce":"$nonce"}""")
+            assertEquals(SharedAppLockResult.Success(nonce), api.beginBiometricUnlock(owner))
+            assertEquals("""{"action":"begin-unlock"}""", server.takeRequest().body!!.utf8())
+            server.enqueueJson("""{"ok":true,$status}""")
+            assertTrue(api.completeBiometricUnlock(owner, nonce, "sig") is SharedAppLockResult.Failure)
+            assertEquals("""{"action":"complete","nonce":"$nonce","signature":"sig"}""", server.takeRequest().body!!.utf8())
+            server.enqueueJson("""{"ok":false,"error":"BIOMETRIC_PROOF_REJECTED"}""", 403)
+            assertEquals(SharedAppLockResult.Failure(SharedAppLockFailure.FORBIDDEN,403),
+                api.completeBiometricUnlock(owner, nonce, "sig"))
+            server.enqueueJson("""{"ok":true,$status,"unlockToken":"$syntheticTicket"}""")
+            val verified = (api.completeBiometricUnlock(owner, nonce, "sig")
+                as SharedAppLockResult.Success<SharedAppLockVerification.Verified>).value
+            assertEquals(syntheticTicket, verified.ticket.valueFor(owner))
+            assertNull(verified.ticket.valueFor(owner.copy(accessToken = "rotated")))
+            val count = server.requestCount
+            assertTrue(api.beginBiometricUnlock(owner.copy(assuranceLevel = AssuranceLevel.AAL1)) is SharedAppLockResult.Failure)
+            assertEquals(count, server.requestCount)
+        }
+    }
+
+    @Test fun biometricStatusAndEnrollmentDenialsDoNotCreateAuthority() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = api(server)
+            server.enqueueJson("""{"available":false,"enrolled":false}""")
+            assertEquals(SharedAppLockResult.Success(SharedBiometricStatus(false, false)), api.biometricStatus(owner))
+            server.enqueueJson("""{"available":false,"enrolled":true}""")
+            assertTrue(api.biometricStatus(owner) is SharedAppLockResult.Failure)
+            server.enqueueJson("""{"ok":false,$status,"error":"APP_LOCK_WRONG_PIN"}""")
+            val rejected = (api.beginBiometricEnrollment(owner, "1234".toCharArray())
+                as SharedAppLockResult.Success<SharedBiometricEnrollment>).value
+            assertTrue(rejected.verification is SharedAppLockVerification.Rejected)
+            assertNull(rejected.nonce)
+        }
+    }
+
 }

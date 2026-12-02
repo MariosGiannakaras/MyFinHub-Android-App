@@ -17,8 +17,8 @@ sealed interface AuthAppState {
 /**
  * Coordinates server authentication separately from local app unlock.
  *
- * Biometric/PIN success only allows this coordinator to validate the stored server session; it does
- * not create, upgrade or authorize a Supabase session by itself.
+ * Stored-session validation can precede shared PIN unlock selection. It does not publish
+ * finance authority; the auth shell must still acquire the canonical server unlock ticket.
  */
 class AuthSessionCoordinator(
     private val configuration: AppConfiguration,
@@ -65,10 +65,16 @@ class AuthSessionCoordinator(
         }
     }
 
-    suspend fun afterLocalUnlock(session: AuthSession): AuthAppState {
+    suspend fun revalidateStoredSession(session: AuthSession): AuthAppState {
         val epoch = captureCredentialEpoch()
         val validated = validateOrRefresh(session)
         if (!isCredentialEpochCurrent(epoch)) return AuthAppState.LoginRequired
+        if (validated is AuthResult.Success && validated.value.userId != session.userId) {
+            credentialMutex.withLock {
+                if (credentialEpoch == epoch) sessionStore.clear()
+            }
+            return AuthAppState.LoginRequired
+        }
         return when (validated) {
             is AuthResult.Success -> routeAuthenticatedSession(validated.value, epoch)
             is AuthResult.Failure -> {

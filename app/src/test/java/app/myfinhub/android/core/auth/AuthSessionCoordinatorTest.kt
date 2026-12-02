@@ -37,7 +37,7 @@ class AuthSessionCoordinatorTest {
         val gateway = FakeAuthGateway(validateResult = AuthResult.Success(Unit))
         val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
 
-        val state = coordinator.afterLocalUnlock(session)
+        val state = coordinator.revalidateStoredSession(session)
 
         assertTrue(state is AuthAppState.Ready)
         assertEquals(1, gateway.validateCalls)
@@ -52,12 +52,22 @@ class AuthSessionCoordinatorTest {
         )
         val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
 
-        val state = coordinator.afterLocalUnlock(session)
+        val state = coordinator.revalidateStoredSession(session)
 
         assertTrue(state is AuthAppState.Failure)
         state as AuthAppState.Failure
         assertSame(session, state.recoverableSession)
         assertEquals(session, store.value)
+    }
+
+    @Test
+    fun storedSessionRefreshCannotTransferUnlockToAnotherOwner() = runBlocking {
+        val session = aal2Session(expiresAt = 1_010)
+        val store = InMemorySessionStore(session)
+        val gateway = FakeAuthGateway(refreshResult = AuthResult.Success(session.copy(userId = "different-owner")))
+        val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
+        assertEquals(AuthAppState.LoginRequired, coordinator.revalidateStoredSession(session))
+        assertNull(store.value)
     }
 
     @Test
@@ -70,7 +80,7 @@ class AuthSessionCoordinatorTest {
         )
         val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
 
-        val state = coordinator.afterLocalUnlock(session)
+        val state = coordinator.revalidateStoredSession(session)
 
         assertEquals(AuthAppState.LoginRequired, state)
         assertNull(store.value)
@@ -174,7 +184,7 @@ class AuthSessionCoordinatorTest {
         })
         val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
 
-        val unlock = async { coordinator.afterLocalUnlock(old) }
+        val unlock = async { coordinator.revalidateStoredSession(old) }
         started.await()
         assertEquals(AuthAppState.LoginRequired, coordinator.logout(old))
         assertNull(store.value)
@@ -196,7 +206,7 @@ class AuthSessionCoordinatorTest {
         )
         val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
 
-        val unlock = async { coordinator.afterLocalUnlock(old) }
+        val unlock = async { coordinator.revalidateStoredSession(old) }
         started.await()
         coordinator.logout(old)
         release.complete(Unit)
@@ -241,7 +251,7 @@ class AuthSessionCoordinatorTest {
         )
         val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
 
-        val oldUnlock = async { coordinator.afterLocalUnlock(old) }
+        val oldUnlock = async { coordinator.revalidateStoredSession(old) }
         started.await()
         assertEquals(AuthAppState.Ready(next), coordinator.signIn(
             "another-owner@example.test", "synthetic-password".toCharArray(),
@@ -292,7 +302,7 @@ class AuthSessionCoordinatorTest {
         )
         val coordinator = AuthSessionCoordinator(configured, gateway, store, nowEpochSeconds = { 1_000 })
 
-        val previous = async { coordinator.afterLocalUnlock(old) }
+        val previous = async { coordinator.revalidateStoredSession(old) }
         started.await()
         coordinator.logout(old)
         assertEquals(AuthAppState.Ready(replacement), coordinator.signIn(

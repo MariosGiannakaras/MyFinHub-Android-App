@@ -34,6 +34,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import app.myfinhub.android.core.security.SharedBiometricPrompt
+import java.security.Signature
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,6 +71,15 @@ fun AuthShellScreen(
         password.fill('\u0000'); code.fill('\u0000'); pin.fill('\u0000')
     },
     onSharedLogout: () -> Unit = {},
+    onConfigureSharedPin: (CharArray, CharArray) -> Unit = { pin, confirmation ->
+        pin.fill('\u0000'); confirmation.fill('\u0000')
+    },
+    onConfigurePinAndBiometrics: (CharArray, CharArray) -> Unit = { pin, confirmation ->
+        pin.fill('\u0000'); confirmation.fill('\u0000')
+    },
+    onEnrollSharedBiometric: (CharArray) -> Unit = { it.fill('\u0000') },
+    onBeginSharedBiometric: () -> Unit = {},
+    onFinishSharedBiometric: (SharedBiometricPrompt, Signature?) -> Unit = { _, _ -> },
 ) {
     when (state) {
         AuthShellUiState.Loading -> LoadingScreen()
@@ -86,9 +99,13 @@ fun AuthShellScreen(
             onPinFallbackRequested = onPinFallbackRequested,
             onVerifyPin = onVerifyPin,
         )
-        is AuthShellUiState.SharedLocked -> SharedLockedScreen(
-            state, onRetrySharedLock, onVerifySharedPin, onRecoverSharedPin, onSharedLogout,
-        )
+        is AuthShellUiState.SharedLocked -> key(state.session, state.challengeId) {
+            SharedLockedScreen(
+                state, onRetrySharedLock, onVerifySharedPin, onRecoverSharedPin, onSharedLogout,
+                onConfigureSharedPin, onConfigurePinAndBiometrics, onEnrollSharedBiometric,
+                onBeginSharedBiometric, onFinishSharedBiometric,
+            )
+        }
         is AuthShellUiState.Ready -> readyContent()
     }
 }
@@ -100,6 +117,11 @@ private fun SharedLockedScreen(
     onVerify: (CharArray) -> Unit,
     onRecover: (String, CharArray, CharArray, CharArray) -> Unit,
     onLogout: () -> Unit,
+    onConfigure: (CharArray, CharArray) -> Unit,
+    onConfigureAndEnroll: (CharArray, CharArray) -> Unit,
+    onEnroll: (CharArray) -> Unit,
+    onBeginBiometric: () -> Unit,
+    onFinishBiometric: (SharedBiometricPrompt, Signature?) -> Unit,
 ) {
     var pin by remember(state.session) { mutableStateOf("") }
     var recovery by remember(state.session) { mutableStateOf(false) }
@@ -115,6 +137,18 @@ private fun SharedLockedScreen(
             retryRemaining = (retryRemaining - 1_000L).coerceAtLeast(0)
         }
     }
+    var autoPromptAttempted by remember(state.challengeId) { mutableStateOf(false) }
+    LaunchedEffect(state.canUnlockBiometric, state.busy, retryRemaining, recovery) {
+        if (!autoPromptAttempted && state.canUnlockBiometric && !state.busy &&
+            retryRemaining == 0L && !recovery) {
+            autoPromptAttempted = true
+            pin = ""
+            onBeginBiometric()
+        }
+    }
+    state.biometricPrompt?.let { request ->
+        SharedBiometricPromptHost(request, onFinishBiometric)
+    }
     fun clearRecovery() {
         email = ""; password = ""; code = ""; newPin = ""; confirmation = ""
     }
@@ -122,13 +156,54 @@ private fun SharedLockedScreen(
         Text("Κοινό PIN MyFinHub", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() })
         Text(
-            if (state.requiresPin) "Το κοινό PIN προστατεύει την πρόσβαση στα οικονομικά δεδομένα και είναι διαφορετικό από το τοπικό PIN."
-            else "Απαιτείται έλεγχος της κοινής προστασίας πριν εμφανιστούν οικονομικά δεδομένα.",
+            when {
+                state.requiresSetup -> "Όρισε ένα τετραψήφιο PIN για το MyFinHub σε όλες τις συσκευές."
+                state.requiresPin -> "Χρησιμοποίησε το ίδιο PIN που έχεις ορίσει στο MyFinHub."
+                else -> "Απαιτείται έλεγχος της κοινής προστασίας πριν εμφανιστούν οικονομικά δεδομένα."
+            },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (state.busy) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+        } else if (state.requiresSetup && state.setupAuthorized) {
+            SharedPinField("Νέο κοινό PIN", newPin) { newPin = it }
+            SharedPinField("Επιβεβαίωση νέου PIN", confirmation) { confirmation = it }
+            MyFinHubPrimaryAction(
+                label = "Ορισμός κοινού PIN",
+                onClick = {
+                    val submitted = newPin.toCharArray()
+                    val confirmed = confirmation.toCharArray()
+                    clearRecovery()
+                    onConfigure(submitted, confirmed)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = newPin.length == 4 && newPin == confirmation,
+                icon = null,
+            )
+            if (state.canEnrollBiometric) {
+                MyFinHubOutlinedAction(
+                    label = "Ορισμός PIN και βιομετρικών",
+                    onClick = {
+                        val submitted = newPin.toCharArray()
+                        val confirmed = confirmation.toCharArray()
+                        clearRecovery()
+                        onConfigureAndEnroll(submitted, confirmed)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = newPin.length == 4 && newPin == confirmation,
+                    icon = null,
+                )
+            }
         } else if (state.requiresPin && !recovery) {
+            if (state.canUnlockBiometric) {
+                MyFinHubPrimaryAction(
+                    label = "Ξεκλείδωμα με βιομετρικά",
+                    onClick = { autoPromptAttempted = true; pin = ""; onBeginBiometric() },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = retryRemaining == 0L,
+                    icon = null,
+                )
+            }
             SharedPinField("Κοινό PIN (4 ψηφία)", pin) { pin = it }
             if (retryRemaining > 0) Text("Δοκίμασε ξανά σε ${formatRetrySeconds(retryRemaining)}.", color = MaterialTheme.colorScheme.error)
             MyFinHubPrimaryAction(
@@ -142,6 +217,19 @@ private fun SharedLockedScreen(
                 enabled = pin.length == 4 && retryRemaining == 0L,
                 icon = null,
             )
+            if (state.canEnrollBiometric && !state.canUnlockBiometric) {
+                MyFinHubOutlinedAction(
+                    label = "Ξεκλείδωμα και ενεργοποίηση βιομετρικών",
+                    onClick = {
+                        val chars = pin.toCharArray()
+                        pin = ""
+                        onEnroll(chars)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = pin.length == 4 && retryRemaining == 0L,
+                    icon = null,
+                )
+            }
             MyFinHubOutlinedAction(
                 label = "Ξέχασα το κοινό PIN",
                 onClick = { pin = ""; recovery = true },
@@ -191,7 +279,7 @@ private fun SharedLockedScreen(
         state.message?.let { ErrorMessage(it) }
         if (!state.busy && !recovery) {
             MyFinHubOutlinedAction(
-                label = "Νέος έλεγχος προστασίας", onClick = { pin = ""; onRetry() },
+                label = "Νέος έλεγχος προστασίας", onClick = { pin = ""; clearRecovery(); onRetry() },
                 modifier = Modifier.fillMaxWidth(), icon = null,
             )
         }
@@ -200,6 +288,49 @@ private fun SharedLockedScreen(
                 label = "Αποσύνδεση", onClick = { pin = ""; clearRecovery(); onLogout() },
                 modifier = Modifier.fillMaxWidth(), icon = null,
             )
+        }
+    }
+}
+
+/** A strong-biometric result must return the exact initialized signing CryptoObject. */
+@Composable
+private fun SharedBiometricPromptHost(
+    request: SharedBiometricPrompt,
+    onFinish: (SharedBiometricPrompt, Signature?) -> Unit,
+) {
+    val activity = LocalActivity.current as? FragmentActivity
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(activity, lifecycle, request) {
+        var active = true
+        var prompt: BiometricPrompt? = null
+        fun finish(signature: Signature?) {
+            if (!active) return
+            active = false
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onFinish(request, signature)
+        }
+        try {
+            if (activity == null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                finish(null)
+            } else {
+                val createdPrompt = BiometricPrompt(activity, object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                        finish(result.cryptoObject?.signature)
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = finish(null)
+                })
+                prompt = createdPrompt
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(if (request.enrollment) "Ενεργοποίηση βιομετρικών" else "Ξεκλείδωμα MyFinHub")
+                    .setSubtitle("Επαλήθευση με το κοινό PIN του MyFinHub")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButtonText(if (request.enrollment) "Παράλειψη" else "Χρήση PIN")
+                    .build()
+                createdPrompt.authenticate(info, BiometricPrompt.CryptoObject(request.signature))
+            }
+        } catch (_: Exception) { finish(null) }
+        onDispose {
+            active = false
+            try { prompt?.cancelAuthentication() } catch (_: Exception) { /* Stale callback is ignored. */ }
         }
     }
 }
