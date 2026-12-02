@@ -8,8 +8,9 @@ This document defines the Android-only authentication, secure-session and local 
 - Project configuration is supplied at build/deployment time.
 - The user performs normal account authentication when no valid server session exists.
 - After a valid account session is established, session material is persisted encrypted at rest.
-- Reopening the app uses local biometric unlock first when available, with a local PIN fallback.
-- The local PIN only unlocks the installed app. It is never sent to the server and never substitutes for account password, TOTP/AAL2 or bearer-token validity.
+- Owner direction 2026-12-02: one canonical four-digit MyFinHub PIN, created in Android if absent; normal unlock uses that PIN or a server-verified biometric proof enrolled for the same protection.
+- Do not ask for a different local PIN before the shared PIN. Legacy local verification may prove authorization once for first-time shared setup; it never becomes a server credential. A stored session without a legacy verifier or fresh account authentication must sign in again before setup.
+- Biometric integration is a separate, required backend/client checkpoint; until it is safely implemented and validated, the unified PIN source checkpoint is not a distributable product acceptance.
 - A revoked, expired or otherwise invalid server session returns the user to normal account authentication.
 
 ## Security boundaries
@@ -19,7 +20,7 @@ This document defines the Android-only authentication, secure-session and local 
 - A non-exportable Android Keystore AES key protects persisted session payloads.
 - Ciphertext/IV metadata may live in app-private DataStore; the encryption key remains in Android Keystore.
 - Authentication tokens, passwords, TOTP values, PIN values and finance payloads must not be logged.
-- Biometric/PIN unlock is a local privacy gate only. Backend authorization still requires a valid owner session and AAL2.
+- Backend authorization always requires a valid owner session, AAL2, active device and server-issued shared unlock ticket. A local biometric result alone is never authorization.
 - Bearer requests fail closed; an invalid bearer token must never fall back to browser cookies.
 
 ## Session state machine
@@ -54,13 +55,16 @@ The local PIN verifier must likewise be stored as protected local material and m
 
 ## Shared server app-lock compatibility (issue #345)
 
-The existing Android local biometric/PIN gate is independent of the optional four-ASCII-digit
-server privacy PIN. On authenticated AAL2 readiness, Android checks the authoritative
-`GET /api/auth/app-lock` status before mounting finance. A verified enabled status requires
-explicit shared PIN verification; only the server's valid short-lived ticket grants access.
-An unavailable, malformed, unknown or rejected status must not be interpreted as disabled.
+The 2026-12-02 owner decision supersedes the earlier optional two-gate Android flow.
+Before prompting for local authentication or rendering finance, the auth shell validates the
+stored owner session and reads authoritative `GET /api/auth/app-lock` status. Enabled status
+routes directly to the shared PIN. Disabled status requires first-time shared PIN setup via
+the existing owner+AAL2/active-device `configure` action, after fresh account authentication
+or one-time legacy local proof. Setup never overwrites an existing PIN, and never grants finance
+access: a successful setup can immediately verify the just-entered PIN in memory to obtain
+the existing server-issued lease. A concurrent setup, rejected or unknown result does not unlock.
 Recovery is a separate explicit password + fresh TOTP operation; its success never unlocks
-finance, and the new PIN must be verified. Android does not configure or enable shared PIN.
+finance, and the new PIN must be verified.
 
 - All protected native finance, history, account/device metadata and card-vault requests share
   one process-memory authorization boundary. The unlock header is bound to the exact authenticated
@@ -74,16 +78,31 @@ finance, and the new PIN must be verified. Android does not configure or enable 
   Background, session replacement, failed touch, logout, or loss of network with a live ticket
   removes local presentation/network authority. Background/logout attempt best-effort server
   lock; server expiry and existing device/session checks remain authoritative.
-- Offline policy: an authoritative **disabled** response is retained only in process memory
-  for its exact bearer. It permits local-only encrypted-cache access after local unlock.
-  It supplies no online grant; reconnect revalidates auth and authoritative shared-PIN status
-  before sync. Cold offline start, changed bearer, unknown status, or previously enabled PIN
-  cannot establish shared-PIN authority. An offline device cannot observe a remote policy change;
-  local-only access under the previously confirmed disabled proof is not a fresh server assertion.
-  The existing encrypted cache and pending queue are preserved; no new cache is created.
+- Offline policy for mandatory shared protection: unknown, disabled or enabled-but-unverified
+  state cannot establish finance authority without the server. Preserve encrypted cache and
+  pending queue; never expose or synchronize them using a fabricated offline grant. Reconnect
+  revalidates the session and prompts for the shared unlock. Any future offline biometric policy
+  needs a separately reviewed server/device revocation contract.
 - PIN, recovery credentials and bearer tickets never enter persistence, telemetry, diagnostics,
   or navigation arguments. UI uses transient, masked inputs. No live PIN activation, backend
   migration or production financial test is authorized by this implementation.
+
+### Required server-backed biometric integration (not implemented by the PIN checkpoint)
+
+The currently verified Web `develop` contract at `264a6b98d784f0f5c6d8b6370e60bf990d9b33d1`
+provides owner+AAL2/active-device status, configure, verify, recovery, lock and touch, but no
+biometric challenge/enrollment/verification. Use a separately isolated Android-originated
+backend change rather than cache even an encrypted common PIN, fabricate a ticket, or waive
+the RLS gate. The required proof must be bound to the enrolled device, exact owner/session,
+a fresh one-use challenge, and current PIN/security generation. Enrollment requires verified
+shared PIN and server acceptance of the device's per-use authenticated non-exportable key;
+server verification must validate key trust and the challenge signature, not a client boolean.
+The database ticket-issuance boundary must independently enforce proof validity/one-use;
+a publicly callable RPC accepting a claimed verification result would defeat RLS. PIN change,
+recovery, disable, logout/device revocation and key invalidation need fail-closed handling.
+The PIN remains the fallback for unavailable/cancelled biometrics. No key, token or PIN is
+persisted as a substitute for this contract. Do not release this checkpoint as the completed
+unified biometric feature.
 
 ### Acceptance gates before shared PIN activation or release
 

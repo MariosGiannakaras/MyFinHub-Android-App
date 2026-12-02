@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
+- [ ] Complete #602 final exact-head gates, merge only when green; continue #345 source checkpoint to mandatory shared PIN setup plus server-verified biometric proof before release. #594 remains physical/release gate.
 - [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
+Next: Complete #602 final exact-head gates, merge only when green; continue #345 source checkpoint to mandatory shared PIN setup plus server-verified biometric proof before release. #594 remains physical/release gate.
 
 
 ## Active Web parity progress
@@ -85,7 +85,7 @@ Evidence-backed current progress, separate from historical September redesign.
 Issue #155, PR #602, branch android/bank-sms-ux-recovery-20261202
 Current W6.4: 2026-12-02 #602 exact head c9cf113f64da2b916aa50338711019f345262c27: Android CI #46827532710 and Project Tracking #46827532700 PASS, UI Quality #46827532698 both emulator shards PASS (262 + 242 = 504 tests). Screenshot renderer 119 tests, 116 passed; three expected UI reference failures (changed pending row and two new inbox previews). Official artifact 15578786216 SHA-256 07b3d581b342e31b62b58c97fcd397d293d6f363c6e9fabb7bc09a9786cab75c ZIP CRC PASS; inspected all three actual 1082×2402 images, light/dark 150% font inbox fixed close/manual fallback, pending action, privacy-hidden amounts and scrollable rows. Updated only these three official reference PNGs; final exact-head gates pending. No runtime change or test suppression. Physical S24 capture/recovery and release remain unverified.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
+Next Complete #602 final exact-head gates, merge only when green; continue #345 source checkpoint to mandatory shared PIN setup plus server-verified biometric proof before release. #594 remains physical/release gate.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|

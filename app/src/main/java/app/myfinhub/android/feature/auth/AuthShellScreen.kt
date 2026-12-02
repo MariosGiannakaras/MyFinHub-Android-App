@@ -67,6 +67,9 @@ fun AuthShellScreen(
         password.fill('\u0000'); code.fill('\u0000'); pin.fill('\u0000')
     },
     onSharedLogout: () -> Unit = {},
+    onConfigureSharedPin: (CharArray, CharArray) -> Unit = { pin, confirmation ->
+        pin.fill('\u0000'); confirmation.fill('\u0000')
+    },
 ) {
     when (state) {
         AuthShellUiState.Loading -> LoadingScreen()
@@ -86,9 +89,12 @@ fun AuthShellScreen(
             onPinFallbackRequested = onPinFallbackRequested,
             onVerifyPin = onVerifyPin,
         )
-        is AuthShellUiState.SharedLocked -> SharedLockedScreen(
-            state, onRetrySharedLock, onVerifySharedPin, onRecoverSharedPin, onSharedLogout,
-        )
+        is AuthShellUiState.SharedLocked -> key(state.session, state.challengeId) {
+            SharedLockedScreen(
+                state, onRetrySharedLock, onVerifySharedPin, onRecoverSharedPin, onSharedLogout,
+                onConfigureSharedPin,
+            )
+        }
         is AuthShellUiState.Ready -> readyContent()
     }
 }
@@ -100,6 +106,7 @@ private fun SharedLockedScreen(
     onVerify: (CharArray) -> Unit,
     onRecover: (String, CharArray, CharArray, CharArray) -> Unit,
     onLogout: () -> Unit,
+    onConfigure: (CharArray, CharArray) -> Unit,
 ) {
     var pin by remember(state.session) { mutableStateOf("") }
     var recovery by remember(state.session) { mutableStateOf(false) }
@@ -122,12 +129,30 @@ private fun SharedLockedScreen(
         Text("Κοινό PIN MyFinHub", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() })
         Text(
-            if (state.requiresPin) "Το κοινό PIN προστατεύει την πρόσβαση στα οικονομικά δεδομένα και είναι διαφορετικό από το τοπικό PIN."
-            else "Απαιτείται έλεγχος της κοινής προστασίας πριν εμφανιστούν οικονομικά δεδομένα.",
+            when {
+                state.requiresSetup -> "Όρισε ένα τετραψήφιο PIN για το MyFinHub σε όλες τις συσκευές."
+                state.requiresPin -> "Χρησιμοποίησε το ίδιο PIN που έχεις ορίσει στο MyFinHub."
+                else -> "Απαιτείται έλεγχος της κοινής προστασίας πριν εμφανιστούν οικονομικά δεδομένα."
+            },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (state.busy) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+        } else if (state.requiresSetup && state.setupAuthorized) {
+            SharedPinField("Νέο κοινό PIN", newPin) { newPin = it }
+            SharedPinField("Επιβεβαίωση νέου PIN", confirmation) { confirmation = it }
+            MyFinHubPrimaryAction(
+                label = "Ορισμός κοινού PIN",
+                onClick = {
+                    val submitted = newPin.toCharArray()
+                    val confirmed = confirmation.toCharArray()
+                    clearRecovery()
+                    onConfigure(submitted, confirmed)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = newPin.length == 4 && newPin == confirmation,
+                icon = null,
+            )
         } else if (state.requiresPin && !recovery) {
             SharedPinField("Κοινό PIN (4 ψηφία)", pin) { pin = it }
             if (retryRemaining > 0) Text("Δοκίμασε ξανά σε ${formatRetrySeconds(retryRemaining)}.", color = MaterialTheme.colorScheme.error)
@@ -191,7 +216,7 @@ private fun SharedLockedScreen(
         state.message?.let { ErrorMessage(it) }
         if (!state.busy && !recovery) {
             MyFinHubOutlinedAction(
-                label = "Νέος έλεγχος προστασίας", onClick = { pin = ""; onRetry() },
+                label = "Νέος έλεγχος προστασίας", onClick = { pin = ""; clearRecovery(); onRetry() },
                 modifier = Modifier.fillMaxWidth(), icon = null,
             )
         }

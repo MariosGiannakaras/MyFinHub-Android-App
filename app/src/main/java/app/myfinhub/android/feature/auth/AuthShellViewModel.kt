@@ -15,6 +15,7 @@ import app.myfinhub.android.core.network.AndroidConnectivityObserver
 import app.myfinhub.android.core.network.NetworkClientFactory
 import app.myfinhub.android.core.network.NetworkStatus
 import app.myfinhub.android.core.network.SharedAppLockApi
+import app.myfinhub.android.core.network.SharedAppLockConfiguration
 import app.myfinhub.android.core.network.SharedAppLockResult
 import app.myfinhub.android.core.network.SharedAppLockFailure
 import app.myfinhub.android.core.network.SharedAppLockVerification
@@ -71,13 +72,17 @@ sealed interface AuthShellUiState {
         val pinVerificationBusy: Boolean = false,
     ) : AuthShellUiState
 
-    /** Existing local authentication has completed; the server privacy gate has not. */
+    /** No finance authority until a server-issued shared unlock ticket is verified. */
     data class SharedLocked(
         val session: AuthSession,
         val requiresPin: Boolean = false,
         val retryAfterMillis: Long = 0,
         val busy: Boolean = false,
         val message: String? = null,
+        val requiresSetup: Boolean = false,
+        // Setup is allowed after fresh password/MFA or one-time legacy local authentication.
+        val setupAuthorized: Boolean = false,
+        val challengeId: Long = 0L,
     ) : AuthShellUiState {
         override fun toString() = "SharedLocked(<redacted>)"
     }
@@ -137,6 +142,20 @@ internal fun mayResumeLockedAuth(
 ): Boolean = startedEpoch == currentEpoch &&
     (state as? AuthShellUiState.Locked)?.session == expectedSession
 
+internal enum class SharedUnlockDestination { SHARED_PIN, SETUP, LEGACY_PROOF, FRESH_LOGIN }
+
+/** A disabled status is never Ready. Setup needs fresh account or legacy local proof. */
+internal fun sharedUnlockDestination(
+    enabled: Boolean,
+    setupAuthorized: Boolean,
+    legacyPinEnrolled: Boolean,
+): SharedUnlockDestination = when {
+    enabled -> SharedUnlockDestination.SHARED_PIN
+    setupAuthorized -> SharedUnlockDestination.SETUP
+    legacyPinEnrolled -> SharedUnlockDestination.LEGACY_PROOF
+    else -> SharedUnlockDestination.FRESH_LOGIN
+}
+
 /** A callback must belong to the lock challenge that launched it. */
 internal fun currentLocalLockChallenge(
     state: AuthShellUiState,
@@ -144,6 +163,13 @@ internal fun currentLocalLockChallenge(
     foreground: Boolean,
 ): AuthShellUiState.Locked? = (state as? AuthShellUiState.Locked)
     ?.takeIf { foreground && it.challengeId == challengeId }
+
+internal fun currentSharedLockChallenge(
+    state: AuthShellUiState,
+    challengeId: Long,
+    foreground: Boolean,
+): AuthShellUiState.SharedLocked? = (state as? AuthShellUiState.SharedLocked)
+    ?.takeIf { foreground && it.challengeId == challengeId && !it.busy }
 
 /** Loading is the only valid destination of a pending initial server session validation. */
 internal fun mayPublishInitialUnlock(
@@ -213,6 +239,7 @@ class AuthShellViewModel(
     private var touchJob: Job? = null
     private var authTransitionEpoch = 0L
     private var nextLocalLockChallenge = 0L
+    private var nextSharedLockChallenge = 0L
     // Do not release this gate on ON_STOP: a suspended verifier/throttle edit
     // must finish before the next challenge can start another PIN verification.
     private val localPinAttempt = LocalUnlockAttemptGate()
@@ -265,6 +292,12 @@ class AuthShellViewModel(
         initialize()
         viewModelScope.launch {
             connectivityObserver.status.drop(1).collect { status ->
+                val waiting = mutableState.value as? AuthShellUiState.SharedLocked
+                if (status == NetworkStatus.ONLINE && waiting != null && !waiting.busy &&
+                    !waiting.requiresPin && !waiting.requiresSetup) {
+                    retrySharedStatus(waiting.challengeId)
+                    return@collect
+                }
                 val current = mutableState.value as? AuthShellUiState.Ready ?: return@collect
                 if (status != NetworkStatus.ONLINE) {
                     // A live server PIN ticket cannot establish offline authorization.
@@ -274,7 +307,7 @@ class AuthShellViewModel(
                     } else if (!current.offline) {
                         // Reconnect must re-check server PIN status before any sync;
                         // an offline grant cannot send protected requests.
-                        offlineAfterLocalUnlock(current.session)
+                        lockForUnavailableSharedStatus(current.session)
                     }
                     return@collect
                 }
@@ -303,22 +336,7 @@ class AuthShellViewModel(
                         "Η έκδοση της εφαρμογής δεν έχει έγκυρη public client configuration.",
                     )
                     AuthAppState.LoginRequired -> publishedAuthState = AuthShellUiState.Login()
-                    is AuthAppState.Locked -> {
-                        if (pinVerifier.isEnrolled()) {
-                            val locked = lockedState(result.session)
-                            if (mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)) {
-                                publishedAuthState = locked
-                            }
-                        } else {
-                            coordinator.logout(result.session)
-                            pinLimiter.recordSuccess()
-                            if (mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)) {
-                                publishedAuthState = AuthShellUiState.Login(
-                                    "Η τοπική ρύθμιση ξεκλειδώματος δεν ολοκληρώθηκε. Συνδέσου ξανά.",
-                                )
-                            }
-                        }
-                    }
+                    is AuthAppState.Locked -> beginSharedUnlock(result.session)
                     is AuthAppState.Ready -> routeReady(result.session) {
                         mayPublishInitialUnlock(mutableState.value, epoch, authTransitionEpoch)
                     }
@@ -465,6 +483,14 @@ class AuthShellViewModel(
 
     fun onAppForegrounded() {
         appForeground = true
+        val current = mutableState.value as? AuthShellUiState.SharedLocked ?: return
+        if (!current.busy && !current.requiresPin && !current.requiresSetup) retrySharedStatus(current.challengeId)
+    }
+
+    private fun beginSharedUnlock(session: AuthSession) {
+        val checking = AuthShellUiState.SharedLocked(session, challengeId = ++nextSharedLockChallenge)
+        publishedAuthState = checking
+        if (appForeground) retrySharedStatus(checking.challengeId)
     }
 
     /** Revoke finance access synchronously on host Activity stop; do not clear encrypted data. */
@@ -483,22 +509,11 @@ class AuthShellViewModel(
         // Block first; the server revocation is best effort and serialized with
         // verification/touch so a later local verification cannot race an old lock.
         dropSharedAuthority(session, rememberDisabled = true)
-        publishedAuthState = AuthShellUiState.Locked(
-            session = session,
-            showPin = false,
-            // Provisional UI only; PIN verification consults persisted throttle.
-            pinStatus = app.myfinhub.android.core.security.PinAttemptStatus(true, 5),
-            challengeId = ++nextLocalLockChallenge,
-            pinVerificationBusy = localPinAttempt.isBusy,
+        // A stored session must first discover the canonical shared lock, not
+        // prompt for the legacy local PIN before asking for the same app's PIN.
+        publishedAuthState = AuthShellUiState.SharedLocked(
+            session, challengeId = ++nextSharedLockChallenge,
         )
-        val epoch = authTransitionEpoch
-        viewModelScope.launch {
-            val currentThrottle = pinLimiter.status(System.currentTimeMillis())
-            val locked = mutableState.value as? AuthShellUiState.Locked ?: return@launch
-            if (authTransitionEpoch == epoch && locked.session == session) {
-                publishedAuthState = locked.copy(pinStatus = currentThrottle)
-            }
-        }
     }
 
     fun requestPinFallback(challengeId: Long) {
@@ -698,27 +713,23 @@ class AuthShellViewModel(
             try {
                 if (!stillCurrent()) return@launch
                 if (connectivityObserver.current() != NetworkStatus.ONLINE) {
-                    if (!offlineAfterLocalUnlock(session)) return@launch
-                    mutableNotices.emit(
-                        UserNotice(
-                            message = "Άνοιξε σε λειτουργία χωρίς σύνδεση.",
-                            details = "Ενέργεια: Τοπικό ξεκλείδωμα\nΚατηγορία: OFFLINE_LOCAL_UNLOCK\nΧρησιμοποιούνται μόνο κρυπτογραφημένα δεδομένα αυτής της συσκευής. Η server συνεδρία θα επαληθευτεί πριν από συγχρονισμό.",
-                            diagnosticCode = "MFH-AUTH-OFFLINE-LOCAL-UNLOCK",
-                        ),
-                    )
+                    lockForUnavailableSharedStatus(session)
                     return@launch
                 }
-                val result = coordinator.afterLocalUnlock(session)
+                val result = coordinator.revalidateStoredSession(session)
                 if (!stillCurrent()) return@launch
                 when (result) {
-                    is AuthAppState.Ready -> routeReady(result.session, ::stillCurrent)
+                    is AuthAppState.Ready -> {
+                        if (result.session.userId == session.userId) routeReady(result.session, ::stillCurrent)
+                        else publishedAuthState = AuthShellUiState.Login("Η συνεδρία δεν αντιστοιχεί στην προηγούμενη πρόσβαση.")
+                    }
                     AuthAppState.LoginRequired -> publishedAuthState = AuthShellUiState.Login(
                         "Η προηγούμενη συνεδρία έληξε. Συνδέσου ξανά.",
                     )
                     is AuthAppState.Failure -> {
                         reportAuthFailure(result.failure, "Έλεγχος συνεδρίας μετά το ξεκλείδωμα")
                         if (stillCurrent()) {
-                            offlineAfterLocalUnlock(result.recoverableSession ?: session)
+                            lockForUnavailableSharedStatus(result.recoverableSession ?: session)
                         }
                     }
                     is AuthAppState.MfaRequired -> publishedAuthState = AuthShellUiState.Mfa(result.session, result.factor)
@@ -734,12 +745,12 @@ class AuthShellViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 if (stillCurrent()) {
-                    if (!offlineAfterLocalUnlock(session)) return@launch
+                    lockForUnavailableSharedStatus(session)
                     mutableNotices.emit(
                         unexpectedUserNotice(
                             operation = "Έλεγχος συνεδρίας μετά το ξεκλείδωμα",
                             throwable = error,
-                            message = "Η επαλήθευση της συνεδρίας δεν ολοκληρώθηκε. Τα τοπικά δεδομένα παραμένουν διαθέσιμα.",
+                            message = "Η επαλήθευση της συνεδρίας δεν ολοκληρώθηκε. Απαιτείται νέος έλεγχος του κοινού PIN.",
                         ),
                     )
                 }
@@ -763,7 +774,7 @@ class AuthShellViewModel(
                 session, mutableState.value, epoch, authTransitionEpoch,
             )
             try {
-                val result = coordinator.afterLocalUnlock(session)
+                val result = coordinator.revalidateStoredSession(session)
                 if (!stillCurrent()) return@launch
                 when (result) {
                     is AuthAppState.Ready -> routeReady(result.session, ::stillCurrent)
@@ -781,7 +792,7 @@ class AuthShellViewModel(
                     is AuthAppState.Failure -> {
                         reportAuthFailure(result.failure, "Επαλήθευση συνεδρίας μετά την επανασύνδεση")
                         if (stillCurrent()) {
-                            offlineAfterLocalUnlock(result.recoverableSession ?: session)
+                            lockForUnavailableSharedStatus(result.recoverableSession ?: session)
                         }
                     }
                 }
@@ -789,12 +800,12 @@ class AuthShellViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 if (stillCurrent()) {
-                    if (!offlineAfterLocalUnlock(session)) return@launch
+                    lockForUnavailableSharedStatus(session)
                     mutableNotices.emit(
                         unexpectedUserNotice(
                             operation = "Επαλήθευση συνεδρίας μετά την επανασύνδεση",
                             throwable = error,
-                            message = "Η επαλήθευση της συνεδρίας δεν ολοκληρώθηκε. Τα τοπικά δεδομένα παραμένουν διαθέσιμα.",
+                            message = "Η επαλήθευση της συνεδρίας δεν ολοκληρώθηκε. Απαιτείται νέος έλεγχος του κοινού PIN.",
                         ),
                     )
                 }
@@ -811,69 +822,87 @@ class AuthShellViewModel(
         session: AuthSession,
         stillAuthorized: () -> Boolean = { true },
     ) {
-        val pinEnrolled = pinVerifier.isEnrolled()
         if (!stillAuthorized()) return
-        if (!pinEnrolled) {
-            publishedAuthState = AuthShellUiState.PinEnrollment(session)
-        } else if (!appForeground) {
-            val locked = lockedState(session)
-            if (stillAuthorized()) publishedAuthState = locked
-        } else routeSharedReady(session, stillAuthorized)
+        if (!appForeground) {
+            publishedAuthState = AuthShellUiState.SharedLocked(session, challengeId = ++nextSharedLockChallenge)
+        } else routeSharedReady(session, stillAuthorized, setupAuthorized = true)
     }
 
-    // No offline PIN bypass. A prior disabled response is retained only in process memory,
-    // for the exact previously validated bearer. A cold/offline start must reconnect.
-    private fun offlineAfterLocalUnlock(session: AuthSession): Boolean {
-        if (appForeground && sharedAuthority.publishOfflineDisabled(session)) {
-            publishedAuthState = AuthShellUiState.Ready(session, offline = true)
-            return true
-        }
+    // Shared PIN is now required; a disabled/unknown server state is not an
+    // offline unlock credential. Legacy local authentication is migration-only.
+    private fun lockForUnavailableSharedStatus(session: AuthSession) {
         sharedAuthority.clear()
         publishedAuthState = AuthShellUiState.SharedLocked(
             session, message = "Συνδέσου στο διαδίκτυο για έλεγχο του κοινού PIN.",
+            challengeId = ++nextSharedLockChallenge,
         )
-        return false
     }
 
     private fun stillShared(state: AuthShellUiState.SharedLocked, epoch: Long) =
         appForeground && epoch == authTransitionEpoch && mutableState.value === state
 
-    private suspend fun routeSharedReady(session: AuthSession, stillAuthorized: () -> Boolean) {
+    private suspend fun routeSharedReady(
+        session: AuthSession,
+        stillAuthorized: () -> Boolean,
+        setupAuthorized: Boolean = true,
+    ) {
         if (!appForeground || !stillAuthorized()) return
-        val checking = AuthShellUiState.SharedLocked(session, busy = true)
+        val checking = AuthShellUiState.SharedLocked(
+            session, busy = true, setupAuthorized = setupAuthorized,
+            challengeId = ++nextSharedLockChallenge,
+        )
         val epoch = authTransitionEpoch
         publishedAuthState = checking
         sharedAuthority.clear()
-        val result = sharedMutex.withLock { sharedLockApi.status(session) }
-        if (!stillShared(checking, epoch)) return
-        when (result) {
-            is SharedAppLockResult.Success -> {
-                if (result.value.enabled) {
-                    publishedAuthState = checking.copy(
-                        busy = false, requiresPin = true,
-                        retryAfterMillis = result.value.retryAfterMs,
-                    )
-                } else {
-                    sharedAuthority.publishDisabled(session)
-                    publishedAuthState = AuthShellUiState.Ready(session)
+        try {
+            val result = sharedMutex.withLock { sharedLockApi.status(session) }
+            if (!stillShared(checking, epoch)) return
+            when (result) {
+                is SharedAppLockResult.Success -> {
+                    val enrolled = !result.value.enabled && !setupAuthorized && pinVerifier.isEnrolled()
+                    if (!stillShared(checking, epoch)) return
+                    when (sharedUnlockDestination(result.value.enabled, setupAuthorized, enrolled)) {
+                        SharedUnlockDestination.SHARED_PIN -> publishedAuthState = checking.copy(
+                            busy = false, requiresPin = true, setupAuthorized = false,
+                            retryAfterMillis = result.value.retryAfterMs,
+                        )
+                        SharedUnlockDestination.SETUP -> publishedAuthState = checking.copy(busy = false, requiresSetup = true)
+                        SharedUnlockDestination.LEGACY_PROOF -> {
+                            val locked = lockedState(session, message =
+                                "Επιβεβαίωσε μία φορά την τοπική πρόσβαση για τη ρύθμιση του κοινού PIN.")
+                            if (stillShared(checking, epoch)) publishedAuthState = locked
+                        }
+                        SharedUnlockDestination.FRESH_LOGIN -> publishedAuthState = checking.copy(
+                            busy = false, message = "Για να ορίσεις κοινό PIN, αποσυνδέσου και συνδέσου ξανά με κωδικό και TOTP.",
+                        )
+                    }
                 }
+                is SharedAppLockResult.Failure -> publishedAuthState = checking.copy(
+                    busy = false, message = sharedFailureMessage(result.kind),
+                )
             }
-            is SharedAppLockResult.Failure -> publishedAuthState = checking.copy(
-                busy = false, message = sharedFailureMessage(result.kind),
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (stillShared(checking, epoch)) publishedAuthState = checking.copy(
+                busy = false, message = "Δεν ολοκληρώθηκε ο έλεγχος του κοινού PIN.",
             )
         }
     }
 
-    fun retrySharedStatus() {
-        val current = mutableState.value as? AuthShellUiState.SharedLocked ?: return
-        if (!appForeground || current.busy) return
-        val checking = current.copy(busy = true, message = null)
+    fun retrySharedStatus(challengeId: Long) {
+        val current = currentSharedLockChallenge(mutableState.value, challengeId, appForeground) ?: return
+        if (connectivityObserver.current() != NetworkStatus.ONLINE) {
+            publishedAuthState = current.copy(message = "Συνδέσου στο διαδίκτυο για έλεγχο του κοινού PIN.")
+            return
+        }
+        val checking = current.copy(busy = true, message = null, requiresSetup = false, requiresPin = false)
         val epoch = authTransitionEpoch
         publishedAuthState = checking
         sharedJob = viewModelScope.launch {
             try {
-                when (val auth = coordinator.afterLocalUnlock(current.session)) {
-                    is AuthAppState.Ready -> routeSharedReady(auth.session) { stillShared(checking, epoch) }
+                when (val auth = coordinator.revalidateStoredSession(current.session)) {
+                    is AuthAppState.Ready -> routeSharedReady(auth.session, { stillShared(checking, epoch) }, current.setupAuthorized && auth.session == current.session)
                     AuthAppState.LoginRequired -> if (stillShared(checking, epoch)) {
                         publishedAuthState = AuthShellUiState.Login("Η προηγούμενη συνεδρία έληξε. Συνδέσου ξανά.")
                     }
@@ -894,9 +923,53 @@ class AuthShellViewModel(
         }
     }
 
-    fun verifySharedPin(pin: CharArray) {
-        val current = mutableState.value as? AuthShellUiState.SharedLocked
-        if (current == null || !appForeground || !current.requiresPin || current.busy) {
+    fun configureSharedPin(challengeId: Long, pin: CharArray, confirmation: CharArray) {
+        val current = currentSharedLockChallenge(mutableState.value, challengeId, appForeground)
+        if (current == null || !current.requiresSetup || !current.setupAuthorized ||
+            pin.size != 4 || pin.any { it !in '0'..'9' } || !pin.contentEquals(confirmation)) {
+            pin.fill('\u0000'); confirmation.fill('\u0000')
+            return
+        }
+        val copy = pin.copyOf()
+        pin.fill('\u0000'); confirmation.fill('\u0000')
+        val checking = current.copy(busy = true, message = null)
+        val epoch = authTransitionEpoch
+        publishedAuthState = checking
+        sharedJob = viewModelScope.launch {
+            try {
+                val configuration = sharedMutex.withLock {
+                    if (!stillShared(checking, epoch)) return@withLock null
+                    sharedLockApi.configure(current.session, copy)
+                } ?: return@launch
+                if (!stillShared(checking, epoch)) return@launch
+                when (configuration) {
+                    is SharedAppLockResult.Failure -> publishedAuthState = checking.copy(
+                        busy = false, message = sharedFailureMessage(configuration.kind),
+                    )
+                    is SharedAppLockResult.Success -> {
+                        val status = when (val value = configuration.value) {
+                            is SharedAppLockConfiguration.Configured -> value.status
+                            is SharedAppLockConfiguration.AlreadyConfigured -> value.status
+                        }
+                        val locked = checking.copy(
+                            busy = false, requiresSetup = false, requiresPin = true, setupAuthorized = false,
+                            retryAfterMillis = status.retryAfterMs,
+                        )
+                        publishedAuthState = locked
+                        // Only the just-configured value can be submitted without
+                        // another user entry. Verify still requires a genuine server ticket.
+                        if (configuration.value is SharedAppLockConfiguration.Configured) {
+                            verifySharedPin(locked.challengeId, copy)
+                        }
+                    }
+                }
+            } finally { copy.fill('\u0000') }
+        }
+    }
+
+    fun verifySharedPin(challengeId: Long, pin: CharArray) {
+        val current = currentSharedLockChallenge(mutableState.value, challengeId, appForeground)
+        if (current == null || !current.requiresPin) {
             pin.fill('\u0000')
             return
         }
@@ -946,9 +1019,9 @@ class AuthShellViewModel(
         }
     }
 
-    fun recoverSharedPin(email: String, password: CharArray, code: CharArray, newPin: CharArray) {
-        val current = mutableState.value as? AuthShellUiState.SharedLocked
-        if (current == null || !appForeground || !current.requiresPin || current.busy) {
+    fun recoverSharedPin(challengeId: Long, email: String, password: CharArray, code: CharArray, newPin: CharArray) {
+        val current = currentSharedLockChallenge(mutableState.value, challengeId, appForeground)
+        if (current == null || !current.requiresPin) {
             password.fill('\u0000'); code.fill('\u0000'); newPin.fill('\u0000')
             return
         }
@@ -1013,9 +1086,7 @@ class AuthShellViewModel(
     private fun lockAfterSharedLoss(session: AuthSession) {
         if ((mutableState.value as? AuthShellUiState.Ready)?.session != session) return
         invalidateOfflineRevalidation()
-        publishedAuthState = AuthShellUiState.SharedLocked(
-            session, message = "Απαιτείται νέος έλεγχος του κοινού PIN.",
-        )
+        beginSharedUnlock(session)
     }
 
     private fun dropSharedAuthority(session: AuthSession, rememberDisabled: Boolean = false) {

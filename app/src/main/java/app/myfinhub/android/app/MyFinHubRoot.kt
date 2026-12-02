@@ -496,6 +496,7 @@ fun MyFinHubRoot(
                     // Capture the rendered challenge, never the current VM state
                     // at the later time when a platform callback arrives.
                     val localLockChallenge = (authState as? AuthShellUiState.Locked)?.challengeId
+                    val sharedLockChallenge = (authState as? AuthShellUiState.SharedLocked)?.challengeId
                     AuthShellScreen(
                         state = authState,
                         onSignIn = authViewModel::signIn,
@@ -511,9 +512,19 @@ fun MyFinHubRoot(
                         onPinFallbackRequested = {
                             localLockChallenge?.let(authViewModel::requestPinFallback)
                         },
-                        onRetrySharedLock = authViewModel::retrySharedStatus,
-                        onVerifySharedPin = authViewModel::verifySharedPin,
-                        onRecoverSharedPin = authViewModel::recoverSharedPin,
+                        onRetrySharedLock = { sharedLockChallenge?.let(authViewModel::retrySharedStatus) },
+                        onVerifySharedPin = { pin ->
+                            if (sharedLockChallenge != null) authViewModel.verifySharedPin(sharedLockChallenge, pin)
+                            else pin.fill('\u0000')
+                        },
+                        onConfigureSharedPin = { pin, confirmation ->
+                            if (sharedLockChallenge != null) authViewModel.configureSharedPin(sharedLockChallenge, pin, confirmation)
+                            else { pin.fill('\u0000'); confirmation.fill('\u0000') }
+                        },
+                        onRecoverSharedPin = { email, password, code, pin ->
+                            if (sharedLockChallenge != null) authViewModel.recoverSharedPin(sharedLockChallenge, email, password, code, pin)
+                            else { password.fill('\u0000'); code.fill('\u0000'); pin.fill('\u0000') }
+                        },
                         onSharedLogout = authViewModel::logout,
                         readyContent = {
                             FinanceProductSurface(

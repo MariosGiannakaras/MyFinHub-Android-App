@@ -44,6 +44,11 @@ internal class SharedAppUnlockTicket private constructor(
     }
 }
 
+internal sealed interface SharedAppLockConfiguration {
+    data class Configured(val status: SharedAppLockStatus) : SharedAppLockConfiguration
+    data class AlreadyConfigured(val status: SharedAppLockStatus) : SharedAppLockConfiguration
+}
+
 internal sealed interface SharedAppLockVerification {
     data class Verified(val status: SharedAppLockStatus, val ticket: SharedAppUnlockTicket) : SharedAppLockVerification
     data class Rejected(val status: SharedAppLockStatus, val reason: Rejection) : SharedAppLockVerification
@@ -94,6 +99,29 @@ internal class SharedAppLockApi(
             require(row.strictBoolean("ok") == true && row["unlockToken"] == null && row["error"] == null)
             parseStatus(row)
         }
+
+    /** First-time setup never constitutes an unlock and never replaces an existing PIN. */
+    suspend fun configure(session: AuthSession, newPin: CharArray): SharedAppLockResult<SharedAppLockConfiguration> {
+        if (!validPin(newPin)) return failure(SharedAppLockFailure.INVALID_INPUT)
+        return execute(session, buildJsonObject {
+            put("action", "configure")
+            put("newPin", newPin.concatToString())
+        }) { row ->
+            val status = parseStatus(row)
+            require(status.enabled && row["unlockToken"] == null)
+            when (row.strictBoolean("ok")) {
+                true -> {
+                    require(row["error"] == null && status.retryAfterMs == 0L)
+                    SharedAppLockConfiguration.Configured(status)
+                }
+                false -> {
+                    require(row.strictString("error") == "APP_LOCK_ALREADY_CONFIGURED")
+                    SharedAppLockConfiguration.AlreadyConfigured(status)
+                }
+                null -> error("Invalid setup response")
+            }
+        }
+    }
 
     suspend fun verify(session: AuthSession, pin: CharArray): SharedAppLockResult<SharedAppLockVerification> {
         if (!validPin(pin)) return failure(SharedAppLockFailure.INVALID_INPUT)

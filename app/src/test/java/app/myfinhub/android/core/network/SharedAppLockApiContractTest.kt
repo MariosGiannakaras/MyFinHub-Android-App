@@ -46,6 +46,42 @@ class SharedAppLockApiContractTest {
         }
     }
 
+    @Test fun firstSetupDoesNotUnlockOrOverwriteAnAlreadyConfiguredPin() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = api(server)
+            server.enqueueJson("""{"ok":true,$status}""")
+            assertEquals(SharedAppLockResult.Success(SharedAppLockConfiguration.Configured(
+                SharedAppLockStatus(true, 5, 0))), api.configure(owner, "1234".toCharArray()))
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/auth/app-lock", request.url.encodedPath)
+            assertEquals("Bearer synthetic-owner", request.headers["Authorization"])
+            assertNull(request.headers["Cookie"])
+            assertEquals("""{"action":"configure","newPin":"1234"}""", request.body!!.utf8())
+            server.enqueueJson("""{"ok":false,$status,"error":"APP_LOCK_ALREADY_CONFIGURED"}""")
+            assertEquals(SharedAppLockResult.Success(SharedAppLockConfiguration.AlreadyConfigured(
+                SharedAppLockStatus(true, 5, 0))), api.configure(owner, "5678".toCharArray()))
+            server.takeRequest()
+            for (bad in listOf(
+                """{"ok":true,$status,"unlockToken":"$syntheticTicket"}""",
+                """{"ok":false,$status,"error":"APP_LOCK_WRONG_PIN"}""",
+                """{"ok":true,"enabled":false,"idleMinutes":5,"retryAfterMs":0}""",
+            )) {
+                server.enqueueJson(bad)
+                assertEquals(SharedAppLockFailure.MALFORMED_RESPONSE,
+                    (api.configure(owner, "1234".toCharArray()) as SharedAppLockResult.Failure).kind)
+                server.takeRequest()
+            }
+            val count = server.requestCount
+            assertEquals(SharedAppLockFailure.INVALID_INPUT,
+                (api.configure(owner, "123".toCharArray()) as SharedAppLockResult.Failure).kind)
+            assertTrue(api.configure(owner.copy(assuranceLevel = AssuranceLevel.AAL1), "1234".toCharArray())
+                is SharedAppLockResult.Failure)
+            assertEquals(count, server.requestCount)
+        }
+    }
+
     @Test fun verifyOnlyIssuesRedactedTicketForExactOwnerBearerAndAal2() = runBlocking {
         MockWebServer().use { server ->
             server.start()
