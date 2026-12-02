@@ -111,7 +111,13 @@ data class AppendCanonicalEvent(
         linkedFee?.let { return document.appendLinkedFee(event, it, nowIso) }
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")
-        if (events.any { (it as? JsonObject)?.string("id") == id }) return document
+        if (event.string("loanId") != null) {
+            if (document.loanPaymentAppendSatisfied(event)) return document
+            require(events.none { (it as? JsonObject)?.string("id") == id }) {
+                "Η πληρωμή δανείου υπάρχει ήδη με διαφορετικά στοιχεία."
+            }
+            document.validateLoanPaymentReplay(event, nowIso)
+        } else if (events.any { (it as? JsonObject)?.string("id") == id }) return document
         document.validateCanonicalPurchaseFundingReplay(event)
         // The immutable queued event may be replayed on a newer server source.
         // For an explicitly linked card payment, do NOT silently strip its chosen

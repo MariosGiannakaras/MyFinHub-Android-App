@@ -41,14 +41,15 @@ class WebLoanInstallmentProgressParityTest {
         val loan=LoanItem("real","Laptop","",180.0,100.0,"",300.0,
             remainingInstallments=2,totalInstallments=3)
         val first=canonicalLoanPaymentPreview(
-            loan,accounts,"2026-10-27","salary","1","","")!!
+            loan,accounts,"2026-10-27","salary","1","100","")!!
         val both=canonicalLoanPaymentPreview(
-            loan,accounts,"2026-10-27","salary","2","","")!!
+            loan,accounts,"2026-10-27","salary","2","180","")!!
         assertEquals(100.0,first.shownAmount,0.00001)
         assertEquals(180.0,both.shownAmount,0.00001)
-        assertNull(both.amount)
+        assertEquals(180.0,both.amount!!,0.00001)
+        assertEquals(18000L,suggestedLoanPaymentCents(loan,"2")!!)
         assertNull(canonicalLoanPaymentPreview(
-            loan,accounts,"2026-10-27","salary","3","",""))
+            loan,accounts,"2026-10-27","salary","3","100",""))
     }
 
     @Test fun selfLoanSubcentsAndRoundedOversettlementFailClosedBeforeConfirm() {

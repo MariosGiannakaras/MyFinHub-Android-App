@@ -579,6 +579,8 @@ data class PendingCanonicalMutationIntent(
         PendingMutationKind.APPEND_EVENT -> if ("linkedFee" in payload) {
             runCatching { document.linkedAppendSatisfied(payload.obj("event"), payload["linkedFee"] as JsonObject) }
                 .getOrDefault(false)
+        } else if (payload.obj("event").string("loanId") != null) {
+            runCatching { document.loanPaymentAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         } else {
             val eventId = appendedEventId.orEmpty()
             eventId.isNotBlank() && document.state.array("events").any {
