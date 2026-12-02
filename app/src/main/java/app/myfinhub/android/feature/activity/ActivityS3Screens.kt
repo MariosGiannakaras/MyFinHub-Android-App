@@ -84,6 +84,9 @@ import app.myfinhub.android.designsystem.WebCategoryIconPolicy
 import app.myfinhub.android.designsystem.rememberWebCategoryIcon
 import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
+import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
+import app.myfinhub.android.core.data.number
+import app.myfinhub.android.core.data.string
 import app.myfinhub.android.core.data.canonicalExpenseCorrectionSources
 import app.myfinhub.android.core.data.sameExpenseSnapshot
 import kotlinx.serialization.json.Json
@@ -1182,19 +1185,26 @@ fun ActivityReadDetailScreen(
     historicalBalance: Double? = null,
     counterpartyRows: List<app.myfinhub.android.core.data.CanonicalCounterpartyRow> = emptyList(),
     onChooseCounterparty: ((String?) -> Unit)? = null,
+    onDeleteLinkedFee: ((CanonicalLinkedFeeGroup) -> Unit)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     var counterpartyMenuOpen by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var deleteGroupJson by rememberSaveable { mutableStateOf("") }
+    val deleteGroup = remember(deleteGroupJson) {
+        runCatching { CanonicalLinkedFeeGroup.fromJson(Json.parseToJsonElement(deleteGroupJson) as JsonObject) }.getOrNull()
+    }
+    val deleteGroupCurrent = if (deleteGroup == null) item?.linkedFeeGroup == null
+        else item?.linkedFeeGroup?.matches(deleteGroup) == true
     var deleteRequested by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(item, deleteRequested) {
         if (deleteRequested && (item == null || item.pendingSync)) onDeleted()
     }
-    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync) {
+    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.linkedFeeGroup, deleteGroupCurrent) {
         // An already-open confirmation must not revive after a sync conflict clears.
-        if (mutationBlocked || item == null || item.pendingSync) {
+        if (mutationBlocked || item == null || item.pendingSync || (confirmDelete && !deleteGroupCurrent)) {
             confirmDelete = false
             counterpartyMenuOpen = false
         }
@@ -1358,6 +1368,24 @@ fun ActivityReadDetailScreen(
                 item.cardLabel?.takeIf(String::isNotBlank)?.let { cardLabel ->
                     item { ActivityReadField("Συνδεδεμένη κάρτα", cardLabel) }
                 }
+                item.linkedFeeGroup?.let { group ->
+                    item(key = "linked-fee-details") {
+                        if (item.id == group.principalId) {
+                            ActivityReadField("Συνδεδεμένη προμήθεια",
+                                amountVisibilityText(formatActivityPartEuro(group.fee.number("amount") ?: 0.0), amountsVisible))
+                        } else {
+                            ActivityReadField("Συνδεδεμένη κίνηση",
+                                group.principal.string("note")?.lineSequence()?.firstOrNull()?.takeIf(String::isNotBlank)
+                                    ?: "Κύρια μεταφορά / πληρωμή")
+                        }
+                    }
+                }
+                if (item.linkedFeeInvalid) {
+                    item(key = "linked-fee-warning") {
+                        Text("Η σύνδεση προμήθειας χρειάζεται έλεγχο. Η κίνηση είναι μόνο για προβολή.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                }
                 if (item.fundingSources.isNotEmpty()) {
                     item(key = "funding-heading") {
                         Text(
@@ -1450,7 +1478,10 @@ fun ActivityReadDetailScreen(
                                 Text("Επεξεργασία")
                             }
                             TextButton(
-                                onClick = { confirmDelete = true },
+                                onClick = {
+                                    deleteGroupJson = item.linkedFeeGroup?.toJson()?.toString().orEmpty()
+                                    confirmDelete = true
+                                },
                                 enabled = !mutationBlocked,
                                 modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
                             ) {
@@ -1481,7 +1512,11 @@ fun ActivityReadDetailScreen(
             title = { Text("Διαγραφή κίνησης;") },
             text = {
                 Text(
-                    if (deleteItem.isLegacyTransaction) {
+                    if (deleteGroup != null && deleteItem.id == deleteGroup.principalId) {
+                        "Θα διαγραφούν η κύρια κίνηση και η συνδεδεμένη προμήθεια μαζί. Δεν ακυρώνει συναλλαγή στην τράπεζα."
+                    } else if (deleteGroup != null) {
+                        "Θα διαγραφεί μόνο η προμήθεια. Η κύρια κίνηση παραμένει. Δεν ακυρώνει συναλλαγή στην τράπεζα."
+                    } else if (deleteItem.isLegacyTransaction) {
                         "Η «${deleteItem.webLedgerDisplayTitle()}» θα εξαιρεθεί από υπολογισμούς και λίστες μέσω tombstone. " +
                             "Η αρχική εισαγόμενη εγγραφή παραμένει ανέπαφη. Δεν ακυρώνει συναλλαγή στην τράπεζα."
                     } else {
@@ -1493,12 +1528,12 @@ fun ActivityReadDetailScreen(
                 TextButton(
                     onClick = {
                         confirmDelete = false
-                        if (!mutationBlocked && !deleteItem.pendingSync) {
+                        if (!mutationBlocked && !deleteItem.pendingSync && deleteGroupCurrent && (deleteGroup == null || onDeleteLinkedFee != null)) {
                             deleteRequested = true
-                            onDelete()
+                            if (deleteGroup != null) requireNotNull(onDeleteLinkedFee)(deleteGroup) else onDelete()
                         }
                     },
-                    enabled = !mutationBlocked,
+                    enabled = !mutationBlocked && (deleteGroup == null || onDeleteLinkedFee != null),
                 ) { Text("Διαγραφή") }
             },
             dismissButton = {
@@ -1536,6 +1571,7 @@ fun ActivityEditScreen(
     expenseFundingChoices: List<Pair<String, String>> = emptyList(),
     expenseCorrectionCompletion: Long = 0,
     onSaveExpense: ((String, String, String, String, CanonicalExpenseCorrection) -> Unit)? = null,
+    onSaveLinkedFee: ((String, String, String, String, CanonicalLinkedFeeGroup) -> Unit)? = null,
 ) {
     if (item == null) {
         Scaffold(
@@ -1585,6 +1621,14 @@ fun ActivityEditScreen(
     var category by rememberSaveable(item.id) { mutableStateOf(item.category.orEmpty()) }
     var subcategory by rememberSaveable(item.id) { mutableStateOf(item.subcategory.orEmpty()) }
     val isLegacy = item.isLegacyTransaction
+    val expectedGroupJson = rememberSaveable(item.id) { item.linkedFeeGroup?.toJson()?.toString().orEmpty() }
+    val expectedGroup = remember(expectedGroupJson) {
+        runCatching { CanonicalLinkedFeeGroup.fromJson(Json.parseToJsonElement(expectedGroupJson) as JsonObject) }.getOrNull()
+    }
+    val groupChanged = if (expectedGroup == null) item.linkedFeeGroup != null
+        else item.linkedFeeGroup?.matches(expectedGroup) != true
+    var requestedLinkedFee by rememberSaveable(item.id) { mutableStateOf(false) }
+
     // Capture once, including across saved-instance restoration: a refreshed Web
     // revision must not silently become the expected version of an open editor.
     val expectedExpenseJson = rememberSaveable(item.id) {
@@ -1687,7 +1731,8 @@ fun ActivityEditScreen(
     // category corrections must not force the owner to fabricate a note.
     val valid = parsedDate != null &&
         (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
-        (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null)
+        (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
+        !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null)
 
     val saveBusy = mutationInFlight || (saveRequested && !mutationBlocked)
     val saveHint = when {
@@ -1697,6 +1742,7 @@ fun ActivityEditScreen(
         parsedDate == null -> "Συμπλήρωσε έγκυρη ημερομηνία."
         isLegacy && !legacyAmountValid -> "Συμπλήρωσε έγκυρο ποσό."
         isLegacy && !legacyAccountValid -> "Επίλεξε τους κατάλληλους λογαριασμούς."
+        groupChanged -> "Η συνδεδεμένη κίνηση άλλαξε. Άνοιξε ξανά την κίνηση."
         expenseVersionChanged -> "Η αγορά άλλαξε. Άνοιξε ξανά την κίνηση."
         needsExpenseCorrection && correctedSources == null -> "Επίλεξε διαφορετικές διαθέσιμες πηγές με θετικά ακριβή ποσά (έως μία πιστωτική)."
         !dirty -> "Δεν υπάρχουν αλλαγές για αποθήκευση."
@@ -1730,6 +1776,8 @@ fun ActivityEditScreen(
         requestedLegacyToAccountId,
         item.expenseCorrectionSnapshot,
         requestedExpenseCorrection,
+        item.linkedFeeGroup,
+        requestedLinkedFee,
         expenseCorrectionCompletion,
     ) {
         val expensePersisted = !requestedExpenseCorrection ||
@@ -1746,14 +1794,20 @@ fun ActivityEditScreen(
                         item.toAccountId == requestedLegacyToAccountId
                 } else item.accountId == requestedLegacyAccountId)
         )
-        val expenseAttemptFinished = !requestedExpenseCorrection ||
+        val linkedPersisted = !requestedLinkedFee || item.linkedFeeGroup?.let { actual ->
+            actual.ids == expectedGroup?.ids &&
+                actual.principal.string("date") == requestedDate && actual.fee.string("date") == requestedDate &&
+                expectedGroup?.let { !actual.matches(it) } == true
+        } == true
+        val financialRequest = requestedExpenseCorrection || requestedLinkedFee
+        val expenseAttemptFinished = !financialRequest ||
             (!mutationInFlight && expenseCorrectionCompletion != requestedExpenseCompletion)
         val persisted = saveRequested && expenseAttemptFinished &&
-            (!requestedExpenseCorrection || !mutationBlocked) &&
+            (!financialRequest || !mutationBlocked) &&
             item.rawDate.take(10) == requestedDate &&
             item.note == requestedNote &&
             item.category.orEmpty() == requestedCategory &&
-            item.subcategory.orEmpty() == requestedSubcategory && legacyPersisted && expensePersisted
+            item.subcategory.orEmpty() == requestedSubcategory && legacyPersisted && expensePersisted && linkedPersisted
         when {
             persisted -> {
                 saveRequested = false
@@ -1763,12 +1817,12 @@ fun ActivityEditScreen(
             // A synchronous mutation rejection can block before any in-flight
             // callback. Release the submit lock so Back/Discard still works.
             saveRequested && !mutationInFlight &&
-                (mutationBlocked || (requestedExpenseCorrection && expenseAttemptFinished)) -> {
+                (mutationBlocked || (financialRequest && expenseAttemptFinished)) -> {
                 saveRequested = false
                 observedMutationInFlight = false
             }
             saveRequested && mutationInFlight -> observedMutationInFlight = true
-            saveRequested && !requestedExpenseCorrection && observedMutationInFlight && !mutationInFlight -> {
+            saveRequested && !financialRequest && observedMutationInFlight && !mutationInFlight -> {
                 saveRequested = false
                 observedMutationInFlight = false
             }
@@ -1812,9 +1866,12 @@ fun ActivityEditScreen(
                             requestedLegacyFromAccountId = legacyFromAccountId
                             requestedLegacyToAccountId = legacyToAccountId
                             requestedExpenseCorrection = needsExpenseCorrection
+                            requestedLinkedFee = expectedGroup != null
                             requestedExpenseCompletion = expenseCorrectionCompletion
                             saveRequested = true
-                            if (needsExpenseCorrection) requireNotNull(onSaveExpense)(
+                            if (expectedGroup != null) requireNotNull(onSaveLinkedFee)(
+                                date, note.trim(), category, subcategory, expectedGroup,
+                            ) else if (needsExpenseCorrection) requireNotNull(onSaveExpense)(
                                 date, note.trim(), category, subcategory,
                                 CanonicalExpenseCorrection(requireNotNull(expectedExpense), requireNotNull(correctedSources)),
                             ) else onSave(
@@ -1848,6 +1905,11 @@ fun ActivityEditScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
         ) {
+            if (expectedGroup != null) Text(
+                "Συνδεδεμένη προμήθεια · Η αλλαγή ημερομηνίας ισχύει και για τις δύο κινήσεις.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (isLegacy) {
                 Text(
                     "Ιστορική κίνηση · οι αλλαγές αποθηκεύονται ως override. " +

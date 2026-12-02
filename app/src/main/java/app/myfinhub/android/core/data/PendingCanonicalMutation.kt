@@ -85,6 +85,32 @@ data class PendingCanonicalMutationIntent(
             else -> null
         }
 
+    val affectedTransactionIds: Set<String>
+        get() {
+            val primary = affectedTransactionId ?: return emptySet()
+            val fee = payload["linkedFee"] as? JsonObject
+            val group = (payload["expectedLinkedFee"] as? JsonObject)?.let {
+                runCatching { CanonicalLinkedFeeGroup.fromJson(it).also { group -> group.validate() } }.getOrNull()
+            }
+            return when {
+                kind == PendingMutationKind.APPEND_EVENT && fee != null ->
+                    setOfNotNull(primary, fee.string("id"))
+                group != null && kind == PendingMutationKind.EDIT_ACTIVITY -> group.ids
+                group != null && kind == PendingMutationKind.DELETE_ACTIVITY -> group.ids
+                else -> setOf(primary)
+            }
+        }
+
+    val deletedTransactionIds: Set<String>
+        get() {
+            if (kind != PendingMutationKind.DELETE_ACTIVITY) return emptySet()
+            val id = affectedTransactionId ?: return emptySet()
+            val group = (payload["expectedLinkedFee"] as? JsonObject)?.let {
+                runCatching { CanonicalLinkedFeeGroup.fromJson(it).also { group -> group.validate() } }.getOrNull()
+            }
+            return if (group != null && id == group.principalId) group.ids else setOf(id)
+        }
+
     val affectedCardId: String?
         get() = payload.string("cardId").takeIf {
             kind in setOf(PendingMutationKind.DEACTIVATE_CARD, PendingMutationKind.RESTORE_CARD, PendingMutationKind.PERMANENTLY_DELETE_CARD, PendingMutationKind.COMPLETE_CARD_SECRET_CLEANUP)
@@ -194,6 +220,7 @@ data class PendingCanonicalMutationIntent(
         PendingMutationKind.APPEND_EVENT -> AppendCanonicalEvent(
             event = payload.obj("event"),
             nowIso = payload.string("nowIso").orEmpty(),
+            linkedFee = payload["linkedFee"]?.let { it as JsonObject },
         )
         PendingMutationKind.EDIT_ACTIVITY -> EditCanonicalActivity(
             transactionId = payload.string("transactionId").orEmpty(),
@@ -210,10 +237,12 @@ data class PendingCanonicalMutationIntent(
             expenseCorrection = payload["expenseCorrection"]?.let {
                 CanonicalExpenseCorrection.fromJson(it as JsonObject)
             },
+            expectedLinkedFee = payload["expectedLinkedFee"]?.let { CanonicalLinkedFeeGroup.fromJson(it as JsonObject) },
         )
         PendingMutationKind.DELETE_ACTIVITY -> DeleteCanonicalActivity(
             transactionId = payload.string("transactionId").orEmpty(),
             nowIso = payload.string("nowIso").orEmpty(),
+            expectedLinkedFee = payload["expectedLinkedFee"]?.let { CanonicalLinkedFeeGroup.fromJson(it as JsonObject) },
         )
         PendingMutationKind.SET_CREDIT_BILLING_SETTINGS -> SetCanonicalCreditBillingSettings(
             cardId = payload.string("cardId").orEmpty(),
@@ -547,13 +576,18 @@ data class PendingCanonicalMutationIntent(
             id.isNotBlank() && expected in setOf("skipped","cancelled") &&
                 rows.size == 1 && rows.single().string("status")==expected
         }
-        PendingMutationKind.APPEND_EVENT -> {
+        PendingMutationKind.APPEND_EVENT -> if ("linkedFee" in payload) {
+            runCatching { document.linkedAppendSatisfied(payload.obj("event"), payload["linkedFee"] as JsonObject) }
+                .getOrDefault(false)
+        } else {
             val eventId = appendedEventId.orEmpty()
             eventId.isNotBlank() && document.state.array("events").any {
                 (it as? JsonObject)?.string("id") == eventId
             }
         }
-        PendingMutationKind.EDIT_ACTIVITY -> if ("expenseCorrection" in payload) {
+        PendingMutationKind.EDIT_ACTIVITY -> if ("expectedLinkedFee" in payload) {
+            runCatching { (asMutation() as EditCanonicalActivity).linkedFeeEditSatisfiedBy(document) }.getOrDefault(false)
+        } else if ("expenseCorrection" in payload) {
             runCatching { (asMutation() as EditCanonicalActivity).expenseCorrectionSatisfiedBy(document) }
                 .getOrDefault(false)
         } else {
@@ -564,7 +598,7 @@ data class PendingCanonicalMutationIntent(
             val subcategoryWasSpecified = "subcategory" in payload
             val expectedSubcategory = payload.string("subcategory").orEmpty().trim()
             val transaction = effectiveTransaction(document, id)
-            id.isNotBlank() && (
+            id.isNotBlank() && runCatching { document.linkedFeeGroup(id) == null }.getOrDefault(false) && (
                 transaction == null ||
                     (transaction.string("note").orEmpty().trim() == expectedNote &&
                         transaction.string("category").orEmpty().trim() == expectedCategory &&
@@ -572,9 +606,13 @@ data class PendingCanonicalMutationIntent(
                         (!subcategoryWasSpecified || transaction.string("subcategory").orEmpty().trim() == expectedSubcategory))
             )
         }
-        PendingMutationKind.DELETE_ACTIVITY -> {
+        PendingMutationKind.DELETE_ACTIVITY -> if ("expectedLinkedFee" in payload) {
+            runCatching { document.linkedDeleteSatisfied(payload.string("transactionId").orEmpty(),
+                CanonicalLinkedFeeGroup.fromJson(payload["expectedLinkedFee"] as JsonObject)) }.getOrDefault(false)
+        } else {
             val id = payload.string("transactionId").orEmpty()
-            id.isNotBlank() && effectiveTransaction(document, id) == null
+            id.isNotBlank() && runCatching { document.linkedFeeGroup(id) == null }.getOrDefault(false) &&
+                effectiveTransaction(document, id) == null
         }
         PendingMutationKind.UPSERT_SUBCATEGORY_BUDGET ->
             runCatching { (asMutation() as UpsertCanonicalSubcategoryBudget).satisfiedBy(document) }
@@ -823,10 +861,11 @@ data class PendingCanonicalMutationIntent(
                 intentId = intentId,
                 kind = PendingMutationKind.APPEND_EVENT,
                 payload = JsonObject(
-                    mapOf(
-                        "event" to mutation.event,
-                        "nowIso" to JsonPrimitive(mutation.nowIso),
-                    ),
+                    buildMap {
+                        put("event", mutation.event)
+                        put("nowIso", JsonPrimitive(mutation.nowIso))
+                        mutation.linkedFee?.let { put("linkedFee", it) }
+                    },
                 ),
                 syncState = syncState,
             )
@@ -846,6 +885,7 @@ data class PendingCanonicalMutationIntent(
                     mutation.legacyFromAccountId?.let { put("legacyFromAccountId", JsonPrimitive(it)) }
                     mutation.legacyToAccountId?.let { put("legacyToAccountId", JsonPrimitive(it)) }
                     mutation.expenseCorrection?.let { put("expenseCorrection", it.toJson()) }
+                    mutation.expectedLinkedFee?.let { put("expectedLinkedFee", it.toJson()) }
                 }),
                 syncState = syncState,
             )
@@ -853,10 +893,11 @@ data class PendingCanonicalMutationIntent(
                 intentId = intentId,
                 kind = PendingMutationKind.DELETE_ACTIVITY,
                 payload = JsonObject(
-                    mapOf(
-                        "transactionId" to JsonPrimitive(mutation.transactionId),
-                        "nowIso" to JsonPrimitive(mutation.nowIso),
-                    ),
+                    buildMap {
+                        put("transactionId", JsonPrimitive(mutation.transactionId))
+                        put("nowIso", JsonPrimitive(mutation.nowIso))
+                        mutation.expectedLinkedFee?.let { put("expectedLinkedFee", it.toJson()) }
+                    },
                 ),
                 syncState = syncState,
             )
@@ -1234,6 +1275,13 @@ fun compactPendingMutationIntents(
     if (next.syncState != PendingMutationSyncState.NEVER_SENT) return current + next
 
     val transactionId = next.affectedTransactionId
+    // A linked group is one durable intent. Never collapse an edit/delete against
+    // one of its rows or discard an earlier pair snapshot.
+    val nextIsGroup = "expectedLinkedFee" in next.payload || "linkedFee" in next.payload
+    if (nextIsGroup || current.any { queued ->
+            ("expectedLinkedFee" in queued.payload || "linkedFee" in queued.payload) &&
+                queued.affectedTransactionIds.any { it in next.affectedTransactionIds }
+        }) return current + next
     if (next.kind == PendingMutationKind.DELETE_ACTIVITY && !transactionId.isNullOrBlank()) {
         val unsentAppend = current.lastOrNull {
             it.kind == PendingMutationKind.APPEND_EVENT &&

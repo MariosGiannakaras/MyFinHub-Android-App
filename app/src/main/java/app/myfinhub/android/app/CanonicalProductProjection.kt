@@ -98,6 +98,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.data.correctableExpenseSnapshots
+import app.myfinhub.android.core.data.linkedFeeGroup
 
 /** UI-only projection of the current canonical server document. */
 data class CanonicalProductProjection(
@@ -245,6 +246,10 @@ val uniqueEventCounterpartyIds = document.state.array("events")
         if (rows.size == 1) id to rows.single().string("counterpartyId") else null
     }.toMap()
 val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
+val linkedIds = document.state.array("events").filterIsInstance<JsonObject>()
+    .flatMap { row -> row.string("feeForEventId")?.let { listOfNotNull(it, row.string("id")) }.orEmpty() }
+    .toSet()
+val linkedGroups = linkedIds.associateWith { id -> runCatching { document.linkedFeeGroup(id) } }
 val activityItems = buildActivityItems(
     legacy, events, accountNames, activityCardLabels, legacyOverrideIds,
 ).map { item ->
@@ -263,6 +268,8 @@ val activityItems = buildActivityItems(
             else uniqueEventCounterpartyIds[item.id],
         expenseCorrectionSnapshot = if (item.isLegacyTransaction) null
             else expenseCorrectionSnapshots[item.id],
+        linkedFeeGroup = linkedGroups[item.id]?.getOrNull(),
+        linkedFeeInvalid = linkedGroups[item.id]?.isFailure == true,
     )
 }
 

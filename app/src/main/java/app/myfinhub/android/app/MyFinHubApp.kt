@@ -563,7 +563,7 @@ internal fun MyFinHubAppContent(
                     ActivityReadDetailScreen(
                         item = item,
                         accountOptions = activityState.accountOptions,
-                        mutationBlocked = activityMutationBlocked ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         historicalBalance = item?.let { activityHistoricalBalance?.invoke(it) },
                         counterpartyRows = planState.counterpartyDirectory,
@@ -586,6 +586,10 @@ internal fun MyFinHubAppContent(
                             }
                         },
                         onDeleted = { activeBackStack.removeLastOrNull() },
+                        onDeleteLinkedFee = { group ->
+                            if (activityState.canMutateCurrentActivity(route.eventId, activityMutationBlocked))
+                                onActivityAction(ActivityAction.Delete(route.eventId, group))
+                        },
                     )
                 }
                 entry<AppRoute.ActivityEdit> { route ->
@@ -598,7 +602,7 @@ internal fun MyFinHubAppContent(
                         expenseCategoryOptions = activityState.expenseCategories,
                         categoryGlyphOverrides = planState.categoryGlyphOverrides,
                         mutationInFlight = activityMutationInFlight,
-                        mutationBlocked = activityMutationBlocked ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         onBack = { activeBackStack.removeLastOrNull() },
                         onSave = { date, note, category, subcategory, legacy ->
@@ -628,6 +632,15 @@ internal fun MyFinHubAppContent(
                             ) onActivityAction(ActivityAction.SaveEdit(
                                 id = route.eventId, note = note, category = category,
                                 date = date, subcategory = subcategory, expenseCorrection = correction,
+                            ))
+                        },
+                        onSaveLinkedFee = { date, note, category, subcategory, group ->
+                            if (activityState.canMutateCurrentActivity(
+                                    route.eventId, activityMutationBlocked || activityMutationInFlight,
+                                )
+                            ) onActivityAction(ActivityAction.SaveEdit(
+                                id = route.eventId, note = note, category = category,
+                                date = date, subcategory = subcategory, expectedLinkedFee = group,
                             ))
                         },
                     )

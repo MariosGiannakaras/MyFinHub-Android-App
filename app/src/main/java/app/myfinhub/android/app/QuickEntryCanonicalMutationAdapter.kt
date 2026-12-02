@@ -8,6 +8,7 @@ import app.myfinhub.android.core.data.createCanonicalTransactionEntryMutation
 import app.myfinhub.android.feature.quickentry.QuickEntryKind
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
 import app.myfinhub.android.feature.quickentry.canonicalFundingDrafts
+import app.myfinhub.android.feature.quickentry.canonicalLinkedFeeDraft
 import app.myfinhub.android.feature.quickentry.multiFunding
 
 internal fun createQuickEntryCanonicalMutation(
@@ -58,6 +59,7 @@ internal fun createQuickEntryCanonicalMutation(
         savingSource = if (state.kind == QuickEntryKind.SAVING) "manual_transfer" else null,
         actualBalance = actualBalance,
         funding = state.canonicalFundingDrafts(),
+        linkedFee = state.canonicalLinkedFeeDraft(),
         parts = if (state.kind == QuickEntryKind.SPLIT) {
             state.splitParts.map { part ->
                 CanonicalTransactionSplitDraft(

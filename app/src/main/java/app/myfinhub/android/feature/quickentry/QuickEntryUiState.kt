@@ -168,6 +168,9 @@ data class QuickEntryUiState(
     val bankAlertCardLastFour: String? = null,
     val bankSmsInboxId: String? = null,
     val fundingRows: List<QuickEntryFundingRow> = emptyList(),
+    val feeEnabled: Boolean = false,
+    val feeAmountText: String = "",
+    val feeCategory: String = "",
 ) {
     /** Pending inbox record is reserved until this unsaved reviewed draft is reset or saved. */
     val activeBankSmsDraftId: String?
@@ -204,6 +207,32 @@ internal fun QuickEntryUiState.submissionProblem(): String? =
 
 internal fun QuickEntryUiState.canSubmitDraft(): Boolean = submissionProblem() == null
 
+internal val QuickEntryUiState.canUseLinkedFee: Boolean
+    get() = kind in setOf(QuickEntryKind.TRANSFER, QuickEntryKind.WITHDRAWAL, QuickEntryKind.CARD_PAYMENT) &&
+        !receiptDraft && !bankAlertDraft
+
+internal fun QuickEntryUiState.linkedFeeProblem(): String? {
+    if (!feeEnabled) return null
+    if (!canUseLinkedFee) return "Η προμήθεια δεν επιτρέπεται σε αυτή την κίνηση."
+    val cents = feeAmountText.toCurrencyCentsOrNull()
+    if (cents == null || cents !in 1L..app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS)
+        return "Συμπλήρωσε θετικό ποσό προμήθειας με έως δύο δεκαδικά."
+    val principal = amountText.toCurrencyCentsOrNull()
+    if (principal != null && principal > app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS - cents)
+        return "Το συνολικό ποσό χρέωσης είναι εκτός ορίου."
+    if (expenseCategories.none { it.name == feeCategory })
+        return "Διάλεξε διαθέσιμη κατηγορία προμήθειας."
+    return null
+}
+
+internal fun QuickEntryUiState.canonicalLinkedFeeDraft(): app.myfinhub.android.core.data.CanonicalLinkedFeeDraft? {
+    if (!feeEnabled) return null
+    require(linkedFeeProblem() == null) { "Η προμήθεια δεν είναι έγκυρη." }
+    return app.myfinhub.android.core.data.CanonicalLinkedFeeDraft(
+        requireNotNull(feeAmountText.toCurrencyCentsOrNull()) / 100.0, feeCategory,
+    )
+}
+
 sealed interface QuickEntryAction {
     data class ReceiptPrefilled(val value: ReceiptPrefill) : QuickEntryAction
     data object StartDebitExpense : QuickEntryAction
@@ -231,6 +260,9 @@ sealed interface QuickEntryAction {
     data class PersonChanged(val value: String) : QuickEntryAction
     data class ExpectedReturnDateChanged(val value: String) : QuickEntryAction
     data class ActualBalanceChanged(val value: String) : QuickEntryAction
+    data class SetLinkedFee(val enabled: Boolean) : QuickEntryAction
+    data class FeeAmountChanged(val value: String) : QuickEntryAction
+    data class FeeCategoryChanged(val value: String) : QuickEntryAction
     data class SetMultiFunding(val enabled: Boolean) : QuickEntryAction
     data object AddFundingRow : QuickEntryAction
     data class RemoveFundingRow(val id: String) : QuickEntryAction
@@ -280,6 +312,12 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
     is QuickEntryAction.PersonChanged -> state.changed(person = action.value)
     is QuickEntryAction.ExpectedReturnDateChanged -> state.changed(expectedReturnDateText = action.value)
     is QuickEntryAction.ActualBalanceChanged -> state.changed(actualBalanceText = action.value)
+    is QuickEntryAction.SetLinkedFee -> if (action.enabled && !state.canUseLinkedFee) state
+        else state.copy(feeEnabled = action.enabled, feeAmountText = "", feeCategory = "").changed()
+    is QuickEntryAction.FeeAmountChanged -> if (!state.feeEnabled || !state.canUseLinkedFee) state
+        else state.copy(feeAmountText = action.value).changed()
+    is QuickEntryAction.FeeCategoryChanged -> if (!state.feeEnabled || !state.canUseLinkedFee) state
+        else state.copy(feeCategory = action.value).changed()
     is QuickEntryAction.SetMultiFunding -> {
         if (action.enabled && !state.canUseMultiFunding) state
         else if (action.enabled && state.fundingRows.isEmpty()) state.withFundingRows(listOf(
@@ -425,6 +463,9 @@ private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEnt
     return state.copy(
         kind = kind,
         fundingRows = emptyList(),
+        feeEnabled = false,
+        feeAmountText = "",
+        feeCategory = "",
         receiptDraft = false,
         bankAlertDraft = false,
         bankAlertCardLastFour = null,
@@ -621,6 +662,9 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
         bankAlertCardLastFour = null,
         bankSmsInboxId = null,
         fundingRows = emptyList(),
+        feeEnabled = false,
+        feeAmountText = "",
+        feeCategory = "",
         amountText = "",
         dateText = LocalDate.now().toString(),
         note = "",
@@ -799,6 +843,7 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
         }
     }
 
+    state.linkedFeeProblem()?.let { return state.invalid(it) }
     val summary = when (state.kind) {
         QuickEntryKind.RECONCILIATION -> "${state.kind.label} · πραγματικό υπόλοιπο ${state.actualBalanceText} €"
         QuickEntryKind.SPLIT -> "${state.kind.label} · ${formatMoney(state.splitTotal)} € · ${state.splitParts.size} μέρη"
@@ -806,7 +851,7 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
     }
     return state.copy(
         validationMessage = null,
-        savedSummary = summary,
+        savedSummary = summary + if (state.feeEnabled) " · προμήθεια ${state.feeAmountText} €" else "",
         persisted = false,
         pendingSync = false,
     )

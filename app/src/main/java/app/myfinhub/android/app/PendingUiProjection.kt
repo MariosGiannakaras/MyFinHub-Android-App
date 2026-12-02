@@ -32,16 +32,15 @@ internal fun projectPendingUi(
         }
     }
 
-    val pendingByTransactionId = pending.mapNotNull { intent ->
-        intent.affectedTransactionId
-            ?.takeIf(String::isNotBlank)
-            ?.let { transactionId -> transactionId to intent }
+    val pendingByTransactionId = pending.flatMap { intent ->
+        intent.affectedTransactionIds.filter(String::isNotBlank).map { it to intent }
     }.toMap()
     val markedActivity = projection.activityState.items.map { item ->
         pendingByTransactionId[item.id]?.let { intent ->
             item.copy(
                 pendingSync = true,
-                pendingLabel = intent.activityPendingLabel(),
+                pendingLabel = if (intent.kind == PendingMutationKind.DELETE_ACTIVITY && item.id !in intent.deletedTransactionIds)
+                    "Εκκρεμεί αλλαγή προμήθειας" else intent.activityPendingLabel(),
             )
         } ?: item
     }
@@ -78,15 +77,14 @@ private fun pendingDeletionTombstones(
 
     for (intent in pending) {
         if (intent.kind == PendingMutationKind.DELETE_ACTIVITY) {
-            val transactionId = intent.affectedTransactionId.orEmpty()
-            val source = runCatching {
+            val transactionIds = intent.deletedTransactionIds
+            val sources = runCatching {
                 projectCanonicalProduct(replayDocument, today)
-                    .activityState.items
-                    .firstOrNull { it.id == transactionId }
-            }.getOrNull()
-            if (source != null) {
+                    .activityState.items.filter { it.id in transactionIds }.distinctBy(ActivityItem::id)
+            }.getOrDefault(emptyList())
+            for (source in sources) {
                 val deletionStatus = intent.activityPendingLabel() ?: "Εκκρεμεί διαγραφή"
-                tombstones.removeAll { it.id == transactionId }
+                tombstones.removeAll { it.id == source.id }
                 tombstones += source.copy(
                     subtitle = listOf(deletionStatus, source.subtitle)
                         .filter(String::isNotBlank)
