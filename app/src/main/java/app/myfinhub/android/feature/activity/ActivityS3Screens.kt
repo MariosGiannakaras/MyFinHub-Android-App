@@ -82,7 +82,7 @@ import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.designsystem.WebCategoryIconPolicy
 import app.myfinhub.android.designsystem.rememberWebCategoryIcon
-import app.myfinhub.android.core.data.moneyToCents
+import app.myfinhub.android.core.data.parseCanonicalCurrencyCents
 import app.myfinhub.android.core.ui.FinanceCacheNotice
 import app.myfinhub.android.feature.quickentry.DateEntryField
 import app.myfinhub.android.feature.utilities.amountVisibilityText
@@ -1353,6 +1353,18 @@ fun ActivityReadDetailScreen(
                 item.cardLabel?.takeIf(String::isNotBlank)?.let { cardLabel ->
                     item { ActivityReadField("Συνδεδεμένη κάρτα", cardLabel) }
                 }
+                if (item.fundingParts.isNotEmpty()) {
+                    item(key = "funding-heading") {
+                        Text("Πηγές πληρωμής · ${item.fundingParts.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                    items(count = item.fundingParts.size, key = { "funding-part-$it" }) { index ->
+                        val funding = item.fundingParts[index]
+                        ActivityReadField(funding.label,
+                            amountVisibilityText(formatActivityPartEuro(funding.amount), amountsVisible))
+                    }
+                }
                 if (item.canonicalKind == "split" && item.splitParts.isNotEmpty()) {
                     item(key = "split-heading") {
                         Text(
@@ -1606,16 +1618,19 @@ fun ActivityEditScreen(
     val subcategoryOptions = effectiveCategoryOptions.firstOrNull { it.name == category }?.subcategories.orEmpty()
     val parsedDate = runCatching { LocalDate.parse(date) }.getOrNull()
     val dateError = date.isNotBlank() && parsedDate == null
-    val parsedLegacyAmount = legacyAmountText.trim().replace(',', '.').toDoubleOrNull()
-    val legacyCents = parsedLegacyAmount?.let { runCatching { moneyToCents(it) }.getOrNull() }
-    val legacyAmountValid = legacyCents != null &&
-        (if (legacyType == "adjustment") legacyCents != 0L else legacyCents > 0L)
+    val originalLegacyAmount = if (item.canonicalKind == "expense") -item.amount else item.amount
+    // Preserve untouched imported precision, but never round newly entered values.
+    val unchangedLegacyAmount = legacyType == item.canonicalKind &&
+        legacyAmountText == originalLegacyAmount.toString()
+    val parsedLegacyAmount = if (unchangedLegacyAmount) originalLegacyAmount
+        else legacyAmountText.parseCanonicalCurrencyCents()?.div(100.0)
+    val legacyAmountValid = parsedLegacyAmount != null && parsedLegacyAmount.isFinite() &&
+        (if (legacyType == "adjustment") parsedLegacyAmount != 0.0 else parsedLegacyAmount > 0.0)
     val legacyAccountValid = if (legacyType == "transfer") {
         legacyFromAccountId != legacyToAccountId &&
             eligibleAccounts.any { it.id == legacyFromAccountId } &&
             eligibleAccounts.any { it.id == legacyToAccountId }
     } else eligibleAccounts.any { it.id == legacyAccountId }
-    val originalLegacyAmount = if (item.canonicalKind == "expense") -item.amount else item.amount
     val legacyDirty = isLegacy && (
         legacyType != item.canonicalKind ||
             parsedLegacyAmount != originalLegacyAmount ||
@@ -1672,10 +1687,8 @@ fun ActivityEditScreen(
     ) {
         val legacyPersisted = !isLegacy || (
             item.canonicalKind == requestedLegacyType &&
-                runCatching { moneyToCents(
-                    if (item.canonicalKind == "expense") -item.amount else item.amount,
-                ) }.getOrNull() == requestedLegacyAmount.toDoubleOrNull()
-                    ?.let { runCatching { moneyToCents(it) }.getOrNull() } &&
+                (if (item.canonicalKind == "expense") -item.amount else item.amount) ==
+                    requestedLegacyAmount.toDoubleOrNull() &&
                 (if (requestedLegacyType == "transfer") {
                     item.fromAccountId == requestedLegacyFromAccountId &&
                         item.toAccountId == requestedLegacyToAccountId

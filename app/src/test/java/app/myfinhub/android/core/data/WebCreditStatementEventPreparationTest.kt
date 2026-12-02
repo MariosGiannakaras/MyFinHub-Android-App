@@ -12,7 +12,7 @@ import org.junit.Test
 class WebCreditStatementEventPreparationTest {
     private val now = "2026-10-15T11:45:00Z"
     private val data = CanonicalFinanceDocument(Json.parseToJsonElement("""
-      {"seed":{"accounts":[]},"state":{"cards":[
+      {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Cash"}]},"state":{"cards":[
         {"id":"visa","kind":"credit","active":true,
           "statementClosingDay":25,"statementDueDay":5,"statementBoundaryRule":"next-cycle"},
         {"id":"debit","kind":"debit","active":true}
@@ -186,7 +186,16 @@ class WebCreditStatementEventPreparationTest {
                     JsonObject(mapOf("kind" to JsonPrimitive("credit"), "amount" to JsonPrimitive(40.0)))
                 )))
             })
-        val first = append(data, expense)
+        // Historic imported records may omit funding identity. The read-only
+        // preparation remains compatible, but a newly queued write must be complete.
+        assertEquals("visa:2026-10-25",
+            data.prepareCanonicalCreditStatementEvent(expense, now).event.string("statementId"))
+        assertTrue(runCatching { append(data, expense) }.isFailure)
+        val first = createCanonicalTransactionEntryMutation(data,
+            CanonicalTransactionEntryDraft(kind = "expense", date = "2026-10-20", amount = 130.0,
+                funding = listOf(CanonicalPurchaseFundingDraft("account", "cash", 9000L),
+                    CanonicalPurchaseFundingDraft("credit", "visa", 4000L))),
+            "m1", now).apply(data)
         val created = first.state.array("creditStatements").single() as JsonObject
         assertEquals("visa:2026-10-25", created.string("id"))
         assertEquals(created.string("id"),

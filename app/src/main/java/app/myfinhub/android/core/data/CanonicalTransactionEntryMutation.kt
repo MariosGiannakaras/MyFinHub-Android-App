@@ -39,6 +39,7 @@ data class CanonicalTransactionEntryDraft(
     val savingSource: String? = null,
     val actualBalance: Double? = null,
     val parts: List<CanonicalTransactionSplitDraft> = emptyList(),
+    val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
 )
 
 /**
@@ -159,6 +160,10 @@ fun createCanonicalTransactionEntryMutation(
     }
 
     val legs = mutableListOf<JsonObject>()
+    require(draft.funding.isEmpty() || (draft.kind == "expense" && draft.loanId == null && draft.recurringId == null)) {
+        "Η κατανομή πληρωμής αφορά μόνο ανεξάρτητη αγορά."
+    }
+    var funding: JsonArray? = null
     val normalizedParts = mutableListOf<JsonObject>()
     var savingAmount = 0.0
     var receivableDelta = 0.0
@@ -172,10 +177,24 @@ fun createCanonicalTransactionEntryMutation(
 
     when (draft.kind) {
         "expense" -> {
-            val (_, amount) = positiveAmount()
+            val (cents, amount) = positiveAmount()
             normalizedAmount = amount
-            normalizedAccountId = requireAccount(draft.accountId, "Διάλεξε υπαρκτό λογαριασμό πληρωμής.")
-            legs += transactionLedgerLeg(normalizedAccountId!!, -amount)
+            if (draft.funding.isEmpty()) {
+                normalizedAccountId = requireAccount(draft.accountId, "Διάλεξε υπαρκτό λογαριασμό πληρωμής.")
+                legs += transactionLedgerLeg(normalizedAccountId!!, -amount)
+            } else {
+                require(draft.accountId == null && draft.cardId == null && draft.fromAccountId == null &&
+                    draft.toAccountId == null && draft.statementId == null) { "Μη έγκυρες πρόσθετες πηγές." }
+                require(kotlin.math.abs(requireNotNull(draft.amount) * 100 - cents) <= 1e-6) {
+                    "Το συνολικό ποσό χρειάζεται ακριβή λεπτά."
+                }
+                val plan = document.purchaseFundingPlan(draft.funding, cents)
+                normalizedAccountId = plan.accountId
+                normalizedCardId = plan.cardId
+                creditDelta = centsToMoney(-plan.creditCents)
+                funding = plan.funding
+                legs.addAll(plan.legs)
+            }
         }
         "income" -> {
             val (_, amount) = positiveAmount()
@@ -375,6 +394,7 @@ fun createCanonicalTransactionEntryMutation(
         draft.counterpartyId?.let { put("counterpartyId", JsonPrimitive(it)) }
         draft.savingSource?.let { put("savingSource", JsonPrimitive(it)) }
         put("legs", JsonArray(legs))
+        funding?.let { put("funding", it) }
         if (normalizedParts.isNotEmpty()) put("parts", JsonArray(normalizedParts))
         put("savingAmount", JsonPrimitive(savingAmount))
         put("receivableDelta", JsonPrimitive(receivableDelta))

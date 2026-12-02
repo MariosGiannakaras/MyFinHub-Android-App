@@ -109,6 +109,7 @@ data class AppendCanonicalEvent(
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")
         if (events.any { (it as? JsonObject)?.string("id") == id }) return document
+        document.requireCurrentPurchaseFunding(event)
         // The immutable queued event may be replayed on a newer server source.
         // For an explicitly linked card payment, do NOT silently strip its chosen
         // statement if that ID disappeared, moved cards, or became ambiguous.
@@ -236,8 +237,15 @@ data class EditCanonicalActivity(
             require(type in setOf("expense", "income", "transfer", "adjustment")) {
                 "Ο τύπος ιστορικής κίνησης δεν υποστηρίζεται."
             }
-            val cents = moneyToCents(legacyAmount ?: Double.NaN)
-            require(if (type == "adjustment") cents != 0L else cents > 0L) {
+            val amount = legacyAmount ?: Double.NaN
+            val cents = moneyToCents(amount)
+            val unchangedAmount = current.string("type") == type && current.number("amount") == amount
+            require(unchangedAmount || kotlin.math.abs(amount * 100 - cents) <= 1e-6) {
+                "Συμπλήρωσε ακριβές ποσό σε ευρώ και λεπτά."
+            }
+            require(if (unchangedAmount) {
+                if (type == "adjustment") amount != 0.0 else amount > 0.0
+            } else if (type == "adjustment") cents != 0L else cents > 0L) {
                 if (type == "adjustment") "Η διόρθωση δεν μπορεί να έχει μηδενικό ποσό."
                 else "Συμπλήρωσε ποσό μεγαλύτερο από μηδέν."
             }
@@ -259,7 +267,7 @@ data class EditCanonicalActivity(
             }
             return current
                 .updated("type", JsonPrimitive(type))
-                .updated("amount", JsonPrimitive(centsToMoney(cents)))
+                .updated("amount", if (unchangedAmount) current["amount"] else JsonPrimitive(centsToMoney(cents)))
                 .updated("accountId", normalizedAccount?.let(::JsonPrimitive))
                 .updated("fromAccountId", fromAccount?.let(::JsonPrimitive))
                 .updated("toAccountId", toAccount?.let(::JsonPrimitive))

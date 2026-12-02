@@ -13,6 +13,49 @@ class CanonicalTransactionEntryMutationTest {
     private val now = "2026-09-02T10:00:00Z"
 
     @Test
+    fun multiSourceExpenseIsOnePurchaseWithExactDebitsAndReplaySafety() {
+        val sources = listOf(CanonicalPurchaseFundingDraft("account", "acc-cash", 1235L),
+            CanonicalPurchaseFundingDraft("credit", "card-credit", 765L))
+        val draft = CanonicalTransactionEntryDraft("expense", "2026-09-02", 20.0,
+            category = "Τρόφιμα", funding = sources)
+        val mutation = createCanonicalTransactionEntryMutation(document, draft, "multi", now)
+        val saved = mutation.apply(document)
+        val event = saved.canonicalEvents().single()
+        assertEquals("expense", event.kind)
+        assertEquals("acc-cash", event.accountId)
+        assertEquals("card-credit", event.cardId)
+        assertEquals(listOf(-12.35, -7.65), event.legs.map { it.amount })
+        assertEquals(listOf(12.35, 7.65), event.funding.map { it.amount })
+        assertEquals(-7.65, event.creditDelta, .00001)
+        assertEquals(20.0, saved.monthlyFlow("2026-09").expense, .00001)
+        assertEquals(87.65, saved.accountBalances("2026-09-02").getValue("acc-cash"), .00001)
+        assertEquals(7.65, saved.creditDebtForCardAt("card-credit", "2026-09-02"), .00001)
+        assertEquals(saved.raw, mutation.apply(saved).raw)
+        val archivedState = JsonObject(document.state + ("cards" to JsonArray(document.state.array("cards").map {
+            val row = it as JsonObject
+            if (row.string("id") == "card-credit") JsonObject(row + ("active" to JsonPrimitive(false))) else row
+        })))
+        val archived = document.copy(raw = JsonObject(document.raw + ("state" to archivedState)))
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { mutation.apply(archived) }
+        val invalidSources = listOf(
+            sources + sources.first(), sources.map { it.copy(cents = 100L) },
+            listOf(sources.first(), sources.first().copy(cents = 765L)),
+            listOf(sources.first().copy(sourceId = "missing"), sources.last()),
+        )
+        invalidSources.forEach { invalid ->
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+                createCanonicalTransactionEntryMutation(document, draft.copy(funding = invalid), "bad", now)
+            }
+        }
+        val edited = EditCanonicalActivity("multi", "Updated note", "Τρόφιμα", now).apply(saved)
+        assertEquals(event.funding, edited.canonicalEvents().single().funding)
+        val deleted = DeleteCanonicalActivity("multi", now).apply(edited)
+        assertEquals(0.0, deleted.monthlyFlow("2026-09").expense, .00001)
+        assertEquals(100.0, deleted.accountBalances("2026-09-02").getValue("acc-cash"), .00001)
+        assertEquals(0.0, deleted.creditDebtForCardAt("card-credit", "2026-09-02"), .00001)
+    }
+
+    @Test
     fun incomeAndRefund_creditAssetButHaveDifferentFlowSemantics() {
         val income = event(
             CanonicalTransactionEntryDraft(

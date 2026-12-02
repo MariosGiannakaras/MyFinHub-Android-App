@@ -1,6 +1,8 @@
 package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
+import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import app.myfinhub.android.core.data.CanonicalFinanceMutation
 import app.myfinhub.android.core.data.CanonicalTransactionEntryDraft
 import app.myfinhub.android.core.data.CanonicalTransactionSplitDraft
@@ -31,7 +33,7 @@ internal fun createQuickEntryCanonicalMutation(
         note = state.note,
         category = state.category.takeIf { state.kind.usesCategory },
         subcategory = state.subcategory.takeIf { state.kind.usesCategory && it.isNotBlank() },
-        accountId = state.accountId.takeIf { state.kind.needsPrimaryAccount },
+        accountId = state.accountId.takeIf { state.kind.needsPrimaryAccount && state.fundingParts.isEmpty() },
         fromAccountId = state.fromAccountId.takeIf {
             state.kind.needsTransferAccounts || state.kind == QuickEntryKind.CARD_PAYMENT
         },
@@ -55,6 +57,13 @@ internal fun createQuickEntryCanonicalMutation(
         // The explicit source remains correct even if the user note says Pay & Save.
         savingSource = if (state.kind == QuickEntryKind.SAVING) "manual_transfer" else null,
         actualBalance = actualBalance,
+        funding = state.fundingParts.map { part ->
+            CanonicalPurchaseFundingDraft(
+                kind = part.source.substringBefore(':'),
+                sourceId = part.source.substringAfter(':', ""),
+                cents = requireNotNull(part.amountText.toCurrencyCentsOrNull()) { "Μη έγκυρο ποσό πηγής." },
+            )
+        },
         parts = if (state.kind == QuickEntryKind.SPLIT) {
             state.splitParts.map { part ->
                 CanonicalTransactionSplitDraft(

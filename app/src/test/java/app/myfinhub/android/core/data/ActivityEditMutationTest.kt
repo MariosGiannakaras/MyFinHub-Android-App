@@ -42,6 +42,24 @@ class ActivityEditMutationTest {
     )
 
     @Test
+    fun legacyMetadataEditPreservesUntouchedImportedPrecisionButNewAmountMustBeExactCents() {
+        val original = historicalDocument()
+        val imported = original.seed.array("transactions").single() as JsonObject
+        val updatedSeed = JsonObject(original.seed + ("transactions" to kotlinx.serialization.json.JsonArray(
+            listOf(JsonObject(imported + ("amount" to JsonPrimitive(12.345)))))))
+        val source = original.copy(raw = JsonObject(original.raw + ("seed" to updatedSeed)))
+        val edit = EditCanonicalActivity("seed-old", "Changed note", "Food", "2026-09-20T00:00:00Z",
+            legacyType = "expense", legacyAmount = 12.345, legacyAccountId = "cash")
+        val edited = edit.apply(source)
+        assertEquals(12.345, edited.effectiveLegacyTransactions().single().amount, 0.0)
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            edit.copy(legacyAmount = 12.346).apply(source)
+        }
+        assertEquals(12.34, edit.copy(legacyAmount = 12.34).apply(source)
+            .effectiveLegacyTransactions().single().amount, 0.0)
+    }
+
+    @Test
     fun fullLegacyReviewOverrideChangesTypeAmountAndEndpointsWithoutTouchingSeed() {
         val original = historicalDocument()
         val mutation = EditCanonicalActivity(

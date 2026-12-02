@@ -13,6 +13,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -26,6 +28,45 @@ import org.junit.runner.RunWith
 class ProductionQuickEntryScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun productionAmountFieldAcceptsCommaAndDotButRejectsPrecisionAndNotation() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        val field = composeRule.onNodeWithTag("quick_entry_amount")
+        for (text in listOf("12,34", "12.34")) {
+            field.performTextReplacement(text)
+            composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+            composeRule.runOnIdle { assertEquals(12.34, state.amount!!, 0.00001) }
+        }
+        for (text in listOf("12.345", "1e2", "0")) {
+            field.performTextReplacement(text)
+            composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun fundingEditorValidatesActualDecimalFieldAndKeepsSingleExpenseIntent() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = "20",
+            fundingParts = listOf(QuickEntryFundingDraft("a", "account:acc-cash", "12,35"),
+                QuickEntryFundingDraft("b", "credit:card-credit", ""))))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        val field = composeRule.onNodeWithTag("quick_entry_funding_amount_2")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        field.performScrollTo().performTextReplacement("7.65")
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle { assertEquals(QuickEntryKind.EXPENSE, state.kind) }
+        field.performTextReplacement("7,66")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
 
     @Test
     fun oneEditor_exposesTheRequiredFieldsForEveryCanonicalKind() {

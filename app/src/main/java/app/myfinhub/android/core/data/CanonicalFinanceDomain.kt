@@ -50,6 +50,8 @@ data class CanonicalSplitPart(
     val kind: String? = null,
 )
 
+data class CanonicalPurchaseFundingPart(val kind: String, val sourceId: String, val amount: Double)
+
 data class CanonicalEvent(
     val id: String,
     val date: String,
@@ -70,6 +72,7 @@ data class CanonicalEvent(
     val creditDelta: Double,
     /** Web treats missing/null savingAmount differently from an explicit numeric zero. */
     val savingAmountWasProvided: Boolean = false,
+    val funding: List<CanonicalPurchaseFundingPart> = emptyList(),
 )
 
 data class CanonicalScheduledItem(
@@ -216,6 +219,13 @@ fun CanonicalFinanceDocument.canonicalEvents(): List<CanonicalEvent> =
                 )
             },
             parts = event.array("parts").mapNotNull parts@{ rawPart -> rawPart.toSplitPart() },
+            funding = event.array("funding").mapNotNull { raw ->
+                val row = raw as? JsonObject ?: return@mapNotNull null
+                val kind = row.string("kind")?.takeIf { it in setOf("account", "credit") } ?: return@mapNotNull null
+                val id = row.string("sourceId")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val amount = row.number("amount")?.takeIf { it.isFinite() && it > 0 } ?: return@mapNotNull null
+                CanonicalPurchaseFundingPart(kind, id, amount)
+            },
             savingAmount = event.number("savingAmount") ?: 0.0,
             savingAmountWasProvided = event.number("savingAmount") != null,
             receivableDelta = event.number("receivableDelta") ?: 0.0,

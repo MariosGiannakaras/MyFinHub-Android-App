@@ -8,6 +8,37 @@ import org.junit.Test
 
 class QuickEntryReducerTest {
     @Test
+    fun multiFundingRequiresExactDistinctCurrentSourcesAndPreservesDraftOnRefresh() {
+        val start = reduceQuickEntry(QuickEntryUiState(amountText = "20,00", accountId = "acc-cash"),
+            QuickEntryAction.StartMultiFunding)
+        val ready = start.copy(fundingParts = listOf(
+            QuickEntryFundingDraft("funding-1", "account:acc-cash", "12,35"),
+            QuickEntryFundingDraft("funding-2", "credit:card-credit", "7.65")))
+        assertTrue(ready.canSubmitDraft())
+        assertFalse(ready.copy(amountText = "20.01").canSubmitDraft())
+        assertFalse(ready.copy(creditCards = emptyList()).canSubmitDraft())
+        assertFalse(ready.copy(fundingParts = ready.fundingParts.map { it.copy(source = "account:acc-cash") }).canSubmitDraft())
+        assertFalse(ready.copy(bankAlertDraft = true).canSubmitDraft())
+        assertTrue(reduceQuickEntry(ready, QuickEntryAction.Reset).fundingParts.isEmpty())
+        assertTrue(reduceQuickEntry(ready, QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).fundingParts.isEmpty())
+    }
+
+    @Test
+    fun partsComputeOptionalTotalAndCurrencyParsingNeverRoundsNewInput() {
+        val draft = QuickEntryUiState(kind = QuickEntryKind.SPLIT, splitParts = listOf(
+            QuickEntrySplitPartDraft("a", category = "Τρόφιμα", amountText = "12,35"),
+            QuickEntrySplitPartDraft("b", category = "Μετακίνηση", amountText = "7.65")))
+        assertTrue(draft.canSubmitDraft())
+        assertEquals(20.0, draft.amount!!, 0.0)
+        assertFalse(draft.copy(amountText = "19,99").canSubmitDraft())
+        assertEquals(1234L, "12,34".toCurrencyCentsOrNull())
+        assertEquals(1234L, "12.34".toCurrencyCentsOrNull())
+        listOf("12.345", "1e2", "NaN", "1,234.56", "90071992547409.92").forEach {
+            assertEquals(null, it.toCurrencyCentsOrNull())
+        }
+    }
+
+    @Test
     fun blankRouteDefaultsArePristineAndDoNotLeakIntoGenericEntry() {
         val existing = QuickEntryUiState(
             kind = QuickEntryKind.INCOME, amountText = "12", note = "old",

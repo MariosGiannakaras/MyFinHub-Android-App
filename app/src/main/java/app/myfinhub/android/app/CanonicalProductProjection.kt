@@ -52,6 +52,7 @@ import app.myfinhub.android.feature.activity.ActivityAccountOption
 import app.myfinhub.android.feature.activity.ActivityCategoryOption
 import app.myfinhub.android.feature.activity.ActivityFilter
 import app.myfinhub.android.feature.activity.ActivityItem
+import app.myfinhub.android.feature.activity.ActivityFundingPart
 import app.myfinhub.android.feature.activity.ActivityMonthlyOverview
 import app.myfinhub.android.feature.activity.ActivitySplitPart
 import app.myfinhub.android.feature.activity.ActivityKind
@@ -745,9 +746,15 @@ private fun buildActivityItems(
             // Web TransactionsPage accountText(e.legs): show only actual
             // non-credit ledger account IDs, even if optional from/to hints
             // claim another route. Empty real legs display an em dash.
-            val displayedAccounts = legAccounts
-                .joinToString(" → ") { accountNames[it] ?: it }
-                .ifEmpty { "—" }
+            val fundingParts = event.funding.map {
+                ActivityFundingPart(
+                    label = if (it.kind == "credit") cardLabels[it.sourceId] ?: "Πιστωτική κάρτα"
+                        else accountNames[it.sourceId] ?: it.sourceId,
+                    amount = it.amount,
+                )
+            }
+            val displayedAccounts = if (fundingParts.isNotEmpty()) fundingParts.joinToString(" + ") { it.label }
+            else legAccounts.joinToString(" → ") { accountNames[it] ?: it }.ifEmpty { "—" }
             add(ActivitySortRow(
                 date = event.date,
                 item = ActivityItem(
@@ -771,6 +778,7 @@ private fun buildActivityItems(
                     canonicalSourceOrdinal = index,
                     typeLabel = activityTypeLabel(event.kind),
                     legAccountIds = legAccounts.toSet(),
+                    fundingParts = fundingParts,
                     splitParts = if (event.kind == "split") event.parts.map { part ->
                         ActivitySplitPart(
                             label = part.label,

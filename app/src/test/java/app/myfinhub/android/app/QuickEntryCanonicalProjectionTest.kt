@@ -6,6 +6,7 @@ import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.string
 import app.myfinhub.android.feature.quickentry.QuickEntryAction
 import app.myfinhub.android.feature.quickentry.QuickEntryKind
+import app.myfinhub.android.feature.quickentry.QuickEntryFundingDraft
 import app.myfinhub.android.feature.quickentry.canSubmitDraft
 import app.myfinhub.android.feature.quickentry.reduceQuickEntry
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
@@ -20,6 +21,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuickEntryCanonicalProjectionTest {
+    @Test
+    fun multiFundingDraftRemainsExplicitAcrossSyncAndWritesOneCanonicalExpense() {
+        val document = projectionFixture()
+        val date = LocalDate.parse("2026-09-02")
+        val starting = projectQuickEntryState(document, date, null)
+        val ready = starting.copy(amountText = "20,00", fundingParts = listOf(
+            QuickEntryFundingDraft("a", "account:cash-main", "12,35"),
+            QuickEntryFundingDraft("b", "credit:credit-one", "7.65")), dirty = true)
+        val refreshed = projectQuickEntryState(document, date, ready)
+        assertEquals(ready.fundingParts, refreshed.fundingParts)
+        assertTrue(refreshed.canSubmitDraft())
+        val result = createQuickEntryCanonicalMutation(document, refreshed, "multi-source",
+            "2026-09-02T10:00:00Z").apply(document)
+        val event = result.state.array("events").filterIsInstance<kotlinx.serialization.json.JsonObject>()
+            .single { it.string("id") == "multi-source" }
+        assertEquals("expense", event.string("kind"))
+        assertEquals("cash-main", event.string("accountId"))
+        assertEquals("credit-one", event.string("cardId"))
+        assertEquals(2, event.array("funding").size)
+    }
+
     @Test
     fun pristineContextualEntryDoesNotSwitchToAnotherAccountOrCardOnRefresh() {
         val document = projectionFixture()
