@@ -509,7 +509,10 @@ internal fun ReceiptImportHost(
             onDismiss = { if (request == active) { if (active.returnToChooser) request = active.copy(phase = ReceiptPhase.CHOOSE) else clear() } },
         )
         ReceiptPhase.BANK_TEXT -> BankAlertTextDialog(
-            onDismiss = { clear() },
+            onDismiss = {
+                if (request == active && mayEdit(active.ownerId)) request = active.copy(phase = ReceiptPhase.BANK_INBOX)
+                else clear()
+            },
             onParsed = { alert ->
                 if (request == active && mayEdit(active.ownerId)) {
                     request = active.copy(phase = ReceiptPhase.BANK_LOOKUP, proposal = ReceiptProposal(
@@ -562,7 +565,11 @@ internal fun ReceiptImportHost(
                 retainedInputs = reviewInputs,
                 activityItems = activityItems,
                 categoryOptions = categoryOptions,
-                onDismiss = { clear() },
+                onDismiss = {
+                    if (request == active && active.pendingBankSmsId != null && mayEdit(active.ownerId)) {
+                        request = active.copy(phase = ReceiptPhase.BANK_INBOX, pendingBankSmsId = null, proposal = null)
+                    } else clear()
+                },
                 onSaveAlias = proposal.bankAlert?.takeIf { it.kind != BankAlertParser.Kind.WITHDRAWAL && validMerchantAliasName(it.merchant) }?.let { bank ->
                     val save: suspend (String) -> Boolean = { nickname ->
                         if (request != active || !mayEdit(active.ownerId)) false else try {
