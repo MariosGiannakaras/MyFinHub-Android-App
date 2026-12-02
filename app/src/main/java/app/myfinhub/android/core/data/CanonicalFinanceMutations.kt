@@ -109,6 +109,7 @@ data class AppendCanonicalEvent(
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")
         if (events.any { (it as? JsonObject)?.string("id") == id }) return document
+        document.validateCanonicalPurchaseFundingReplay(event)
         // The immutable queued event may be replayed on a newer server source.
         // For an explicitly linked card payment, do NOT silently strip its chosen
         // statement if that ID disappeared, moved cards, or became ambiguous.

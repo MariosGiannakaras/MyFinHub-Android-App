@@ -39,6 +39,7 @@ data class CanonicalTransactionEntryDraft(
     val savingSource: String? = null,
     val actualBalance: Double? = null,
     val parts: List<CanonicalTransactionSplitDraft> = emptyList(),
+    val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
 )
 
 /**
@@ -64,6 +65,13 @@ fun createCanonicalTransactionEntryMutation(
         (draft.kind == "saving_cash_offset" &&
             draft.savingSource in setOf("pay_and_save", "manual_transfer", "cash_offset"))
     ) { "Η πηγή αποταμίευσης δεν είναι έγκυρη για αυτή την κίνηση." }
+
+    require(draft.funding.isEmpty() || (draft.kind == "expense" &&
+        draft.loanId == null && draft.recurringId == null && draft.parts.isEmpty() &&
+        draft.accountId == null && draft.cardId == null && draft.fromAccountId == null &&
+        draft.toAccountId == null && draft.statementId == null)) {
+        "Οι πολλαπλές πηγές επιτρέπονται μόνο σε απλή αγορά."
+    }
 
     val sourceAccounts = document.canonicalAccounts()
     val accountSourceCounts = sourceAccounts.groupingBy { it.id }.eachCount()
@@ -169,13 +177,23 @@ fun createCanonicalTransactionEntryMutation(
     var normalizedToId = draft.toAccountId?.trim()?.takeIf(String::isNotBlank)
     var normalizedCardId = draft.cardId?.trim()?.takeIf(String::isNotBlank)
     var selectedStatementId: String? = null
+    var funding: JsonArray? = null
 
     when (draft.kind) {
         "expense" -> {
             val (_, amount) = positiveAmount()
             normalizedAmount = amount
-            normalizedAccountId = requireAccount(draft.accountId, "Διάλεξε υπαρκτό λογαριασμό πληρωμής.")
-            legs += transactionLedgerLeg(normalizedAccountId!!, -amount)
+            if (draft.funding.isEmpty()) {
+                normalizedAccountId = requireAccount(draft.accountId, "Διάλεξε υπαρκτό λογαριασμό πληρωμής.")
+                legs += transactionLedgerLeg(normalizedAccountId!!, -amount)
+            } else {
+                val plan = document.buildCanonicalPurchaseFunding(draft.funding, requireNotNull(draft.amount))
+                normalizedAccountId = plan.firstAccountId
+                normalizedCardId = plan.cardId
+                creditDelta = plan.creditDelta
+                funding = plan.funding
+                legs += plan.legs
+            }
         }
         "income" -> {
             val (_, amount) = positiveAmount()
@@ -375,6 +393,7 @@ fun createCanonicalTransactionEntryMutation(
         draft.counterpartyId?.let { put("counterpartyId", JsonPrimitive(it)) }
         draft.savingSource?.let { put("savingSource", JsonPrimitive(it)) }
         put("legs", JsonArray(legs))
+        funding?.let { put("funding", it) }
         if (normalizedParts.isNotEmpty()) put("parts", JsonArray(normalizedParts))
         put("savingAmount", JsonPrimitive(savingAmount))
         put("receivableDelta", JsonPrimitive(receivableDelta))

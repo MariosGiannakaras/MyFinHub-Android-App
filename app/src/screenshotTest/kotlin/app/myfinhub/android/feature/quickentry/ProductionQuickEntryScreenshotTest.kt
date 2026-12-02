@@ -93,11 +93,26 @@ fun ProductionQuickEntryMissingAmountLargeFontScreenshot() {
     ProductionQuickEntryFixture(darkTheme = false, missingAmount = true)
 }
 
+@PreviewTest
+@Preview(name = "production_quick_entry_funding_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionQuickEntryFundingLightScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = false, multiFunding = true)
+}
+
+@PreviewTest
+@Preview(name = "production_quick_entry_funding_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionQuickEntryFundingDarkLargeFontScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = true, multiFunding = true)
+}
+
 @Composable
 private fun ProductionQuickEntryFixture(
     darkTheme: Boolean,
     kind: QuickEntryKind = QuickEntryKind.EXPENSE,
     missingAmount: Boolean = false,
+    multiFunding: Boolean = false,
 ) {
     MyFinHubTheme(darkTheme = darkTheme) {
         ProductionQuickEntryScreen(
@@ -113,6 +128,10 @@ private fun ProductionQuickEntryFixture(
                 } else {
                     QuickEntryUiState().splitParts
                 },
+                fundingRows = if (multiFunding) listOf(
+                    QuickEntryFundingRow("funding-1", "account:acc-cash", "30.10"),
+                    QuickEntryFundingRow("funding-2", "credit:card-credit", "12.50"),
+                ) else emptyList(),
                 dateText = "2026-09-04",
                 dirty = true,
             ),

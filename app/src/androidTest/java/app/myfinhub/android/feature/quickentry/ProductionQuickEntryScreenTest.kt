@@ -13,6 +13,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -369,6 +371,29 @@ class ProductionQuickEntryScreenTest {
         }
         composeRule.onNodeWithText("Αγορά με κάρτα · Αλλαγή τύπου").assertIsEnabled()
         composeRule.onNodeWithText("Έξοδο").assertDoesNotExist()
+    }
+
+    @Test
+    fun multiFundingEditorRequiresExactAmountsAndDistinctSourcesBeforeSaving() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = "20"))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("quick_entry_multi_funding").performScrollTo().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle {
+            state = reduceQuickEntry(state, QuickEntryAction.FundingSourceChanged("funding-2", "credit:card-credit"))
+        }
+        composeRule.onNodeWithTag("quick_entry_funding_amount_funding-1").performScrollTo().performTextReplacement("12,35")
+        composeRule.onNodeWithTag("quick_entry_funding_amount_funding-2").performScrollTo().performTextReplacement("7.65")
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.onNodeWithTag("quick_entry_funding_amount_funding-2").performTextReplacement("7.64")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle {
+            assertEquals("12,35", state.fundingRows.first().amountText)
+        }
     }
 
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(

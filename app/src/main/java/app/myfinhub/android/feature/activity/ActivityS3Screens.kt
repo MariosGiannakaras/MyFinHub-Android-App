@@ -1353,6 +1353,21 @@ fun ActivityReadDetailScreen(
                 item.cardLabel?.takeIf(String::isNotBlank)?.let { cardLabel ->
                     item { ActivityReadField("Συνδεδεμένη κάρτα", cardLabel) }
                 }
+                if (item.fundingSources.isNotEmpty()) {
+                    item(key = "funding-heading") {
+                        Text(
+                            "Πηγές πληρωμής · ${item.fundingSources.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = MyFinHubSpacing.md),
+                        )
+                    }
+                    items(count = item.fundingSources.size, key = { "funding-source-$it" }) { index ->
+                        val source = item.fundingSources[index]
+                        ActivityReadField(source.label,
+                            amountVisibilityText(formatActivityPartEuro(source.amount), amountsVisible))
+                    }
+                }
                 if (item.canonicalKind == "split" && item.splitParts.isNotEmpty()) {
                     item(key = "split-heading") {
                         Text(
