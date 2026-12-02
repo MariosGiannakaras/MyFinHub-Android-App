@@ -57,6 +57,7 @@ fun createCanonicalLoanPaymentMutation(
     requestedInstallments: Int = 1,
     selfLoanAmount: Double? = null,
     savingsAccountId: String? = null,
+    actualInstallmentAmount: Double? = null,
 ): CanonicalFinanceMutation {
     require(loanId.isNotBlank()) { "Επίλεξε υπαρκτό δάνειο." }
     val loan = document.canonicalLoanDefinition(loanId)
@@ -80,9 +81,12 @@ fun createCanonicalLoanPaymentMutation(
         val liability = loan.string("accountingMode") == "liability-repayment"
         CanonicalTransactionEntryDraft(
             kind = if (liability) "card_payment" else "expense",
-            date = date, amount = plan.amount,
+            date = date, amount = actualInstallmentAmount ?: plan.amount,
             note = "Δόση: $name",
-            category = if (liability) null else "Δόσεις / δάνεια",
+            category = if (liability) null else (loan.string("expenseCategory")?.trim()
+                ?.takeIf(String::isNotBlank) ?: "Άλλο"),
+            subcategory = if (liability) null else loan.string("expenseSubcategory")?.trim()
+                ?.takeIf(String::isNotBlank),
             accountId = if (liability) null else accountId,
             fromAccountId = if (liability) accountId else null,
             loanId = loanId, installmentCount = plan.count,

@@ -27,6 +27,8 @@ data class ActivitySplitPart(
     val displayLabel: String get() = label.trim().ifBlank { categoryPath }
 }
 
+data class ActivityFundingPart(val label: String, val amount: Double)
+
 data class ActivityItem(
     val id: String,
     val dateLabel: String,
@@ -69,6 +71,7 @@ data class ActivityItem(
     val isLegacyOverridden: Boolean = false,
     /** Canonical event split parts in server order, not analytics-only aggregates. */
     val splitParts: List<ActivitySplitPart> = emptyList(),
+    val fundingParts: List<ActivityFundingPart> = emptyList(),
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */

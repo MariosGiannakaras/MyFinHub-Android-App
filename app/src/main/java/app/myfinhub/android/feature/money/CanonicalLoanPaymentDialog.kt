@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import app.myfinhub.android.core.data.parseExactMoneyInputCents
 import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.centsToMoney
 import app.myfinhub.android.feature.utilities.amountVisibilityText
@@ -89,20 +90,15 @@ fun canonicalLoanPaymentPreview(
                 (it.canonicalKind == "bank" && it.bankAccountCategory == "savings")) }
             ?: return null
         if (target.id == source) return null
-        val amount = amountText.replace(',', '.').toDoubleOrNull() ?: return null
-        val amountCents = exactLoanPreviewCents(amount) ?: return null
+        val amountCents = parseExactMoneyInputCents(amountText)?.takeIf { it > 0L } ?: return null
         if (amountCents > outstandingCents) return null
         val exactAmount = centsToMoney(amountCents)
         return CanonicalLoanPaymentPreview(date, source, 1, exactAmount, target.id, exactAmount)
     }
     val count = countText.toIntOrNull() ?: return null
     if (count !in 1..loan.remainingInstallments) return null
-    val nominalCents = exactLoanPreviewCents(loan.monthlyPayment) ?: return null
-    val sum = runCatching { Math.multiplyExact(nominalCents, count.toLong()) }.getOrNull()
-        ?: return null
-    val cents = min(outstandingCents, sum)
-    if (cents <= 0L) return null
-    return CanonicalLoanPaymentPreview(date, source, count, null, null,
+    val cents = parseExactMoneyInputCents(amountText)?.takeIf { it in 1..outstandingCents } ?: return null
+    return CanonicalLoanPaymentPreview(date, source, count, centsToMoney(cents), null,
         centsToMoney(cents))
 }
 
@@ -170,12 +166,31 @@ fun CanonicalLoanPaymentDialog(
                     )
                 } else {
                     OutlinedTextField(
-                        value = count, onValueChange = { count = it },
+                        value = count, onValueChange = { value ->
+                            count = value
+                            val nominal = exactLoanPreviewCents(loan.monthlyPayment)
+                            val outstanding = exactLoanPreviewCents(loan.remaining)
+                            val number = value.toIntOrNull()
+                            amount = if (nominal != null && outstanding != null &&
+                                number != null && number in 1..loan.remainingInstallments) {
+                                runCatching { centsToMoney(min(outstanding, Math.multiplyExact(nominal, number.toLong()))).toString() }
+                                    .getOrDefault("")
+                            } else ""
+                        },
                         label = { Text("Πλήθος δόσεων (έως ${loan.remainingInstallments})") },
                         modifier = Modifier.fillMaxWidth().testTag("loan_payment_count"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                     )
+                    OutlinedTextField(
+                        value = amount, onValueChange = { amount = it },
+                        label = { Text("Πραγματικό ποσό δόσης") },
+                        modifier = Modifier.fillMaxWidth().testTag("loan_payment_amount"),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                    )
+                    Text("Η προκαθορισμένη δόση είναι πρόταση για αυτή την πληρωμή.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 Text("Λογαριασμός πληρωμής", style = MaterialTheme.typography.labelLarge)
                 if (usable.none { it.id == source }) {

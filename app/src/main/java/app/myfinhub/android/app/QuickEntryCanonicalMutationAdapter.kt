@@ -4,6 +4,8 @@ import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalFinanceMutation
 import app.myfinhub.android.core.data.CanonicalTransactionEntryDraft
 import app.myfinhub.android.core.data.CanonicalTransactionSplitDraft
+import app.myfinhub.android.core.data.CanonicalFundingSourceDraft
+import app.myfinhub.android.core.data.parseExactMoneyInputCents
 import app.myfinhub.android.core.data.createCanonicalTransactionEntryMutation
 import app.myfinhub.android.feature.quickentry.QuickEntryKind
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
@@ -17,7 +19,7 @@ internal fun createQuickEntryCanonicalMutation(
     require(state.validationMessage == null) { "Η φόρμα κίνησης δεν είναι έγκυρη." }
 
     val actualBalance = if (state.kind == QuickEntryKind.RECONCILIATION) {
-        state.actualBalanceText.replace(',', '.').toDoubleOrNull()
+        parseExactMoneyInputCents(state.actualBalanceText)?.div(100.0)
     } else {
         null
     }
@@ -31,7 +33,7 @@ internal fun createQuickEntryCanonicalMutation(
         note = state.note,
         category = state.category.takeIf { state.kind.usesCategory },
         subcategory = state.subcategory.takeIf { state.kind.usesCategory && it.isNotBlank() },
-        accountId = state.accountId.takeIf { state.kind.needsPrimaryAccount },
+        accountId = state.accountId.takeIf { state.kind.needsPrimaryAccount && state.funding.isEmpty() },
         fromAccountId = state.fromAccountId.takeIf {
             state.kind.needsTransferAccounts || state.kind == QuickEntryKind.CARD_PAYMENT
         },
@@ -55,6 +57,11 @@ internal fun createQuickEntryCanonicalMutation(
         // The explicit source remains correct even if the user note says Pay & Save.
         savingSource = if (state.kind == QuickEntryKind.SAVING) "manual_transfer" else null,
         actualBalance = actualBalance,
+        funding = state.funding.map { row ->
+            val kind = row.sourceKey.substringBefore(':')
+            CanonicalFundingSourceDraft(kind, row.sourceKey.substringAfter(':', ""),
+                requireNotNull(parseExactMoneyInputCents(row.amountText)).div(100.0))
+        },
         parts = if (state.kind == QuickEntryKind.SPLIT) {
             state.splitParts.map { part ->
                 CanonicalTransactionSplitDraft(

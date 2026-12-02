@@ -39,6 +39,7 @@ data class CanonicalTransactionEntryDraft(
     val savingSource: String? = null,
     val actualBalance: Double? = null,
     val parts: List<CanonicalTransactionSplitDraft> = emptyList(),
+    val funding: List<CanonicalFundingSourceDraft> = emptyList(),
 )
 
 /**
@@ -65,6 +66,11 @@ fun createCanonicalTransactionEntryMutation(
             draft.savingSource in setOf("pay_and_save", "manual_transfer", "cash_offset"))
     ) { "Η πηγή αποταμίευσης δεν είναι έγκυρη για αυτή την κίνηση." }
 
+    require(draft.funding.isEmpty() || (draft.kind == "expense" && draft.loanId == null &&
+        draft.recurringId == null && draft.accountId == null && draft.cardId == null &&
+        draft.fromAccountId == null && draft.toAccountId == null && draft.statementId == null && draft.parts.isEmpty())) {
+        "Η αγορά με πολλές πηγές δεν συνδυάζεται με άλλη οικονομική σύνδεση."
+    }
     val sourceAccounts = document.canonicalAccounts()
     val accountSourceCounts = sourceAccounts.groupingBy { it.id }.eachCount()
     val eligibleAccounts = sourceAccounts.filter { it.kind != "credit" }.associateBy { it.id }
@@ -98,8 +104,8 @@ fun createCanonicalTransactionEntryMutation(
         val debt = matching.single().remaining
         require(debt > 0.005) { "Το δάνειο δεν έχει υπόλοιπο προς πληρωμή." }
         val amount = draft.amount ?: throw IllegalArgumentException("Συμπλήρωσε ποσό δόσης.")
-        val cents = moneyToCents(amount)
-        require(cents > 0 && centsToMoney(cents) <= debt + 0.005) {
+        val cents = exactPositiveMoneyCents(amount)
+        require(centsToMoney(cents) <= debt + 0.005) {
             "Η πληρωμή υπερβαίνει το υπόλοιπο του δανείου."
         }
         if (self) {
@@ -115,8 +121,8 @@ fun createCanonicalTransactionEntryMutation(
             require(count != null && count > 0) { "Επίλεξε έγκυρο πλήθος δόσεων." }
             val plan = document.canonicalLoanInstallmentPaymentPlan(draft.loanId!!, count, draft.date)
                 ?: throw IllegalArgumentException("Δεν υπάρχουν διαθέσιμες δόσεις.")
-            require(count == plan.count && cents == moneyToCents(plan.amount)) {
-                "Το ποσό πρέπει να ισούται με τις επιλεγμένες δόσεις."
+            require(count == plan.count) {
+                "Το πλήθος των δόσεων υπερβαίνει τις διαθέσιμες δόσεις."
             }
         }
     }
@@ -160,6 +166,7 @@ fun createCanonicalTransactionEntryMutation(
 
     val legs = mutableListOf<JsonObject>()
     val normalizedParts = mutableListOf<JsonObject>()
+    var funding: JsonArray? = null
     var savingAmount = 0.0
     var receivableDelta = 0.0
     var creditDelta = 0.0
@@ -174,8 +181,17 @@ fun createCanonicalTransactionEntryMutation(
         "expense" -> {
             val (_, amount) = positiveAmount()
             normalizedAmount = amount
-            normalizedAccountId = requireAccount(draft.accountId, "Διάλεξε υπαρκτό λογαριασμό πληρωμής.")
-            legs += transactionLedgerLeg(normalizedAccountId!!, -amount)
+            if (draft.funding.isEmpty()) {
+                normalizedAccountId = requireAccount(draft.accountId, "Διάλεξε υπαρκτό λογαριασμό πληρωμής.")
+                legs += transactionLedgerLeg(normalizedAccountId!!, -amount)
+            } else {
+                val plan = document.canonicalFundingPlan(requireNotNull(draft.amount), draft.funding)
+                funding = plan.funding
+                normalizedAccountId = plan.firstAccountId
+                normalizedCardId = plan.cardId
+                creditDelta = plan.creditDelta
+                legs.addAll(plan.legs.filterIsInstance<JsonObject>())
+            }
         }
         "income" -> {
             val (_, amount) = positiveAmount()
@@ -375,6 +391,7 @@ fun createCanonicalTransactionEntryMutation(
         draft.counterpartyId?.let { put("counterpartyId", JsonPrimitive(it)) }
         draft.savingSource?.let { put("savingSource", JsonPrimitive(it)) }
         put("legs", JsonArray(legs))
+        funding?.let { put("funding", it) }
         if (normalizedParts.isNotEmpty()) put("parts", JsonArray(normalizedParts))
         put("savingAmount", JsonPrimitive(savingAmount))
         put("receivableDelta", JsonPrimitive(receivableDelta))

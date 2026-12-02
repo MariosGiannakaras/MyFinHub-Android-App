@@ -48,7 +48,7 @@ class WebLinkedLoanPaymentMutationParityTest {
         assertEquals("expense",event.kind)
         assertEquals("regular",event.loanId)
         assertEquals(2.0,raw(paid).number("installmentCount")!!,0.001)
-        assertEquals("Δόσεις / δάνεια",event.category)
+        assertEquals("Άλλο",event.category)
         assertEquals(-200.0,event.legs.single().amount,0.001)
         assertEquals(0.0,paid.canonicalLoanBalanceRows("2026-10-17")
             .first { it.id=="regular" }.remaining,0.001)
@@ -71,6 +71,16 @@ class WebLinkedLoanPaymentMutationParityTest {
             .first { it.id=="regular" }.remaining,0.001)
         assertEquals(100.0,paid.monthlyFlow("2026-10").expense,0.001)
         assertEquals("regular",paid.canonicalEvents().single().loanId)
+    }
+
+    @Test fun actualInstallmentPaymentDoesNotRewritePresetOrEarlierHistory() {
+        val paid = createCanonicalLoanPaymentMutation(document, "regular", "2026-10-17",
+            "salary", "actual-loan", now, actualInstallmentAmount = 97.43).apply(document)
+        assertEquals(97.43, paid.canonicalEvents().single().amount, 0.001)
+        assertEquals(802.57, paid.accountBalances("2026-10-17")["salary"]!!, 0.001)
+        assertEquals(102.57, paid.canonicalLoanBalanceRows("2026-10-17").first { it.id == "regular" }.remaining, 0.001)
+        assertEquals(100.0, paid.canonicalLoanDefinition("regular")!!.number("installment")!!, 0.001)
+        assertEquals(200.0, paid.canonicalLoanBalanceRows("2026-10-16").first { it.id == "regular" }.remaining, 0.001)
     }
 
     @Test fun liabilityModeIsCardPaymentLinkedToLoanButNotToUnrelatedCard() {
@@ -115,7 +125,7 @@ class WebLinkedLoanPaymentMutationParityTest {
         bad(CanonicalTransactionEntryDraft(kind="expense",date="2026-10-17",
             amount=100.0,accountId="salary",loanId="unknown",installmentCount=1))
         bad(CanonicalTransactionEntryDraft(kind="expense",date="2026-10-17",
-            amount=200.0,accountId="salary",loanId="regular",installmentCount=1))
+            amount=200.01,accountId="salary",loanId="regular",installmentCount=1))
         bad(CanonicalTransactionEntryDraft(kind="expense",date="2026-10-17",
             amount=100.0,accountId="salary",installmentCount=1))
         bad(CanonicalTransactionEntryDraft(kind="transfer",date="2026-10-17",

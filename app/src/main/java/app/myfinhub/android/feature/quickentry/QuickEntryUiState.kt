@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import app.myfinhub.android.feature.receipt.ReceiptPrefill
 import app.myfinhub.android.feature.bankalert.BankAlertParser
 import app.myfinhub.android.feature.receipt.receiptReviewedCents
-import java.math.BigDecimal
-import java.math.RoundingMode
+import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
+import app.myfinhub.android.core.data.parseExactMoneyInputCents
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +111,13 @@ data class QuickEntrySplitPartDraft(
         get() = amountText.toCurrencyCentsOrNull()?.div(100.0)
 }
 
+/** A unique account or credit card funding a single expense. Separate from category splits. */
+data class QuickEntryFundingDraft(
+    val id: String,
+    val sourceKey: String = "",
+    val amountText: String = "",
+)
+
 data class QuickEntryUiState(
     val kind: QuickEntryKind = QuickEntryKind.EXPENSE,
     val amountText: String = "",
@@ -167,13 +174,37 @@ data class QuickEntryUiState(
     val bankAlertDraft: Boolean = false,
     val bankAlertCardLastFour: String? = null,
     val bankSmsInboxId: String? = null,
+    val funding: List<QuickEntryFundingDraft> = emptyList(),
 ) {
     /** Pending inbox record is reserved until this unsaved reviewed draft is reset or saved. */
     val activeBankSmsDraftId: String?
         get() = bankSmsInboxId?.takeIf { dirty && !persisted && !pendingSync }
 
     val amount: Double?
-        get() = amountText.toCurrencyCentsOrNull()?.div(100.0)
+        get() = if (kind == QuickEntryKind.SPLIT) {
+            exactSplitCents?.div(100.0)
+        } else amountText.toCurrencyCentsOrNull()?.div(100.0)
+
+    val canChooseMultipleFunding: Boolean
+        get() = kind == QuickEntryKind.EXPENSE && recurringId.isBlank() &&
+            !bankAlertDraft && !receiptDraft && !debitExpenseRequiresAccountChoice
+
+    val fundingChoices: List<Pair<String, String>>
+        get() = accounts.filter { it.kind != "credit" && idExists(this, it.id) }
+            .map { "account:" + it.id to it.label } +
+            creditCards.filter { uniqueCreditCardExists(this, it.id) }
+                .map { "credit:" + it.id to "Πιστωτική · " + it.label }
+
+    val fundingTotalCents: Long?
+        get() = run {
+            var total = 0L
+            for (row in funding) {
+                val cents = row.amountText.toCurrencyCentsOrNull() ?: return@run null
+                if (cents <= 0L || total > MAX_SAFE_CANONICAL_CENTS - cents) return@run null
+                total += cents
+            }
+            total
+        }
 
     val activeCategoryOptions: List<QuickEntryCategoryOption>
         get() = if (kind == QuickEntryKind.INCOME) incomeCategories else expenseCategories
@@ -182,13 +213,25 @@ data class QuickEntryUiState(
         get() = activeCategoryOptions.firstOrNull { it.name == category }?.subcategories.orEmpty()
 
     val splitTotal: Double
-        get() = splitAllocatedCents.div(100.0)
+        get() = exactSplitCents?.div(100.0) ?: 0.0
 
     val splitRemaining: Double?
-        get() = amountText.toCurrencyCentsOrNull()?.let { total -> (total - splitAllocatedCents).div(100.0) }
+        get() = exactSplitCents?.let { allocated ->
+            if (!receiptDraft) 0.0 else amountText.toCurrencyCentsOrNull()?.let {
+                (it - allocated).div(100.0)
+            }
+        }
 
-    private val splitAllocatedCents: Long
-        get() = splitParts.mapNotNull { it.amountText.toCurrencyCentsOrNull() }.sum()
+    private val exactSplitCents: Long?
+        get() = run {
+            var total = 0L
+            for (part in splitParts) {
+                val cents = part.amountText.toCurrencyCentsOrNull() ?: return@run null
+                if (cents <= 0L || total > MAX_SAFE_CANONICAL_CENTS - cents) return@run null
+                total += cents
+            }
+            total.takeIf { runCatching { app.myfinhub.android.core.data.moneyToCents(it / 100.0) }.getOrNull() == it }
+        }
 }
 
 /** Restrict SMS credit purchases to active cards matching the observed bank and last four. */
@@ -231,6 +274,11 @@ sealed interface QuickEntryAction {
     data class ExpectedReturnDateChanged(val value: String) : QuickEntryAction
     data class ActualBalanceChanged(val value: String) : QuickEntryAction
     data object ApplySuggestedExpenseSplit : QuickEntryAction
+    data class SetMultipleFunding(val enabled: Boolean) : QuickEntryAction
+    data object AddFundingSource : QuickEntryAction
+    data class RemoveFundingSource(val id: String) : QuickEntryAction
+    data class FundingSourceChanged(val id: String, val sourceKey: String) : QuickEntryAction
+    data class FundingAmountChanged(val id: String, val value: String) : QuickEntryAction
     data object AddSplitPart : QuickEntryAction
     data class RemoveSplitPart(val id: String) : QuickEntryAction
     data class SplitPartLabelChanged(val id: String, val value: String) : QuickEntryAction
@@ -264,7 +312,7 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
         val options = if (category != null && state.expenseCategories.none { it.name == category }) {
             state.expenseCategories + QuickEntryCategoryOption(category)
         } else state.expenseCategories
-        state.copy(expenseCategories = options).changed(
+        state.copy(expenseCategories = options, funding = if (id.isNotEmpty()) emptyList() else state.funding).changed(
             recurringId = id,
             category = category ?: state.category,
             subcategory = if (category != null) "" else state.subcategory,
@@ -285,6 +333,27 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
             dirty = true,
         )
     }
+    is QuickEntryAction.SetMultipleFunding -> if (!state.canChooseMultipleFunding) state else {
+        if (action.enabled == state.funding.isNotEmpty()) state
+        else state.withFunding(if (!action.enabled) emptyList() else listOf(
+            QuickEntryFundingDraft("funding-1"),
+            QuickEntryFundingDraft("funding-2"),
+        ))
+    }
+    QuickEntryAction.AddFundingSource -> if (state.canChooseMultipleFunding && state.funding.size in 2..11) {
+        val existing = state.funding.map { it.id }.toSet()
+        val id = generateSequence(1) { it + 1 }.map { "funding-$it" }.first { it !in existing }
+        state.withFunding(state.funding + QuickEntryFundingDraft(id))
+    } else state
+    is QuickEntryAction.RemoveFundingSource -> if (state.canChooseMultipleFunding && state.funding.size > 2) {
+        state.withFunding(state.funding.filterNot { it.id == action.id })
+    } else state
+    is QuickEntryAction.FundingSourceChanged -> if (state.canChooseMultipleFunding) {
+        state.withFunding(state.funding.map { if (it.id == action.id) it.copy(sourceKey = action.sourceKey) else it })
+    } else state
+    is QuickEntryAction.FundingAmountChanged -> if (state.canChooseMultipleFunding) {
+        state.withFunding(state.funding.map { if (it.id == action.id) it.copy(amountText = action.value) else it })
+    } else state
     QuickEntryAction.AddSplitPart -> addSplitPart(state)
     is QuickEntryAction.RemoveSplitPart -> removeSplitPart(state, action.id)
     is QuickEntryAction.SplitPartLabelChanged -> updateSplitPart(state, action.id) { it.copy(label = action.value) }
@@ -300,6 +369,11 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
     QuickEntryAction.Reset -> resetDraft(state)
     QuickEntryAction.Save -> validateAndPreview(state)
 }
+
+private fun QuickEntryUiState.withFunding(rows: List<QuickEntryFundingDraft>) = copy(
+    funding = rows, dirty = true, validationMessage = null, savedSummary = null,
+    persisted = false, pendingSync = false,
+)
 
 private fun startBlankDraft(state: QuickEntryUiState, action: QuickEntryAction.StartBlank): QuickEntryUiState {
     val defaultAccount = state.defaultExpenseAccountId.takeIf { idExists(state, it) }
@@ -390,6 +464,7 @@ private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEnt
 
     return state.copy(
         kind = kind,
+        funding = emptyList(),
         receiptDraft = false,
         bankAlertDraft = false,
         bankAlertCardLastFour = null,
@@ -596,6 +671,7 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
         statementId = "",
         recurringId = "",
         counterpartyId = "",
+        funding = emptyList(),
         splitParts = defaultSplitParts(state.expenseCategories.firstOrNull()?.name ?: "Άλλο"),
         validationMessage = null,
         savedSummary = null,
@@ -622,14 +698,28 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
         }
     }
 
-    if (state.kind != QuickEntryKind.RECONCILIATION) {
+    if (state.kind != QuickEntryKind.RECONCILIATION && state.kind != QuickEntryKind.SPLIT) {
         val amount = state.amount
         if (amount == null || amount <= 0.0 || !amount.isFinite()) {
             return state.invalid("Βάλε ποσό μεγαλύτερο από μηδέν.")
         }
     }
 
-    if (state.kind.needsPrimaryAccount && !idExists(state, state.accountId)) {
+    if (state.funding.isNotEmpty()) {
+        val choices = state.fundingChoices.map { it.first }.toSet()
+        if (!state.canChooseMultipleFunding || state.funding.size !in 2..12 ||
+            state.funding.map { it.id }.distinct().size != state.funding.size ||
+            state.funding.any { it.sourceKey !in choices } ||
+            state.funding.map { it.sourceKey }.distinct().size != state.funding.size ||
+            state.funding.none { it.sourceKey.startsWith("account:") } ||
+            state.funding.count { it.sourceKey.startsWith("credit:") } > 1
+        ) return state.invalid("Επίλεξε διαφορετικές έγκυρες πηγές, με τουλάχιστον έναν λογαριασμό και έως μία πιστωτική.")
+        if (state.fundingTotalCents == null || state.fundingTotalCents != state.amountText.toCurrencyCentsOrNull()) {
+            return state.invalid("Τα ποσά των πηγών πρέπει να ισούνται ακριβώς με το συνολικό ποσό.")
+        }
+    }
+
+    if (state.kind.needsPrimaryAccount && state.funding.isEmpty() && !idExists(state, state.accountId)) {
         return state.invalid("Διάλεξε διαθέσιμο λογαριασμό.")
     }
 
@@ -752,10 +842,8 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
                 return state.invalid("Διάλεξε διαθέσιμη υποκατηγορία για το μέρος ${index + 1}.")
             }
         }
-        val declaredCents = state.amountText.toCurrencyCentsOrNull()
-            ?: return state.invalid("Βάλε ποσό μεγαλύτερο από μηδέν.")
-        val allocatedCents = state.splitParts.sumOf { it.amountText.toCurrencyCentsOrNull() ?: 0L }
-        if (declaredCents != allocatedCents) {
+        if (state.amount == null) return state.invalid("Το σύνολο των μερών είναι εκτός επιτρεπτού εύρους.")
+        if (state.receiptDraft && state.splitRemaining != 0.0) {
             return state.invalid("Τα μέρη πρέπει να ισούνται ακριβώς με το συνολικό ποσό.")
         }
     }
@@ -780,14 +868,7 @@ private fun QuickEntryUiState.invalid(message: String): QuickEntryUiState = copy
     pendingSync = false,
 )
 
-internal fun String.toCurrencyCentsOrNull(): Long? = runCatching {
-    val normalized = trim().replace(',', '.')
-    if (!normalized.matches(Regex("""-?\d+(\.\d{1,2})?"""))) return null
-    BigDecimal(normalized)
-        .setScale(2, RoundingMode.UNNECESSARY)
-        .movePointRight(2)
-        .longValueExact()
-}.getOrNull()
+internal fun String.toCurrencyCentsOrNull(): Long? = parseExactMoneyInputCents(this)
 
 private fun formatMoney(value: Double): String = if (value % 1.0 == 0.0) {
     value.toLong().toString()

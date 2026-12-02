@@ -8,6 +8,47 @@ import org.junit.Test
 
 class QuickEntryReducerTest {
     @Test
+    fun ordinaryMoneyAcceptsBothDecimalSeparatorsWithoutSilentRounding() {
+        listOf("12,34", "12.34").forEach { input ->
+            val reviewed = reduceQuickEntry(QuickEntryUiState(amountText = input), QuickEntryAction.Save)
+            assertNull(reviewed.validationMessage)
+            assertEquals(12.34, reviewed.amount!!, 0.0001)
+        }
+        listOf("12.345", "1,2.3", "1e2").forEach { input ->
+            assertFalse(QuickEntryUiState(amountText = input).canSubmitDraft())
+        }
+    }
+
+    @Test
+    fun oneExpenseCanUseTwoExplicitFundingSourcesAndRejectsMismatches() {
+        var state = QuickEntryUiState(amountText = "20")
+        val actions = listOf(
+            QuickEntryAction.SetMultipleFunding(true),
+            QuickEntryAction.FundingSourceChanged("funding-1", "account:acc-main"),
+            QuickEntryAction.FundingAmountChanged("funding-1", "12,35"),
+            QuickEntryAction.FundingSourceChanged("funding-2", "credit:card-credit"),
+            QuickEntryAction.FundingAmountChanged("funding-2", "7.65"),
+        )
+        actions.forEach { state = reduceQuickEntry(state, it) }
+        assertEquals(2000L, state.fundingTotalCents!!)
+        assertTrue(state.canSubmitDraft())
+        assertFalse(reduceQuickEntry(state,
+            QuickEntryAction.FundingAmountChanged("funding-2", "7.64")).canSubmitDraft())
+        assertFalse(reduceQuickEntry(state,
+            QuickEntryAction.FundingSourceChanged("funding-2", "account:acc-main")).canSubmitDraft())
+        assertTrue(reduceQuickEntry(state, QuickEntryAction.Reset).funding.isEmpty())
+        assertTrue(reduceQuickEntry(state, QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).funding.isEmpty())
+    }
+
+    @Test
+    fun ordinarySplitSuggestionsCanDeriveTotalWhenNoAmountWasEntered() {
+        val state = QuickEntryUiState(kind = QuickEntryKind.SPLIT, note = "Τρόφιμα 5,20 €\nΨωμί 2.45 €")
+        val suggested = reduceQuickEntry(state, QuickEntryAction.ApplySuggestedExpenseSplit)
+        assertEquals(7.65, suggested.amount!!, 0.0001)
+        assertTrue(suggested.canSubmitDraft())
+        assertTrue(state.copy(amountText = "8").safeWebExpenseSplitSuggestions().isEmpty())
+    }
+    @Test
     fun blankRouteDefaultsArePristineAndDoNotLeakIntoGenericEntry() {
         val existing = QuickEntryUiState(
             kind = QuickEntryKind.INCOME, amountText = "12", note = "old",
@@ -468,7 +509,7 @@ class QuickEntryReducerTest {
     }
 
     @Test
-    fun split_requiresDeclaredTotalToMatchPartsInExactCurrencyCents() {
+    fun reviewedReceiptSplitRequiresDeclaredTotalWhileOrdinarySplitDerivesIt() {
         val base = QuickEntryUiState(
             kind = QuickEntryKind.SPLIT,
             amountText = "15,00",
@@ -482,11 +523,14 @@ class QuickEntryReducerTest {
         assertNull(valid.validationMessage)
         assertEquals(0.0, valid.splitRemaining ?: Double.NaN, 0.0)
 
-        val mismatched = reduceQuickEntry(base.copy(amountText = "15,01"), QuickEntryAction.Save)
+        val derived = reduceQuickEntry(base.copy(amountText = ""), QuickEntryAction.Save)
+        assertNull(derived.validationMessage)
+        assertEquals(15.0, derived.amount!!, 0.001)
+        val mismatched = reduceQuickEntry(base.copy(receiptDraft = true, amountText = "15,01"), QuickEntryAction.Save)
         assertEquals("Τα μέρη πρέπει να ισούνται ακριβώς με το συνολικό ποσό.", mismatched.validationMessage)
 
-        val tooPrecise = reduceQuickEntry(base.copy(amountText = "15,001"), QuickEntryAction.Save)
-        assertEquals("Βάλε ποσό μεγαλύτερο από μηδέν.", tooPrecise.validationMessage)
+        val tooPrecise = reduceQuickEntry(base.copy(receiptDraft = true, amountText = "15,001"), QuickEntryAction.Save)
+        assertEquals("Τα μέρη πρέπει να ισούνται ακριβώς με το συνολικό ποσό.", tooPrecise.validationMessage)
     }
 
     @Test

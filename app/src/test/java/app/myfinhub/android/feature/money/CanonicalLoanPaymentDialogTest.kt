@@ -18,16 +18,26 @@ class CanonicalLoanPaymentDialogTest {
 
     @Test fun confirmsOnlyValidDateCountAndSourceAndClampsInstallmentToOutstanding() {
         val plan=canonicalLoanPaymentPreview(regular,accounts,"2026-10-17","salary",
-            "2","","")!!
+            "2","180","")!!
         assertEquals(180.0,plan.shownAmount,0.001)
         assertEquals(2,plan.count)
-        assertNull(plan.amount)
+        assertEquals(180.0, plan.amount!!, 0.001)
         assertNull(canonicalLoanPaymentPreview(regular,accounts,"2026-10-17",
             "salary","3","",""))
         assertNull(canonicalLoanPaymentPreview(regular,accounts,"2026-10-17",
             "missing","1","",""))
         assertNull(canonicalLoanPaymentPreview(regular,accounts,"bad",
             "salary","1","",""))
+    }
+
+    @Test fun ordinaryLoanAcceptsActualCentsIndependentlyOfNominalInstallment() {
+        val payment = canonicalLoanPaymentPreview(regular, accounts, "2026-10-17", "salary",
+            "1", "97,43", "")!!
+        assertEquals(97.43, payment.amount!!, 0.001)
+        assertNull(canonicalLoanPaymentPreview(regular, accounts, "2026-10-17", "salary",
+            "1", "97.431", ""))
+        assertNull(canonicalLoanPaymentPreview(regular, accounts, "2026-10-17", "salary",
+            "1", "180.01", ""))
     }
 
     @Test fun selfLoanRequiresActualSavingsDestinationAndPositiveBoundedAmount() {
@@ -61,7 +71,7 @@ class CanonicalLoanPaymentDialogTest {
         assertEquals(listOf("salary", "save"),
             eligibleCanonicalLoanPayers(accounts).map { it.id })
         assertEquals(100.0, canonicalLoanPaymentPreview(
-            regular, accounts, "2026-10-17", "salary", "1", "", "",
+            regular, accounts, "2026-10-17", "salary", "1", "100", "",
         )!!.shownAmount, 0.001)
     }
 

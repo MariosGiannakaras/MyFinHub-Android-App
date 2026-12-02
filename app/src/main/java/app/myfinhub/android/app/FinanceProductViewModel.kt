@@ -974,6 +974,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 requestedInstallments = installments,
                 selfLoanAmount = selfLoanAmount,
                 savingsAccountId = savingsAccountId,
+                actualInstallmentAmount = selfLoanAmount,
             )
         }.getOrElse {
             mutableNotices.tryEmit(unexpectedUserNotice(

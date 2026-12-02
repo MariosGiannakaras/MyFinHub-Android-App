@@ -54,6 +54,7 @@ import app.myfinhub.android.feature.activity.ActivityFilter
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.ActivityMonthlyOverview
 import app.myfinhub.android.feature.activity.ActivitySplitPart
+import app.myfinhub.android.feature.activity.ActivityFundingPart
 import app.myfinhub.android.feature.activity.ActivityKind
 import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.feature.activity.greekActivityLabelOrder
@@ -771,6 +772,14 @@ private fun buildActivityItems(
                     canonicalSourceOrdinal = index,
                     typeLabel = activityTypeLabel(event.kind),
                     legAccountIds = legAccounts.toSet(),
+                    fundingParts = event.funding.map { source ->
+                        ActivityFundingPart(
+                            label = if (source.kind == "credit") cardLabels[source.sourceId]
+                                ?: "Πιστωτική · ${source.sourceId}" else accountNames[source.sourceId]
+                                ?: source.sourceId,
+                            amount = source.amount,
+                        )
+                    },
                     splitParts = if (event.kind == "split") event.parts.map { part ->
                         ActivitySplitPart(
                             label = part.label,

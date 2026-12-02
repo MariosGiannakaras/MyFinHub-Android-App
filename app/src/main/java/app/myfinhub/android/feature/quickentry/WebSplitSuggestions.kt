@@ -50,7 +50,7 @@ fun canonicalWebSplitSuggestions(
  * The Android split writer currently represents expense parts only.
  * Web's other predicted semantics MUST NOT be silently downcast to expense.
  * Suggestions are opt-in, cannot replace user-edited parts, and are applied
- * only when all expense lines sum exactly to the declared money amount.
+ * only when all expense lines are valid; a declared total, if supplied, must match.
  */
 fun QuickEntryUiState.safeWebExpenseSplitSuggestions(): List<QuickEntrySplitPartDraft> {
     if (kind != QuickEntryKind.SPLIT ||
@@ -62,9 +62,12 @@ fun QuickEntryUiState.safeWebExpenseSplitSuggestions(): List<QuickEntrySplitPart
     if (expenseCategories.none { it.name == category }) return emptyList()
     val suggestions=canonicalWebSplitSuggestions(note,category)
     if (suggestions.size !in 2..12 || suggestions.any { it.kind != "expense" }) return emptyList()
-    val totalCents=amountText.toCurrencyCentsOrNull() ?: return emptyList()
     val partsCents=suggestions.map { it.amountText.toCurrencyCentsOrNull() ?: return emptyList() }
-    if (partsCents.any { it <= 0 } || partsCents.sum() != totalCents) return emptyList()
+    if (partsCents.any { it <= 0 }) return emptyList()
+    if (receiptDraft || amountText.isNotBlank()) {
+        val totalCents=amountText.toCurrencyCentsOrNull() ?: return emptyList()
+        if (partsCents.sum() != totalCents) return emptyList()
+    }
     return suggestions.mapIndexed { index, row ->
         QuickEntrySplitPartDraft(
             id="part-" + (index + 1),

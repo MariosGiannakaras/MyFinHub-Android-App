@@ -393,6 +393,57 @@ class CanonicalTransactionEntryMutationTest {
         )
     }
 
+    @Test
+    fun multiSourceExpenseRecordsOneExpenseAndOnlyActualCreditShare() {
+        val draft = CanonicalTransactionEntryDraft(
+            kind = "expense", date = "2026-09-02", amount = 20.0, category = "Τρόφιμα",
+            funding = listOf(CanonicalFundingSourceDraft("account", "acc-main", 12.35),
+                CanonicalFundingSourceDraft("credit", "card-credit", 7.65)),
+        )
+        val intent = createCanonicalTransactionEntryMutation(document, draft, "multi", now)
+        val paid = intent.apply(document)
+        val event = paid.canonicalEvents().single()
+        assertEquals("expense", event.kind)
+        assertEquals(20.0, event.amount, 0.001)
+        assertEquals("card-credit", event.cardId)
+        assertEquals(-7.65, event.creditDelta, 0.001)
+        assertEquals(listOf("acc-main", "credit-card"), event.legs.map { it.accountId })
+        assertEquals(listOf(-12.35, -7.65), event.legs.map { it.amount })
+        assertEquals(draft.funding, event.funding)
+        assertEquals(987.65, paid.accountBalances("2026-09-02")["acc-main"]!!, 0.001)
+        assertEquals(20.0, paid.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(paid.raw, intent.apply(paid).raw)
+
+        val removed = document.copy(raw = JsonObject(document.raw + ("state" to JsonObject(
+            document.state + ("cards" to JsonArray(emptyList()))
+        ))))
+        org.junit.Assert.assertTrue(runCatching { intent.apply(removed) }.isFailure)
+    }
+
+    @Test
+    fun multiSourceExpenseRejectsDuplicateUnknownOrInexactAllocations() {
+        val draft = CanonicalTransactionEntryDraft(
+            kind = "expense", date = "2026-09-02", amount = 20.0, category = "Τρόφιμα",
+        )
+        fun account(id: String, amount: Double) = CanonicalFundingSourceDraft("account", id, amount)
+        val invalid = listOf(
+            listOf(account("acc-main", 10.0), account("acc-main", 10.0)),
+            listOf(account("acc-main", 10.0), account("missing", 10.0)),
+            listOf(account("acc-main", 12.35), account("acc-cash", 7.64)),
+            listOf(account("acc-main", 12.351), account("acc-cash", 7.649)),
+        )
+        invalid.forEach { sources ->
+            org.junit.Assert.assertTrue(runCatching { createCanonicalTransactionEntryMutation(
+                document, draft.copy(funding = sources), "invalid", now
+            ) }.isFailure)
+        }
+        val sources = listOf(account("acc-main", 12.35), account("acc-cash", 7.65))
+        val paid = createCanonicalTransactionEntryMutation(document, draft.copy(funding = sources),
+            "real-accounts", now).apply(document)
+        assertEquals(listOf(-12.35, -7.65), paid.canonicalEvents().single().legs.map { it.amount })
+        assertEquals(0.0, paid.canonicalEvents().single().creditDelta, 0.001)
+    }
+
     private fun event(draft: CanonicalTransactionEntryDraft, id: String): CanonicalEvent {
         val result = createCanonicalTransactionEntryMutation(document, draft, id, now).apply(document)
         return result.canonicalEvents().first { it.id == id }

@@ -156,7 +156,8 @@ fun ProductionQuickEntryScreen(
     }
 
     LaunchedEffect(state.kind) {
-        if (editorEnabled && state.kind != QuickEntryKind.RECONCILIATION) amountFocus.requestFocus()
+        if (editorEnabled && state.kind != QuickEntryKind.RECONCILIATION &&
+            state.kind != QuickEntryKind.SPLIT) amountFocus.requestFocus()
     }
     // Connected saves close only after server acknowledgement. Offline saves close after the durable
     // encrypted local enqueue; only that offline path owns pending-sync/Undo semantics.
@@ -318,7 +319,8 @@ fun ProductionQuickEntryScreen(
 
             if (state.kind == QuickEntryKind.SPLIT) {
                 Text(
-                    "Δήλωσε το σύνολο και μοίρασέ το ακριβώς στα επιμέρους μέρη.",
+                    if (state.receiptDraft) "Τα μέρη πρέπει να συμφωνούν με το ποσό της απόδειξης."
+                    else "Το σύνολο υπολογίζεται από τα επιμέρους ποσά.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -339,6 +341,14 @@ fun ProductionQuickEntryScreen(
                         imeAction = ImeAction.Next,
                     ),
                 )
+            } else if (state.kind == QuickEntryKind.SPLIT) {
+                Text(state.kind.amountHeading, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    state.amount?.let { formatProductionMoney(it) + " €" } ?: "—",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.testTag("quick_entry_split_computed_total"),
+                )
+                if (state.receiptDraft) Text("Ποσό απόδειξης: ${state.amountText} €")
             } else {
                 MyFinHubOutlinedField(
                     enabled = editorEnabled,
@@ -355,12 +365,13 @@ fun ProductionQuickEntryScreen(
                         imeAction = ImeAction.Next,
                     ),
                     focusRequester = amountFocus,
+                    modifier = Modifier.testTag("quick_entry_amount"),
                 )
             }
 
             if (receiptImport != null && state.kind == QuickEntryKind.EXPENSE &&
                 state.amountText.isBlank() && state.note.isBlank() && state.recurringId.isBlank() &&
-                state.counterpartyId.isBlank() && !state.debitExpenseRequiresAccountChoice &&
+                state.counterpartyId.isBlank() && state.funding.isEmpty() && !state.debitExpenseRequiresAccountChoice &&
                 !state.persisted && !savedLocally && !state.receiptDraft
             ) {
                 OutlinedButton(
@@ -382,7 +393,20 @@ fun ProductionQuickEntryScreen(
                 modifier = Modifier.semantics { heading() },
             )
 
-            if (state.kind.needsPrimaryAccount) {
+            if (state.canChooseMultipleFunding && (state.fundingChoices.size >= 2 || state.funding.isNotEmpty())) {
+                TextButton(
+                    enabled = editorEnabled,
+                    onClick = { onAction(QuickEntryAction.SetMultipleFunding(state.funding.isEmpty())) },
+                    modifier = Modifier.fillMaxWidth().testTag("quick_entry_multi_funding_toggle"),
+                ) {
+                    Text(if (state.funding.isEmpty()) "Πληρωμή από περισσότερες πηγές" else "Πληρωμή από μία πηγή")
+                }
+                if (state.funding.isNotEmpty()) {
+                    ProductionFundingEditor(state, editorEnabled, onAction)
+                }
+            }
+
+            if (state.kind.needsPrimaryAccount && state.funding.isEmpty()) {
                 val primaryAccounts = if (state.bankAlertDraft) state.accounts.filter { it.isPiraeusFundingAccount }
                     else state.accounts
                 CompactChoice(
@@ -891,6 +915,51 @@ private fun AdvancedKindSheet(
 }
 
 @Composable
+private fun ProductionFundingEditor(
+    state: QuickEntryUiState, enabled: Boolean, onAction: (QuickEntryAction) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
+        Text("Πηγές πληρωμής", style = MaterialTheme.typography.titleMedium)
+        state.funding.forEachIndexed { index, row ->
+            androidx.compose.runtime.key(row.id) {
+                CompactChoice(
+                    enabled = enabled,
+                    label = "Πηγή ${index + 1}",
+                    selectedId = row.sourceKey,
+                    choices = state.fundingChoices,
+                    onSelected = { onAction(QuickEntryAction.FundingSourceChanged(row.id, it)) },
+                    searchable = true,
+                )
+                MyFinHubOutlinedField(
+                    enabled = enabled,
+                    value = row.amountText,
+                    onValueChange = { onAction(QuickEntryAction.FundingAmountChanged(row.id, it)) },
+                    label = "Ποσό πηγής ${index + 1}",
+                    suffix = { Text("€") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    modifier = Modifier.testTag("quick_entry_funding_amount_${row.id}"),
+                )
+                if (state.funding.size > 2) TextButton(
+                    enabled = enabled,
+                    onClick = { onAction(QuickEntryAction.RemoveFundingSource(row.id)) },
+                ) { Text("Αφαίρεση πηγής ${index + 1}") }
+                if (index != state.funding.lastIndex) HorizontalDivider()
+            }
+        }
+        TextButton(
+            enabled = enabled && state.funding.size < 12,
+            onClick = { onAction(QuickEntryAction.AddFundingSource) },
+            modifier = Modifier.testTag("quick_entry_funding_add"),
+        ) { Text("Προσθήκη πηγής") }
+        val sum = state.fundingTotalCents
+        Text("Άθροισμα πηγών: " + (sum?.let { formatProductionMoney(it / 100.0) + " €" } ?: "—"),
+            style = MaterialTheme.typography.titleMedium)
+        Text("Η αγορά καταχωρίζεται μία φορά. Μόνο το μέρος πιστωτικής αυξάνει την οφειλή.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
 private fun ProductionSplitEditor(
     state: QuickEntryUiState,
     onAction: (QuickEntryAction) -> Unit,
@@ -1009,12 +1078,12 @@ private fun ProductionSplitEditor(
         )
         val remaining = state.splitRemaining
         Text(
-            "Κατανομή: ${formatProductionMoney(state.splitTotal)} €",
+            "Κατανομή: " + (state.amount?.let { formatProductionMoney(it) + " €" } ?: "—"),
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
             text = when {
-                remaining == null -> "Συμπλήρωσε το συνολικό ποσό."
+                remaining == null -> "Συμπλήρωσε έγκυρα ποσά σε όλα τα μέρη."
                 remaining == 0.0 -> "Η κατανομή είναι πλήρης."
                 remaining > 0.0 -> "Απομένουν ${formatProductionMoney(remaining)} €."
                 else -> "Υπέρβαση κατά ${formatProductionMoney(-remaining)} €."

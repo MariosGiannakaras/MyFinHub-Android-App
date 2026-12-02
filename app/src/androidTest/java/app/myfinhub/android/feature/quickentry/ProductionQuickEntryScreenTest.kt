@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -26,6 +27,32 @@ import org.junit.runner.RunWith
 class ProductionQuickEntryScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun decimalKeyboardFieldPreservesActualCentsAndComputedSplitTotal() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state = state,
+                    onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("quick_entry_amount").performTextReplacement("12,34")
+        composeRule.runOnIdle {
+            assertEquals(12.34, state.amount!!, 0.0001)
+            assertTrue(state.canSubmitDraft())
+        }
+        composeRule.onNodeWithTag("quick_entry_amount").performTextReplacement("12.34")
+        composeRule.runOnIdle {
+            assertEquals(12.34, state.amount!!, 0.0001)
+            state = validState(QuickEntryKind.SPLIT).copy(amountText = "")
+        }
+        composeRule.onNodeWithTag("quick_entry_split_computed_total").fetchSemanticsNode()
+        composeRule.runOnIdle {
+            assertEquals(15.0, state.amount!!, 0.0001)
+            assertTrue(state.canSubmitDraft())
+        }
+    }
 
     @Test
     fun oneEditor_exposesTheRequiredFieldsForEveryCanonicalKind() {
