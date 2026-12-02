@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
+- [ ] Complete #345 exact-head Android CI and official screenshot references; Web #688 isolated CI, real-stack and security review with Web owner integration; signed physical S24 biometric proof and #594 release gates before rollout.
 - [ ] Physical S24: rc30/new corrected candidate in-place update and actual bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and safe stable release remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
+Next: Complete #345 exact-head Android CI and official screenshot references; Web #688 isolated CI, real-stack and security review with Web owner integration; signed physical S24 biometric proof and #594 release gates before rollout.
 
 
 ## Active Web parity progress
@@ -82,10 +82,10 @@ Next: Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24
 
 Evidence-backed current progress, separate from historical September redesign.
 
-Issue #155, PR #602, branch android/bank-sms-ux-recovery-20261202
-Current W6.4: 2026-12-02 #602 exact head c9cf113f64da2b916aa50338711019f345262c27: Android CI #46827532710 and Project Tracking #46827532700 PASS, UI Quality #46827532698 both emulator shards PASS (262 + 242 = 504 tests). Screenshot renderer 119 tests, 116 passed; three expected UI reference failures (changed pending row and two new inbox previews). Official artifact 15578786216 SHA-256 07b3d581b342e31b62b58c97fcd397d293d6f363c6e9fabb7bc09a9786cab75c ZIP CRC PASS; inspected all three actual 1082×2402 images, light/dark 150% font inbox fixed close/manual fallback, pending action, privacy-hidden amounts and scrollable rows. Updated only these three official reference PNGs; final exact-head gates pending. No runtime change or test suppression. Physical S24 capture/recovery and release remain unverified.
+Issue #155, PR #602, branch android/unified-shared-biometric-20261202
+Current W6.4: 2026-12-02 SMS PR #602 immutable head b5e121407bb99c3afa2c87da479b5282cf8d24d4: Android CI #46830840247, Project Tracking #46830840147, UI Quality #46830840166 (screenshot, both hosted emulator shards and aggregate) all SUCCESS; squash merged develop eed2b44695f38396c3238992f675cd47303939b2, identical tree ae7d1623a0214395daba1ae6f5f3320c14f14f21. Actual physical S24 SMS capture/recovery remains pending #146. 2026-12-02 #345 owner direction: canonical shared PIN required; no newly configured local PIN. Android candidate android/unified-shared-biometric-20261202 based on merged develop eed2b44695f38396c3238992f675cd47303939b2 includes mandatory status/setup, transient same-PIN verification, strong-biometric per-use Android Keystore challenge signing, explicit enrollment after one PIN verification or first setup, auto prompt with common PIN fallback, stale completion guards and best-effort revoke. Web draft #688 head 49662a24a6e0eecc1781032353ea291dfb5c5efd (Android-originated isolated backend; Web workstream owns integration) adds attestation/signature verification, revocation checking, session/PIN-generation nonce and DB HMAC boundary. Web synthetic certificate/proof tests, TS syntax and privacy guard passed locally; full Web CI/real-stack/security review pending. Android source and MockWebServer/Compose/screenshot tests authored, not executed; local Gradle 9.7.0 download network unreachable, no SDK. Exact-head Android CI, reviewed official new screenshot references, cross-repo integration and physical signed S24 proofs pending. No production deployment/provisioning or APK.
 Plan docs/WEB_ANDROID_RECONCILIATION_PLAN.md
-Next Complete #602 final exact-head Android/Tracking/screenshot/both hosted S24 shard gates and merge only if green and no blocking reviews; then continue #345 unified unlock. #594 remains physical/release gate.
+Next Complete #345 exact-head Android CI and official screenshot references; Web #688 isolated CI, real-stack and security review with Web owner integration; signed physical S24 biometric proof and #594 release gates before rollout.
 
 | Implementation | Completed | Outstanding |
 |---|---|---|

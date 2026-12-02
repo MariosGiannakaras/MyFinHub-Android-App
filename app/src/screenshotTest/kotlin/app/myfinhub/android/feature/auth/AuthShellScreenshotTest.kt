@@ -82,6 +82,41 @@ fun AuthSharedPinUnavailableDarkLargeFontScreenshot() {
     )
 }
 
+@PreviewTest
+@Preview(name = "auth_shared_pin_setup_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun AuthSharedPinSetupLightScreenshot() {
+    AuthFixture(AuthShellUiState.SharedLocked(syntheticSession(), requiresSetup = true, setupAuthorized = true))
+}
+
+@PreviewTest
+@Preview(name = "auth_shared_pin_setup_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun AuthSharedPinSetupDarkLargeFontScreenshot() {
+    AuthFixture(AuthShellUiState.SharedLocked(syntheticSession(), requiresSetup = true, setupAuthorized = true), darkTheme = true)
+}
+
+@PreviewTest
+@Preview(name = "auth_shared_pin_biometric_enroll_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun AuthSharedPinBiometricEnrollDarkLargeFontScreenshot() {
+    AuthFixture(AuthShellUiState.SharedLocked(syntheticSession(), requiresPin = true, canEnrollBiometric = true), darkTheme = true)
+}
+
+@PreviewTest
+@Preview(name = "auth_shared_pin_biometric_setup_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun AuthSharedPinBiometricSetupLightScreenshot() {
+    AuthFixture(AuthShellUiState.SharedLocked(syntheticSession(), requiresSetup = true, setupAuthorized = true, canEnrollBiometric = true))
+}
+
+@PreviewTest
+@Preview(name = "auth_shared_pin_biometric_fallback_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun AuthSharedPinBiometricFallbackLightScreenshot() {
+    AuthFixture(AuthShellUiState.SharedLocked(syntheticSession(), requiresPin = true, canEnrollBiometric = true, canUnlockBiometric = true))
+}
+
 @Composable
 private fun AuthFixture(state: AuthShellUiState, darkTheme: Boolean = false) {
     MyFinHubTheme(darkTheme = darkTheme) {

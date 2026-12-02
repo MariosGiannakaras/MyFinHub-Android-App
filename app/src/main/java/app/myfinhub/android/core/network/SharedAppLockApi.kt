@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.CookieJar
@@ -42,6 +43,16 @@ internal class SharedAppUnlockTicket private constructor(
                 SharedAppUnlockTicket(value, session.userId, session.accessToken)
             } else null
     }
+}
+
+internal data class SharedBiometricStatus(val available: Boolean, val enrolled: Boolean)
+internal data class SharedBiometricEnrollment(val verification: SharedAppLockVerification, val nonce: String?) {
+    override fun toString() = "SharedBiometricEnrollment(<redacted>)"
+}
+
+internal sealed interface SharedAppLockConfiguration {
+    data class Configured(val status: SharedAppLockStatus) : SharedAppLockConfiguration
+    data class AlreadyConfigured(val status: SharedAppLockStatus) : SharedAppLockConfiguration
 }
 
 internal sealed interface SharedAppLockVerification {
@@ -95,30 +106,112 @@ internal class SharedAppLockApi(
             parseStatus(row)
         }
 
+    /** First-time setup never constitutes an unlock and never replaces an existing PIN. */
+    suspend fun configure(session: AuthSession, newPin: CharArray): SharedAppLockResult<SharedAppLockConfiguration> {
+        if (!validPin(newPin)) return failure(SharedAppLockFailure.INVALID_INPUT)
+        return execute(session, buildJsonObject {
+            put("action", "configure")
+            put("newPin", newPin.concatToString())
+        }) { row ->
+            val status = parseStatus(row)
+            require(status.enabled && row["unlockToken"] == null)
+            when (row.strictBoolean("ok")) {
+                true -> {
+                    require(row["error"] == null && status.retryAfterMs == 0L)
+                    SharedAppLockConfiguration.Configured(status)
+                }
+                false -> {
+                    require(row.strictString("error") == "APP_LOCK_ALREADY_CONFIGURED")
+                    SharedAppLockConfiguration.AlreadyConfigured(status)
+                }
+                null -> error("Invalid setup response")
+            }
+        }
+    }
+
     suspend fun verify(session: AuthSession, pin: CharArray): SharedAppLockResult<SharedAppLockVerification> {
         if (!validPin(pin)) return failure(SharedAppLockFailure.INVALID_INPUT)
         return execute(session, buildJsonObject {
             put("action", "verify")
             put("pin", pin.concatToString())
         }) { row ->
-            val status = parseStatus(row)
-            if (row.strictBoolean("ok") == true) {
-                require(status.enabled && status.retryAfterMs == 0L && row["error"] == null)
-                val token = requireNotNull(row.strictString("unlockToken"))
-                val ticket = requireNotNull(SharedAppUnlockTicket.fromVerifiedResponse(token, session))
-                SharedAppLockVerification.Verified(status, ticket)
-            } else {
-                require(row.strictBoolean("ok") == false && row["unlockToken"] == null)
-                val reason = when (row.strictString("error")) {
-                    "APP_LOCK_WRONG_PIN" -> SharedAppLockVerification.Rejection.WRONG_PIN
-                    "APP_LOCK_RATE_LIMITED" -> SharedAppLockVerification.Rejection.RATE_LIMITED
-                    "APP_LOCK_NOT_CONFIGURED" -> SharedAppLockVerification.Rejection.NOT_CONFIGURED
-                    else -> error("Unrecognized rejection")
-                }
-                require(status.enabled == (reason != SharedAppLockVerification.Rejection.NOT_CONFIGURED))
-                if (reason == SharedAppLockVerification.Rejection.RATE_LIMITED) require(status.retryAfterMs > 0L)
-                SharedAppLockVerification.Rejected(status, reason)
+            parseVerification(row, session)
+        }
+    }
+
+    suspend fun biometricStatus(session: AuthSession): SharedAppLockResult<SharedBiometricStatus> =
+        execute(session, null, BIOMETRIC_PATH) { row ->
+            val available = requireNotNull(row.strictBoolean("available"))
+            val enrolled = requireNotNull(row.strictBoolean("enrolled"))
+            require(!enrolled || available)
+            require(row["unlockToken"] == null && row["error"] == null)
+            SharedBiometricStatus(available, enrolled)
+        }
+
+    suspend fun beginBiometricEnrollment(
+        session: AuthSession, pin: CharArray,
+    ): SharedAppLockResult<SharedBiometricEnrollment> {
+        if (!validPin(pin)) return failure(SharedAppLockFailure.INVALID_INPUT)
+        return execute(session, buildJsonObject {
+            put("action", "begin-enroll")
+            put("pin", pin.concatToString())
+        }, BIOMETRIC_PATH) { row ->
+            val verification = parseVerification(row, session)
+            val nonce = if (verification is SharedAppLockVerification.Verified) parseNonce(row) else null
+            require(nonce != null || row["nonce"] == null)
+            SharedBiometricEnrollment(verification, nonce)
+        }
+    }
+
+    suspend fun beginBiometricUnlock(session: AuthSession): SharedAppLockResult<String> =
+        execute(session, buildJsonObject { put("action", "begin-unlock") }, BIOMETRIC_PATH) { row ->
+            require(row.strictBoolean("ok") == true && row["unlockToken"] == null && row["error"] == null)
+            parseNonce(row)
+        }
+
+    suspend fun completeBiometricEnrollment(
+        session: AuthSession, nonce: String, signature: String, chain: List<String>,
+    ): SharedAppLockResult<Unit> =
+        execute(session, biometricProof(nonce, signature, chain), BIOMETRIC_PATH) { row ->
+            require(row.strictBoolean("ok") == true && row.strictBoolean("enrolled") == true &&
+                row["unlockToken"] == null && row["error"] == null)
+        }
+
+    suspend fun completeBiometricUnlock(
+        session: AuthSession, nonce: String, signature: String,
+    ): SharedAppLockResult<SharedAppLockVerification.Verified> =
+        execute(session, biometricProof(nonce, signature, null), BIOMETRIC_PATH) { row ->
+            parseVerification(row, session) as? SharedAppLockVerification.Verified ?: error("No verified lease")
+        }
+
+    private fun biometricProof(nonce: String, signature: String, chain: List<String>?) = buildJsonObject {
+        put("action", "complete")
+        put("nonce", nonce)
+        put("signature", signature)
+        if (chain != null) put("chain", buildJsonArray { chain.forEach { add(JsonPrimitive(it)) } })
+    }
+
+    private fun parseNonce(row: JsonObject): String =
+        requireNotNull(row.strictString("nonce")).also { require(Regex("^[A-Za-z0-9_-]{43}$").matches(it)) }
+
+    private fun parseVerification(row: JsonObject, session: AuthSession): SharedAppLockVerification {
+        val status = parseStatus(row)
+        return if (row.strictBoolean("ok") == true) {
+            require(status.enabled && status.retryAfterMs == 0L && row["error"] == null)
+            val token = requireNotNull(row.strictString("unlockToken"))
+            val ticket = requireNotNull(SharedAppUnlockTicket.fromVerifiedResponse(token, session))
+            SharedAppLockVerification.Verified(status, ticket)
+        } else {
+            require(row.strictBoolean("ok") == false && row["unlockToken"] == null)
+            val reason = when (row.strictString("error")) {
+                "APP_LOCK_WRONG_PIN" -> SharedAppLockVerification.Rejection.WRONG_PIN
+                "APP_LOCK_RATE_LIMITED" -> SharedAppLockVerification.Rejection.RATE_LIMITED
+                "APP_LOCK_NOT_CONFIGURED" -> SharedAppLockVerification.Rejection.NOT_CONFIGURED
+                else -> error("Unrecognized rejection")
             }
+            require(status.enabled == (reason != SharedAppLockVerification.Rejection.NOT_CONFIGURED))
+            if (reason == SharedAppLockVerification.Rejection.RATE_LIMITED) require(status.retryAfterMs > 0L)
+            SharedAppLockVerification.Rejected(status, reason)
         }
     }
 
@@ -162,7 +255,7 @@ internal class SharedAppLockApi(
     }
 
     private suspend fun <T> execute(
-        session: AuthSession, payload: JsonObject?, parse: (JsonObject) -> T,
+        session: AuthSession, payload: JsonObject?, path: String = "/api/auth/app-lock", parse: (JsonObject) -> T,
     ): SharedAppLockResult<T> = withContext(Dispatchers.IO) {
         when {
             session.accessToken.isBlank() -> return@withContext failure(SharedAppLockFailure.AUTH_REQUIRED)
@@ -171,7 +264,7 @@ internal class SharedAppLockApi(
         }
         try {
             val builder = Request.Builder()
-                .url("${configuration.myFinHubApiBaseUrl}/api/auth/app-lock")
+                .url("${configuration.myFinHubApiBaseUrl}$path")
                 .header("Authorization", "Bearer ${session.accessToken}")
                 .header("Accept", "application/json")
             val request = if (payload == null) builder.get().build()
@@ -225,5 +318,6 @@ internal class SharedAppLockApi(
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val MAX_RESPONSE_BYTES = 8192L
+        const val BIOMETRIC_PATH = "/api/auth/app-lock-biometric"
     }
 }
