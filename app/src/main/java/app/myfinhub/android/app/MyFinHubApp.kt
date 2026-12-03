@@ -624,6 +624,8 @@ internal fun MyFinHubAppContent(
                         },
                         onSaved = { activeBackStack.removeLastOrNull() },
                         expenseFundingChoices = quickEntryState.fundingChoices(),
+                        eventAccountOptions = quickEntryState.accounts,
+                        eventPaymentSourceIds = activityState.eventPaymentSourceIds,
                         expenseCorrectionCompletion = expenseCorrectionCompletion,
                         onSaveExpense = { date, note, category, subcategory, correction ->
                             if (activityState.canMutateCurrentActivity(
@@ -632,6 +634,15 @@ internal fun MyFinHubAppContent(
                             ) onActivityAction(ActivityAction.SaveEdit(
                                 id = route.eventId, note = note, category = category,
                                 date = date, subcategory = subcategory, expenseCorrection = correction,
+                            ))
+                        },
+                        onSaveEvent = { date, note, category, subcategory, correction ->
+                            if (activityState.canMutateCurrentActivity(
+                                    route.eventId, activityMutationBlocked || activityMutationInFlight,
+                                )
+                            ) onActivityAction(ActivityAction.SaveEdit(
+                                id = route.eventId, note = note, category = category,
+                                date = date, subcategory = subcategory, eventCorrection = correction,
                             ))
                         },
                         onSaveLinkedFee = { date, note, category, subcategory, group ->

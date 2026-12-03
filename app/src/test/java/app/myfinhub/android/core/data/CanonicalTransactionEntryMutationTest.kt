@@ -695,6 +695,192 @@ class CanonicalTransactionEntryMutationTest {
         )
     }
 
+    private fun appendOrdinary(
+        source: CanonicalFinanceDocument, id: String, kind: String, amount: Double,
+        account: String? = null, from: String? = null, to: String? = null,
+        card: String? = null, person: String? = null, due: String? = null,
+        savingSource: String? = null, date: String = "2026-09-02",
+        statementId: String? = null,
+    ) = createCanonicalTransactionEntryMutation(source, CanonicalTransactionEntryDraft(
+        kind = kind, date = date, amount = amount, accountId = account, fromAccountId = from,
+        toAccountId = to, cardId = card, person = person, expectedReturnDate = due,
+        savingSource = savingSource, statementId = statementId,
+    ), id, now).apply(source)
+
+    private fun ordinaryEdit(
+        source: CanonicalFinanceDocument, id: String,
+        date: String? = null,
+        change: (CanonicalEventCorrectionFields) -> CanonicalEventCorrectionFields,
+    ): EditCanonicalActivity {
+        val original = requireNotNull(source.uniqueCorrectableEvent(id))
+        return EditCanonicalActivity(id, original.string("note").orEmpty(),
+            original.string("category").orEmpty(), "2026-09-03T10:00:00Z",
+            date = date, subcategory = original.string("subcategory"),
+            eventCorrection = CanonicalEventCorrection(original,
+                change(requireNotNull(canonicalEventCorrectionFields(original)))))
+    }
+
+    @Test
+    fun ordinaryIncomeRefundAndTransferCorrectionsReplaceOnlyTheirOriginalLedgerEffects() {
+        val income = appendOrdinary(document, "income", "income", 20.0, account = "acc-main")
+        val edit = ordinaryEdit(income, "income") { it.copy(amount = 31.23, accountId = "acc-cash") }
+        val intent = PendingCanonicalMutationIntent.fromMutation(edit, "income-edit")
+        assertTrue(!intent.isSatisfiedBy(income))
+        val fixed = intent.asMutation().apply(income)
+        val original = requireNotNull(income.uniqueCorrectableEvent("income"))
+        val corrected = requireNotNull(fixed.uniqueCorrectableEvent("income"))
+        for (key in listOf("id", "kind", "createdAt", "source")) assertEquals(original[key], corrected[key])
+        assertEquals(1000.0, fixed.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(131.23, fixed.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        assertEquals(31.23, fixed.monthlyFlow("2026-09").income, 0.001)
+        assertTrue(intent.isSatisfiedBy(fixed))
+        assertEquals(fixed.raw, intent.asMutation().apply(fixed).raw)
+        val second = PendingCanonicalMutationIntent.fromMutation(
+            ordinaryEdit(fixed, "income") { it.copy(amount = 32.0) }, "second-edit")
+        assertEquals(listOf(intent, second), compactPendingMutationIntents(listOf(intent), second))
+        val stale = second.asMutation().apply(fixed)
+        assertTrue(!intent.isSatisfiedBy(stale))
+        assertTrue(runCatching { intent.asMutation().apply(stale) }.isFailure)
+        assertTrue(runCatching {
+            ordinaryEdit(income, "income") { it.copy(amount = 20.001) }.apply(income)
+        }.isFailure)
+
+        val refund = appendOrdinary(fixed, "refund", "refund", 10.0, account = "acc-main")
+        val refundFixed = ordinaryEdit(refund, "refund") {
+            it.copy(amount = 14.5, accountId = "acc-cash")
+        }.apply(refund)
+        assertEquals(14.5, refundFixed.monthlyFlow("2026-09").refunds, 0.001)
+        val transfer = appendOrdinary(refundFixed, "transfer", "transfer", 40.0,
+            from = "acc-main", to = "acc-save")
+        val transferFixed = ordinaryEdit(transfer, "transfer") {
+            it.copy(amount = 51.23, toAccountId = "acc-cash")
+        }.apply(transfer)
+        assertEquals(948.77, transferFixed.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(500.0, transferFixed.accountBalances("2026-09-02").getValue("acc-save"), 0.001)
+        assertEquals(196.96, transferFixed.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        assertEquals(0.0, transferFixed.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(setOf("income", "refund", "transfer"), transferFixed.correctableEventSnapshots().keys)
+    }
+
+    @Test
+    fun ordinaryWithdrawalAndSavingCorrectionKeepRouteAndSavingProvenance() {
+        val withdrawal = appendOrdinary(document, "withdraw", "withdrawal", 10.0,
+            from = "acc-main", to = "acc-cash")
+        assertTrue(runCatching {
+            ordinaryEdit(withdrawal, "withdraw") { it.copy(toAccountId = "acc-save") }.apply(withdrawal)
+        }.isFailure)
+        val fixed = ordinaryEdit(withdrawal, "withdraw") { it.copy(amount = 20.0) }.apply(withdrawal)
+        val saving = appendOrdinary(fixed, "saving", "saving_cash_offset", 25.0,
+            from = "acc-main", to = "acc-save", savingSource = "pay_and_save")
+        assertTrue(runCatching {
+            ordinaryEdit(saving, "saving") { it.copy(fromAccountId = "acc-cash") }.apply(saving)
+        }.isFailure)
+        val saved = ordinaryEdit(saving, "saving") { it.copy(amount = 35.0) }.apply(saving)
+        assertEquals("pay_and_save", saved.uniqueCorrectableEvent("saving")?.string("savingSource"))
+        assertEquals(945.0, saved.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(120.0, saved.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        assertEquals(535.0, saved.accountBalances("2026-09-02").getValue("acc-save"), 0.001)
+        assertEquals(35.0, saved.monthlyFlow("2026-09").saving, 0.001)
+    }
+
+    @Test
+    fun ordinaryLendingAndRepaymentExcludePriorEffectForDebtValidation() {
+        val lending = appendOrdinary(document, "lend", "lending", 80.0,
+            account = "acc-main", person = "Άννα", due = "2026-10-01")
+        val lent = ordinaryEdit(lending, "lend") {
+            it.copy(amount = 100.0, expectedReturnDate = "2026-10-05")
+        }.apply(lending)
+        assertEquals("2026-10-05", lent.uniqueCorrectableEvent("lend")?.string("expectedReturnDate"))
+        assertTrue(runCatching {
+            ordinaryEdit(lent, "lend") { it.copy(expectedReturnDate = "2026-09-01") }.apply(lent)
+        }.isFailure)
+        val repaid = appendOrdinary(lent, "repay", "repayment", 20.0,
+            account = "acc-main", person = "Άννα")
+        val fixed = ordinaryEdit(repaid, "repay") { it.copy(amount = 90.0) }.apply(repaid)
+        assertEquals(10.0, fixed.lendingOutstandingForPerson("Άννα"), 0.001)
+        assertEquals(990.0, fixed.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertTrue(runCatching {
+            ordinaryEdit(repaid, "repay") { it.copy(amount = 100.01) }.apply(repaid)
+        }.isFailure)
+        assertTrue(runCatching {
+            ordinaryEdit(repaid, "repay", "2026-09-01") { it }.apply(repaid)
+        }.isFailure)
+        assertTrue(runCatching {
+            ordinaryEdit(repaid, "repay") { it.copy(person = "Άλλος") }.apply(repaid)
+        }.isFailure)
+    }
+
+    @Test
+    fun ordinaryCardPurchaseAndPaymentRespectDatedDebtAndPaymentProvider() {
+        val purchase = appendOrdinary(document, "purchase", "card_purchase", 80.0, card = "card-credit")
+        val purchased = ordinaryEdit(purchase, "purchase") { it.copy(amount = 100.0) }.apply(purchase)
+        val paid = appendOrdinary(purchased, "payment", "card_payment", 20.0,
+            from = "acc-main", card = "card-credit")
+        val fixed = ordinaryEdit(paid, "payment") { it.copy(amount = 90.0) }.apply(paid)
+        assertEquals(10.0, fixed.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+        assertEquals(910.0, fixed.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertTrue(runCatching {
+            ordinaryEdit(paid, "payment") { it.copy(amount = 100.01) }.apply(paid)
+        }.isFailure)
+        assertTrue(runCatching {
+            ordinaryEdit(paid, "payment") { it.copy(fromAccountId = "acc-cash") }.apply(paid)
+        }.isFailure)
+        assertTrue(runCatching {
+            ordinaryEdit(paid, "payment", "2026-09-01") { it }.apply(paid)
+        }.isFailure)
+    }
+
+    @Test
+    fun ordinaryCardCorrectionPreservesExistingStatementAndReassignsOnlyADatedPurchase() {
+        val configured = document.copy(raw = JsonObject(document.raw + ("state" to
+            document.state.updated("cards", JsonArray(document.state.array("cards").map { row ->
+                if ((row as? JsonObject)?.string("id") == "card-credit") JsonObject(row.jsonObject + mapOf(
+                    "statementClosingDay" to JsonPrimitive(25), "statementDueDay" to JsonPrimitive(5),
+                    "statementBoundaryRule" to JsonPrimitive("next-cycle"))) else row
+            })))))
+        val purchase = appendOrdinary(configured, "purchase", "card_purchase", 100.0, card = "card-credit")
+        val initialStatement = canonicalCreditStatementId("card-credit", LocalDate.parse("2026-09-25"))
+        assertEquals(initialStatement, purchase.uniqueCorrectableEvent("purchase")?.string("statementId"))
+        val sameCycle = ordinaryEdit(purchase, "purchase") { it.copy(amount = 120.0) }.apply(purchase)
+        assertEquals(initialStatement, sameCycle.uniqueCorrectableEvent("purchase")?.string("statementId"))
+        assertEquals(purchase.state.array("creditStatements"), sameCycle.state.array("creditStatements"))
+        val nextCycle = ordinaryEdit(sameCycle, "purchase", "2026-10-02") { it }.apply(sameCycle)
+        val newStatement = canonicalCreditStatementId("card-credit", LocalDate.parse("2026-10-25"))
+        assertEquals(newStatement, nextCycle.uniqueCorrectableEvent("purchase")?.string("statementId"))
+        assertEquals(2, nextCycle.state.array("creditStatements").size)
+        val payment = appendOrdinary(sameCycle, "payment", "card_payment", 20.0,
+            from = "acc-main", card = "card-credit", date = "2026-10-02", statementId = initialStatement)
+        val paid = ordinaryEdit(payment, "payment") { it.copy(amount = 110.0) }.apply(payment)
+        assertEquals(initialStatement, paid.uniqueCorrectableEvent("payment")?.string("statementId"))
+        assertEquals(10.0, paid.creditDebtForCardAt("card-credit", "2026-10-02"), 0.001)
+        assertTrue(runCatching {
+            ordinaryEdit(payment, "payment") { it.copy(amount = 120.01) }.apply(payment)
+        }.isFailure)
+        assertTrue(runCatching {
+            ordinaryEdit(payment, "payment") { it.copy(cardId = "card-debit") }.apply(payment)
+        }.isFailure)
+    }
+
+    @Test
+    fun ordinaryCorrectionsExcludeLinkedDuplicateScheduledAndMalformedEvents() {
+        val linked = createCanonicalTransactionEntryMutation(document, transferWithFee(), "linked", now).apply(document)
+        assertTrue(linked.correctableEventSnapshots().isEmpty())
+        val income = appendOrdinary(document, "income", "income", 20.0, account = "acc-main")
+        val original = requireNotNull(income.uniqueCorrectableEvent("income"))
+        fun withRows(vararg rows: JsonObject) = income.copy(raw = JsonObject(income.raw +
+            ("state" to income.state.updated("events", JsonArray(rows.toList())))))
+        assertTrue(withRows(original, original).correctableEventSnapshots().isEmpty())
+        assertTrue(withRows(original.updated("legs", JsonArray(emptyList()))).correctableEventSnapshots().isEmpty())
+        assertTrue(withRows(original.updated("recurringId", JsonPrimitive("repeat"))).correctableEventSnapshots().isEmpty())
+        val scheduled = income.copy(raw = JsonObject(income.raw + ("state" to income.state.updated(
+            "scheduled", JsonArray(listOf(JsonObject(mapOf("completedEventId" to JsonPrimitive("income")))))))))
+        assertTrue(scheduled.correctableEventSnapshots().isEmpty())
+        val intent = PendingCanonicalMutationIntent.fromMutation(
+            ordinaryEdit(income, "income") { it.copy(amount = 25.0) }, "blocked")
+        assertTrue(!intent.isSatisfiedBy(scheduled))
+        assertTrue(runCatching { intent.asMutation().apply(scheduled) }.isFailure)
+    }
+
     private fun event(draft: CanonicalTransactionEntryDraft, id: String): CanonicalEvent {
         val result = createCanonicalTransactionEntryMutation(document, draft, id, now).apply(document)
         return result.canonicalEvents().first { it.id == id }

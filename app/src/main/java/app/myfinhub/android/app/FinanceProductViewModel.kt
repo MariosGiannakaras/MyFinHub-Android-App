@@ -576,6 +576,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                         legacyToAccountId = action.legacy?.toAccountId,
                         expenseCorrection = action.expenseCorrection,
                         expectedLinkedFee = action.expectedLinkedFee,
+                        eventCorrection = action.eventCorrection,
                     ),
                 )
             }
@@ -1987,7 +1988,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             } finally {
                 mutationLaunchInFlight = false
                 if (mutation is EditCanonicalActivity &&
-                    (mutation.expenseCorrection != null || mutation.expectedLinkedFee != null)) {
+                    (mutation.expenseCorrection != null || mutation.expectedLinkedFee != null || mutation.eventCorrection != null)) {
                     expenseCorrectionCompletion++
                     val current = mutableState.value as? FinanceProductState.Ready
                     if (current != null) mutableState.value = current.copy(

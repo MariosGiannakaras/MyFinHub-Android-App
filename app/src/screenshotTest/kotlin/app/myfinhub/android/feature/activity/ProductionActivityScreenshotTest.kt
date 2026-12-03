@@ -3,6 +3,7 @@ package app.myfinhub.android.feature.activity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import app.myfinhub.android.designsystem.MyFinHubTheme
+import app.myfinhub.android.feature.quickentry.QuickEntryAccountOption
 import com.android.tools.screenshot.PreviewTest
 
 @PreviewTest
@@ -293,6 +294,42 @@ private fun ProductionActivityExpenseCorrectionFixture(darkTheme: Boolean) {
             expenseFundingChoices = listOf("account:cash" to "Μετρητά",
                 "credit:visa" to "Πιστωτική • 1881"),
             onSaveExpense = { _, _, _, _, _ -> },
+        )
+    }
+}
+
+
+@PreviewTest
+@Preview(name = "production_activity_event_correction_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivityEventCorrectionLightScreenshot() { ProductionActivityEventCorrectionFixture(false) }
+
+@PreviewTest
+@Preview(name = "production_activity_event_correction_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionActivityEventCorrectionDarkLargeFontScreenshot() { ProductionActivityEventCorrectionFixture(true) }
+
+@Composable
+private fun ProductionActivityEventCorrectionFixture(darkTheme: Boolean) {
+    val snapshot = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"transfer","kind":"transfer","date":"2026-10-20","note":"Μεταφορά σε μετρητά",
+         "amount":40,"fromAccountId":"bank","toAccountId":"cash",
+         "legs":[{"accountId":"bank","amount":-40},{"accountId":"cash","amount":40}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val item = ActivityItem("transfer", "20 Οκτ", ActivityKind.TRANSFER, "Μεταφορά σε μετρητά",
+        "Μεταφορά σε μετρητά", 40.0, "Πειραιώς → Μετρητά", null,
+        rawDate = "2026-10-20", fromAccountId = "bank", toAccountId = "cash",
+        eventCorrectionSnapshot = snapshot)
+    val accounts = listOf(QuickEntryAccountOption("bank", "Πειραιώς", "bank"),
+        QuickEntryAccountOption("cash", "Μετρητά", "cash"))
+    MyFinHubTheme(darkTheme = darkTheme) {
+        ActivityEditScreen(
+            item = item, categoryOptions = emptyList(),
+            accountOptions = accounts.map { ActivityAccountOption(it.id, it.label) },
+            mutationInFlight = false, mutationBlocked = false, onBack = {},
+            onSave = { _, _, _, _, _ -> }, onSaved = {},
+            eventAccountOptions = accounts, onSaveEvent = { _, _, _, _, _ -> },
         )
     }
 }

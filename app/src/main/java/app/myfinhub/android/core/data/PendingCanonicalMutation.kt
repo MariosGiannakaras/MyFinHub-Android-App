@@ -238,6 +238,7 @@ data class PendingCanonicalMutationIntent(
                 CanonicalExpenseCorrection.fromJson(it as JsonObject)
             },
             expectedLinkedFee = payload["expectedLinkedFee"]?.let { CanonicalLinkedFeeGroup.fromJson(it as JsonObject) },
+            eventCorrection = payload["eventCorrection"]?.let { CanonicalEventCorrection.fromJson(it as JsonObject) },
         )
         PendingMutationKind.DELETE_ACTIVITY -> DeleteCanonicalActivity(
             transactionId = payload.string("transactionId").orEmpty(),
@@ -589,6 +590,9 @@ data class PendingCanonicalMutationIntent(
         }
         PendingMutationKind.EDIT_ACTIVITY -> if ("expectedLinkedFee" in payload) {
             runCatching { (asMutation() as EditCanonicalActivity).linkedFeeEditSatisfiedBy(document) }.getOrDefault(false)
+        } else if ("eventCorrection" in payload) {
+            runCatching { (asMutation() as EditCanonicalActivity).eventCorrectionSatisfiedBy(document) }
+                .getOrDefault(false)
         } else if ("expenseCorrection" in payload) {
             runCatching { (asMutation() as EditCanonicalActivity).expenseCorrectionSatisfiedBy(document) }
                 .getOrDefault(false)
@@ -887,6 +891,7 @@ data class PendingCanonicalMutationIntent(
                     mutation.legacyFromAccountId?.let { put("legacyFromAccountId", JsonPrimitive(it)) }
                     mutation.legacyToAccountId?.let { put("legacyToAccountId", JsonPrimitive(it)) }
                     mutation.expenseCorrection?.let { put("expenseCorrection", it.toJson()) }
+                    mutation.eventCorrection?.let { put("eventCorrection",it.toJson()) }
                     mutation.expectedLinkedFee?.let { put("expectedLinkedFee", it.toJson()) }
                 }),
                 syncState = syncState,
@@ -1307,9 +1312,9 @@ fun compactPendingMutationIntents(
 
     if (next.kind == PendingMutationKind.EDIT_ACTIVITY && !transactionId.isNullOrBlank()) {
         // Financial edits depend on the exact preceding snapshot; never collapse that chain.
-        if ("expenseCorrection" in next.payload || current.any {
+        if ("expenseCorrection" in next.payload || "eventCorrection" in next.payload || current.any {
                 it.kind == PendingMutationKind.EDIT_ACTIVITY && it.affectedTransactionId == transactionId &&
-                    "expenseCorrection" in it.payload
+                    ("expenseCorrection" in it.payload || "eventCorrection" in it.payload)
             }) return current + next
         return current.filterNot {
             it.kind == PendingMutationKind.EDIT_ACTIVITY &&

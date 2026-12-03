@@ -2,6 +2,7 @@ package app.myfinhub.android.feature.activity
 
 import java.text.Collator
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
+import app.myfinhub.android.core.data.CanonicalEventCorrection
 import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
@@ -82,6 +83,7 @@ data class ActivityItem(
     val expenseCorrectionSnapshot: JsonObject? = null,
     val linkedFeeGroup: CanonicalLinkedFeeGroup? = null,
     val linkedFeeInvalid: Boolean = false,
+    val eventCorrectionSnapshot: JsonObject? = null,
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
@@ -317,6 +319,7 @@ data class ActivityUiState(
     val categoryFilterIds: Set<String>? = null,
     val dateFrom: String? = null,
     val dateTo: String? = null,
+    val eventPaymentSourceIds: Map<String, Set<String>> = emptyMap(),
 ) {
     val isAnalyticsScope: Boolean = categoryFilter != null || !categoryFilterIds.isNullOrEmpty()
 
@@ -681,6 +684,7 @@ sealed interface ActivityAction {
         val legacy: ActivityLegacyEdit? = null,
         val expenseCorrection: CanonicalExpenseCorrection? = null,
         val expectedLinkedFee: CanonicalLinkedFeeGroup? = null,
+        val eventCorrection: CanonicalEventCorrection? = null,
     ) : ActivityAction
     data class Delete(val id: String, val expectedLinkedFee: CanonicalLinkedFeeGroup? = null) : ActivityAction
 }
