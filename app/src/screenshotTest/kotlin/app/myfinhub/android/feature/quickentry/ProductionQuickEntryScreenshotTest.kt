@@ -1,5 +1,8 @@
 package app.myfinhub.android.feature.quickentry
 
+import app.myfinhub.android.core.data.CanonicalReconciliationPreview
+import app.myfinhub.android.core.data.CanonicalReconciliationCandidate
+
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -81,6 +84,13 @@ fun ProductionQuickEntryReconciliationLargeFontScreenshot() {
 }
 
 @PreviewTest
+@Preview(name = "production_quick_entry_reconciliation_dark", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionQuickEntryReconciliationDarkScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = true, kind = QuickEntryKind.RECONCILIATION)
+}
+
+@PreviewTest
 @Preview(
     name = "production_quick_entry_missing_amount_large_font",
     widthDp = 412,
@@ -135,6 +145,11 @@ private fun ProductionQuickEntryFixture(
                 kind = kind,
                 amountText = if (missingAmount || kind == QuickEntryKind.RECONCILIATION) "" else "42.60",
                 actualBalanceText = if (kind == QuickEntryKind.RECONCILIATION) "1240.50" else "",
+                reconciliationPreview = if (kind == QuickEntryKind.RECONCILIATION) CanonicalReconciliationPreview(
+                    "acc-main", "2026-09-04", 125000, 124050, differenceCents = -950,
+                    candidates = listOf(CanonicalReconciliationCandidate("synthetic", "2026-09-02", "Πληρωμή", -950,
+                        "event", false)),
+                ) else null,
                 splitParts = if (kind == QuickEntryKind.SPLIT) {
                     listOf(
                         QuickEntrySplitPartDraft("part-1", category = "Τρόφιμα", amountText = "30.10"),

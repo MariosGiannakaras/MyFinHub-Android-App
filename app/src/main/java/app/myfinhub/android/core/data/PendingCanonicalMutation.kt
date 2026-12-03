@@ -221,6 +221,7 @@ data class PendingCanonicalMutationIntent(
             event = payload.obj("event"),
             nowIso = payload.string("nowIso").orEmpty(),
             linkedFee = payload["linkedFee"]?.let { it as JsonObject },
+            reconciliationReview = payload["reconciliationReview"]?.let { it as JsonObject },
         )
         PendingMutationKind.EDIT_ACTIVITY -> EditCanonicalActivity(
             transactionId = payload.string("transactionId").orEmpty(),
@@ -581,6 +582,8 @@ data class PendingCanonicalMutationIntent(
         PendingMutationKind.APPEND_EVENT -> if ("linkedFee" in payload) {
             runCatching { document.linkedAppendSatisfied(payload.obj("event"), payload["linkedFee"] as JsonObject) }
                 .getOrDefault(false)
+        } else if (payload.obj("event").string("kind") == "reconciliation") {
+            runCatching { document.reconciliationAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         } else if (payload.obj("event").string("loanId") != null) {
             runCatching { document.loanPaymentAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         } else {
@@ -872,6 +875,7 @@ data class PendingCanonicalMutationIntent(
                         put("event", mutation.event)
                         put("nowIso", JsonPrimitive(mutation.nowIso))
                         mutation.linkedFee?.let { put("linkedFee", it) }
+                        mutation.reconciliationReview?.let { put("reconciliationReview", it) }
                     },
                 ),
                 syncState = syncState,

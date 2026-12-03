@@ -103,15 +103,24 @@ data class AppendCanonicalEvent(
     val event: JsonObject,
     val nowIso: String,
     val linkedFee: JsonObject? = null,
+    val reconciliationReview: JsonObject? = null,
 ) : CanonicalFinanceMutation {
     override val description: String = "Αποθήκευση κίνησης"
 
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
         require(event.string("feeForEventId") == null) { "Η προμήθεια χρειάζεται ενιαία καταχώριση με την κύρια κίνηση." }
+        require(event.string("kind") == "reconciliation" || reconciliationReview == null)
+        require(event.string("kind") != "reconciliation" || linkedFee == null)
         linkedFee?.let { return document.appendLinkedFee(event, it, nowIso) }
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")
-        if (event.string("loanId") != null) {
+        if (event.string("kind") == "reconciliation") {
+            if (document.reconciliationAppendSatisfied(event)) return document
+            require(events.none { (it as? JsonObject)?.string("id") == id }) {
+                "Η διόρθωση υπάρχει ήδη με διαφορετικά στοιχεία."
+            }
+            document.validateReconciliationReplay(event, reconciliationReview)
+        } else if (event.string("loanId") != null) {
             if (document.loanPaymentAppendSatisfied(event)) return document
             require(events.none { (it as? JsonObject)?.string("id") == id }) {
                 "Η πληρωμή δανείου υπάρχει ήδη με διαφορετικά στοιχεία."
@@ -436,6 +445,13 @@ data class EditCanonicalActivity(
                 if (current.string("kind") == "transfer") require(
                     isRecognizedLoanReturnNote(normalizedNote) == isRecognizedLoanReturnNote(current.string("note").orEmpty())
                 ) { "Η αλλαγή περιγραφής δεν μπορεί να αλλάξει την αναγνώριση επιστροφής δανείου." }
+            }
+            if (current.string("kind") == "reconciliation") {
+                require(events.count { (it as? JsonObject)?.string("id") == transactionId } == 1 &&
+                    document.effectiveLegacyTransactions().none { it.id == transactionId })
+                require(normalizedDate == null || normalizedDate == current.string("date")) {
+                    "Η αλλαγή της ημερομηνίας συμφωνίας απαιτεί νέο έλεγχο υπολοίπου."
+                }
             }
             if ("recurringId" in current || document.state.array("scheduled").filterIsInstance<JsonObject>()
                     .any { it.string("completedEventId") == transactionId }) {

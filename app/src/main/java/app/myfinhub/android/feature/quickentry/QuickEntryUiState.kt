@@ -1,6 +1,8 @@
 package app.myfinhub.android.feature.quickentry
 
 import androidx.lifecycle.ViewModel
+import app.myfinhub.android.core.data.CanonicalReconciliationPreview
+import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
 import app.myfinhub.android.feature.receipt.ReceiptPrefill
 import app.myfinhub.android.feature.bankalert.BankAlertParser
 import app.myfinhub.android.feature.receipt.receiptReviewedCents
@@ -138,6 +140,9 @@ data class QuickEntryUiState(
     val person: String = "",
     val expectedReturnDateText: String = "",
     val actualBalanceText: String = "",
+    val statementMovementText: String = "",
+    val reconciliationPreview: CanonicalReconciliationPreview? = null,
+    val reviewedReconciliation: CanonicalReconciliationPreview? = null,
     val splitParts: List<QuickEntrySplitPartDraft> = defaultSplitParts(),
     val accounts: List<QuickEntryAccountOption> = defaultAccountOptions(),
     val creditCards: List<QuickEntryCardOption> = listOf(
@@ -260,6 +265,8 @@ sealed interface QuickEntryAction {
     data class PersonChanged(val value: String) : QuickEntryAction
     data class ExpectedReturnDateChanged(val value: String) : QuickEntryAction
     data class ActualBalanceChanged(val value: String) : QuickEntryAction
+    data class StatementMovementChanged(val value: String) : QuickEntryAction
+    data class ConfirmReconciliation(val confirmed: Boolean) : QuickEntryAction
     data class SetLinkedFee(val enabled: Boolean) : QuickEntryAction
     data class FeeAmountChanged(val value: String) : QuickEntryAction
     data class FeeCategoryChanged(val value: String) : QuickEntryAction
@@ -312,6 +319,14 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
     is QuickEntryAction.PersonChanged -> state.changed(person = action.value)
     is QuickEntryAction.ExpectedReturnDateChanged -> state.changed(expectedReturnDateText = action.value)
     is QuickEntryAction.ActualBalanceChanged -> state.changed(actualBalanceText = action.value)
+    is QuickEntryAction.StatementMovementChanged -> state.copy(statementMovementText = action.value).changed()
+    is QuickEntryAction.ConfirmReconciliation -> state.copy(
+        reviewedReconciliation = state.reconciliationPreview?.takeIf {
+            action.confirmed && state.kind == QuickEntryKind.RECONCILIATION && it.problem(true) == null &&
+                state.reconciliationInputsMatch(it)
+        },
+        validationMessage = null, savedSummary = null, dirty = true,
+    )
     is QuickEntryAction.SetLinkedFee -> if (action.enabled && !state.canUseLinkedFee) state
         else state.copy(feeEnabled = action.enabled, feeAmountText = "", feeCategory = "").changed()
     is QuickEntryAction.FeeAmountChanged -> if (!state.feeEnabled || !state.canUseLinkedFee) state
@@ -498,6 +513,9 @@ private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEnt
         actualBalanceText = state.actualBalanceText.takeIf {
             previousKind == QuickEntryKind.RECONCILIATION && kind == QuickEntryKind.RECONCILIATION
         }.orEmpty(),
+        statementMovementText = "",
+        reconciliationPreview = null,
+        reviewedReconciliation = null,
         splitParts = if (previousKind == QuickEntryKind.SPLIT && kind == QuickEntryKind.SPLIT) {
             state.splitParts.map { part ->
                 if (part.category.isBlank()) part.copy(category = partCategory) else part
@@ -551,6 +569,7 @@ private fun QuickEntryUiState.changed(
     person = person,
     expectedReturnDateText = expectedReturnDateText,
     actualBalanceText = actualBalanceText,
+    reviewedReconciliation = null,
     validationMessage = null,
     savedSummary = null,
     persisted = false,
@@ -673,6 +692,9 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
         person = "",
         expectedReturnDateText = "",
         actualBalanceText = "",
+        statementMovementText = "",
+        reconciliationPreview = null,
+        reviewedReconciliation = null,
         statementId = "",
         recurringId = "",
         counterpartyId = "",
@@ -817,9 +839,17 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
 
     if (state.kind == QuickEntryKind.RECONCILIATION) {
         val actual = state.actualBalanceText.toCurrencyCentsOrNull()
-        if (actual == null) {
+        if (actual == null || actual !in -MAX_SAFE_CANONICAL_CENTS..MAX_SAFE_CANONICAL_CENTS) {
             return state.invalid("Συμπλήρωσε έγκυρο πραγματικό υπόλοιπο.")
         }
+        if (state.statementMovementText.isNotBlank() &&
+            state.statementMovementText.toCurrencyCentsOrNull()?.let { it in 1..MAX_SAFE_CANONICAL_CENTS } != true) {
+            return state.invalid("Το ποσό αναζήτησης πρέπει να είναι θετικό, με έως δύο δεκαδικά.")
+        }
+        val preview = state.reconciliationPreview
+            ?: return state.invalid("Δεν είναι διαθέσιμος ο έλεγχος του υπολοίπου.")
+        if (!state.reconciliationInputsMatch(preview)) return state.invalid("Έλεγξε ξανά το υπόλοιπο.")
+        preview.problem(state.reviewedReconciliation == preview)?.let { return state.invalid(it) }
     }
 
     if (state.kind == QuickEntryKind.SPLIT) {
@@ -863,6 +893,13 @@ private fun QuickEntryUiState.invalid(message: String): QuickEntryUiState = copy
     persisted = false,
     pendingSync = false,
 )
+
+internal fun QuickEntryUiState.reconciliationInputsMatch(preview: CanonicalReconciliationPreview): Boolean =
+    preview.accountId == accountId && preview.date == dateText &&
+        preview.verifiedBalanceCents == actualBalanceText.toCurrencyCentsOrNull() &&
+        (statementMovementText.isBlank() || statementMovementText.toCurrencyCentsOrNull()?.let {
+            it in 1..MAX_SAFE_CANONICAL_CENTS
+        } == true) && preview.statementMovementCents == statementMovementText.toCurrencyCentsOrNull()
 
 internal fun String.toCurrencyCentsOrNull(): Long? = runCatching {
     val normalized = trim().replace(',', '.')

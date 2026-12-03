@@ -9,6 +9,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -617,6 +621,13 @@ fun ProductionQuickEntryScreen(
                 errorMessage = state.validationMessage.takeIf { it == "Συμπλήρωσε έγκυρη ημερομηνία." },
             )
 
+            if (state.kind == QuickEntryKind.RECONCILIATION) {
+                ProductionReconciliationReview(
+                    state = state, enabled = editorEnabled, amountsVisible = amountsVisible,
+                    onAction = onAction,
+                )
+            }
+
             if (state.kind == QuickEntryKind.LENDING || state.kind == QuickEntryKind.REPAYMENT) {
                 MyFinHubOutlinedField(
                     enabled = editorEnabled,
@@ -1205,6 +1216,72 @@ private fun formatProductionMoney(value: Double): String = if (value % 1.0 == 0.
     value.toLong().toString()
 } else {
     String.format(Locale.US, "%.2f", value)
+}
+
+@Composable
+private fun ProductionReconciliationReview(
+    state: QuickEntryUiState,
+    enabled: Boolean,
+    amountsVisible: Boolean,
+    onAction: (QuickEntryAction) -> Unit,
+) {
+    val preview = state.reconciliationPreview
+    fun money(cents: Long) = amountVisibilityText(
+        String.format(java.util.Locale.forLanguageTag("el-GR"), "%.2f €", cents / 100.0), amountsVisible)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text("Έλεγχος συμφωνίας", style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() })
+    if (preview != null) {
+        Text("Υπολογισμένο υπόλοιπο: " + money(preview.expectedBalanceCents),
+            modifier = Modifier.testTag("reconciliation_expected_balance"))
+        Text("Διαφορά: " + (preview.differenceCents?.let(::money) ?: "—"),
+            modifier = Modifier.testTag("reconciliation_difference"),
+            style = MaterialTheme.typography.titleMedium)
+        if (preview.duplicateOnDate) Text(
+            "Υπάρχει ήδη διόρθωση για αυτόν τον λογαριασμό και την ημέρα.",
+            color = MaterialTheme.colorScheme.error)
+        else if (preview.differenceCents == 0L) Text(
+            "Δεν υπάρχει διαφορά υπολοίπου.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    MyFinHubOutlinedField(
+        enabled = enabled, value = state.statementMovementText,
+        onValueChange = { onAction(QuickEntryAction.StatementMovementChanged(it)) },
+        label = "Ποσό αναζήτησης κίνησης (προαιρετικό)", suffix = { Text("€") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+        modifier = Modifier.testTag("reconciliation_statement_amount"),
+    )
+    if (preview != null) {
+        Text("Πρόσφατες κινήσεις · 7 ημέρες", style = MaterialTheme.typography.titleSmall)
+        if (preview.statementMovementCents != null) Text(
+            "Ίδιο ποσό: ${preview.matchingCandidates} πιθανές κινήσεις",
+            style = MaterialTheme.typography.bodySmall)
+        if (preview.candidates.isEmpty()) Text("Δεν βρέθηκαν κινήσεις.", style = MaterialTheme.typography.bodySmall)
+        preview.candidates.forEach { candidate ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(candidate.note, style = MaterialTheme.typography.bodyMedium)
+                Text(candidate.date + " · " + money(candidate.amountCents) +
+                    (if (candidate.sameAmount) " · Ίδιο ποσό" else ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val checked = state.reviewedReconciliation == preview
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                .testTag("reconciliation_confirm").toggleable(
+                    value = checked, enabled = enabled && preview.problem(true) == null &&
+                        state.reconciliationInputsMatch(preview),
+                    role = Role.Checkbox,
+                    onValueChange = { onAction(QuickEntryAction.ConfirmReconciliation(it)) },
+                ), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(checked = checked, onCheckedChange = null,
+                enabled = enabled && preview.problem(true) == null && state.reconciliationInputsMatch(preview))
+            Text("Έλεγξα το πραγματικό υπόλοιπο και τις υπάρχουσες κινήσεις.",
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

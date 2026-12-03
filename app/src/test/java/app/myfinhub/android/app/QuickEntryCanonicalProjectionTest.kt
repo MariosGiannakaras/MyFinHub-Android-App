@@ -1,6 +1,8 @@
 package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.CanonicalTransactionEntryDraft
+import app.myfinhub.android.core.data.createCanonicalTransactionEntryMutation
 import app.myfinhub.android.core.data.monthlyFlow
 import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.string
@@ -20,6 +22,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuickEntryCanonicalProjectionTest {
+    @Test
+    fun reconciliationReviewIsInvalidatedByFreshLedgerOrAccountSelection() {
+        val document = projectionFixture()
+        val date = LocalDate.parse("2026-09-02")
+        var state = projectQuickEntryState(document, date, QuickEntryUiState(
+            kind = QuickEntryKind.RECONCILIATION, dateText = date.toString(),
+            accountId = "bank-main", actualBalanceText = "12,34",
+        ))
+        assertEquals(1234L, state.reconciliationPreview?.differenceCents)
+        assertFalse(state.canSubmitDraft())
+        state = reduceQuickEntryWithCanonicalStatements(document, state, QuickEntryAction.ConfirmReconciliation(true), date)
+        assertTrue(state.canSubmitDraft())
+        val changed = createCanonicalTransactionEntryMutation(document, CanonicalTransactionEntryDraft(
+            kind = "income", date = date.toString(), amount = 5.0, accountId = "bank-main",
+        ), "new-income", "2026-09-02T10:00:00Z").apply(document)
+        val refreshed = projectQuickEntryState(changed, date, state)
+        assertEquals(734L, refreshed.reconciliationPreview?.differenceCents)
+        assertEquals(null, refreshed.reviewedReconciliation)
+        assertFalse(refreshed.canSubmitDraft())
+        assertTrue(runCatching { createQuickEntryCanonicalMutation(changed, state, "stale", "2026-09-02T11:00:00Z") }.isFailure)
+        val other = reduceQuickEntryWithCanonicalStatements(document, state, QuickEntryAction.AccountChanged("cash-main"), date)
+        assertEquals("cash-main", other.reconciliationPreview?.accountId)
+        assertFalse(other.canSubmitDraft())
+    }
+
     @Test
     fun pristineContextualEntryDoesNotSwitchToAnotherAccountOrCardOnRefresh() {
         val document = projectionFixture()

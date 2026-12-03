@@ -38,6 +38,7 @@ data class CanonicalTransactionEntryDraft(
     /** Web SavingsPage SavingSource; null preserves historical draft behavior. */
     val savingSource: String? = null,
     val actualBalance: Double? = null,
+    val reconciliationReview: CanonicalReconciliationPreview? = null,
     val parts: List<CanonicalTransactionSplitDraft> = emptyList(),
     val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
     val linkedFee: CanonicalLinkedFeeDraft? = null,
@@ -320,8 +321,14 @@ fun createCanonicalTransactionEntryMutation(
             val actual = draft.actualBalance
                 ?: throw IllegalArgumentException("Συμπλήρωσε έγκυρο πραγματικό υπόλοιπο.")
             require(actual.isFinite()) { "Συμπλήρωσε έγκυρο πραγματικό υπόλοιπο." }
-            val current = document.accountBalances(draft.date)[normalizedAccountId] ?: 0.0
-            val deltaCents = moneyToCents(actual - current)
+            val actualCents = moneyToCents(actual)
+            require(centsToMoney(actualCents) == actual) { "Το υπόλοιπο χρειάζεται έως δύο δεκαδικά." }
+            val reviewed = requireNotNull(draft.reconciliationReview) { "Επιβεβαίωσε πρώτα τη συμφωνία." }
+            val fresh = document.manualReconciliationPreview(normalizedAccountId!!, draft.date, actualCents,
+                reviewed.statementMovementCents)
+            require(fresh == reviewed) { "Τα στοιχεία συμφωνίας άλλαξαν. Έλεγξε ξανά." }
+            fresh.problem(true)?.let { throw IllegalArgumentException(it) }
+            val deltaCents = requireNotNull(fresh.differenceCents)
             normalizedAmount = centsToMoney(abs(deltaCents))
             legs += transactionLedgerLeg(normalizedAccountId!!, centsToMoney(deltaCents))
         }
@@ -411,7 +418,7 @@ fun createCanonicalTransactionEntryMutation(
 
     // Apply Web rules once, when the caller builds a new stable event intent, never
     // during server replay or while projecting previously committed history.
-    val ruled = if (loan != null) event else document.applyCanonicalTransactionRules(event)
+    val ruled = if (loan != null || draft.kind == "reconciliation") event else document.applyCanonicalTransactionRules(event)
     val finalEvent = if (ruled.string("note").isNullOrBlank()) {
         JsonObject(ruled + ("note" to JsonPrimitive(defaultTransactionNote(draft.kind))))
     } else ruled
@@ -425,7 +432,11 @@ fun createCanonicalTransactionEntryMutation(
         require(principalCents <= MAX_SAFE_CANONICAL_CENTS - feeCents) { "Η συνολική χρέωση είναι εκτός ορίου." }
         document.buildLinkedFee(finalEvent, it, nowIso)
     }
-    return AppendCanonicalEvent(event = finalEvent, nowIso = nowIso, linkedFee = fee)
+    return AppendCanonicalEvent(event = finalEvent, nowIso = nowIso, linkedFee = fee,
+        reconciliationReview = draft.reconciliationReview?.toJson()).also {
+        require(draft.kind == "reconciliation" || draft.reconciliationReview == null)
+        if (draft.kind == "reconciliation") document.validateReconciliationReplay(finalEvent, it.reconciliationReview)
+    }
 }
 
 private val SUPPORTED_TRANSACTION_ENTRY_KINDS = setOf(

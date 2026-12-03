@@ -1708,6 +1708,7 @@ fun ActivityEditScreen(
     val editRecurring = editEvent && expectedEvent?.string("recurringId") != null
     val planDateReadOnly = item.linkedPlanPayment && !editScheduled && !editRecurring
     val loanDateReadOnly = item.linkedLoanPayment && !editLoan
+    val reconciliationDateReadOnly = !isLegacy && item.canonicalKind == "reconciliation"
     val editSingleExpense = editEvent && eventKind == "expense"
     var installmentCountText by rememberSaveable(item.id) {
         mutableStateOf(originalEventFields?.installmentCount?.toString().orEmpty())
@@ -1882,7 +1883,7 @@ fun ActivityEditScreen(
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
         !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null) &&
         !eventVersionChanged && eventValid && loanCountValid && loanNoteValid &&
-        (!(loanDateReadOnly || planDateReadOnly) || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
+        (!(loanDateReadOnly || planDateReadOnly || reconciliationDateReadOnly) || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
 
     val saveBusy = mutationInFlight || (saveRequested && !mutationBlocked)
     val saveHint = when {
@@ -2395,9 +2396,10 @@ fun ActivityEditScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (loanDateReadOnly || planDateReadOnly) {
+            if (loanDateReadOnly || planDateReadOnly || reconciliationDateReadOnly) {
                 ActivityReadField("Ημερομηνία", date)
-                Text(if (loanDateReadOnly) "Η ιστορική πληρωμή δανείου δεν είναι διαθέσιμη για ασφαλή οικονομική διόρθωση."
+                Text(if (reconciliationDateReadOnly) "Η αλλαγή ημερομηνίας απαιτεί νέο έλεγχο υπολοίπου."
+                    else if (loanDateReadOnly) "Η ιστορική πληρωμή δανείου δεν είναι διαθέσιμη για ασφαλή οικονομική διόρθωση."
                     else "Η συνδεδεμένη πληρωμή δεν είναι διαθέσιμη για ασφαλή οικονομική διόρθωση.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else DateEntryField(
