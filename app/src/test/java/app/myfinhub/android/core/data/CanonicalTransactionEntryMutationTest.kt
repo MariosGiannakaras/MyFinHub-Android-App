@@ -96,6 +96,121 @@ class CanonicalTransactionEntryMutationTest {
     }
 
     @Test
+    fun linkedFinancialCorrectionChangesBothLedgerRowsAndReplaysOneAtomicIntent() {
+        val result = createCanonicalTransactionEntryMutation(document, transferWithFee(), "transfer", now).apply(document)
+        val group = requireNotNull(result.linkedFeeGroup("transfer"))
+        val original = requireNotNull(group.financialCorrectionFields())
+        val correction = original.copy(principalFields = original.principalFields.copy(
+            amount = 45.20, fromAccountId = "acc-cash", toAccountId = "acc-save"), feeAmount = 3.20)
+        val mutation = EditCanonicalActivity("transfer:fee", "Corrected fee", "Μετακίνηση", "2026-09-03T10:00:00Z",
+            date = "2026-09-03", expectedLinkedFee = group, linkedFeeCorrection = correction)
+        val intent = PendingCanonicalMutationIntent.fromMutation(mutation, "correct-pair")
+        assertEquals(group.ids, intent.affectedTransactionIds)
+        assertEquals(mutation, intent.asMutation())
+        assertTrue(!intent.isSatisfiedBy(result))
+        val fixed = intent.asMutation().apply(result)
+        val edited = requireNotNull(fixed.linkedFeeGroup("transfer:fee"))
+        assertEquals(group.ids, edited.ids)
+        assertEquals(correction, edited.financialCorrectionFields())
+        for (key in listOf("id", "kind", "createdAt", "source")) {
+            assertEquals(group.principal[key], edited.principal[key])
+            assertEquals(group.fee[key], edited.fee[key])
+        }
+        assertEquals(group.principal.string("note"), edited.principal.string("note"))
+        assertEquals("Corrected fee", edited.fee.string("note"))
+        assertEquals("transfer", edited.fee.string("feeForEventId"))
+        assertEquals("acc-cash", edited.fee.string("accountId"))
+        assertEquals("2026-09-03", edited.principal.string("date"))
+        assertEquals("2026-09-03", edited.fee.string("date"))
+        assertEquals(1000.0, fixed.accountBalances("2026-09-03").getValue("acc-main"), 0.001)
+        assertEquals(51.60, fixed.accountBalances("2026-09-03").getValue("acc-cash"), 0.001)
+        assertEquals(545.20, fixed.accountBalances("2026-09-03").getValue("acc-save"), 0.001)
+        assertEquals(3.20, fixed.monthlyFlow("2026-09").expense, 0.001)
+        assertTrue(intent.isSatisfiedBy(fixed))
+        assertEquals(fixed.raw, intent.asMutation().apply(fixed).raw)
+        val partial = fixed.copy(raw = JsonObject(fixed.raw + ("state" to fixed.state.updated("events",
+            JsonArray(listOf(edited.principal, group.fee))))))
+        assertTrue(!intent.isSatisfiedBy(partial))
+        assertTrue(runCatching { intent.asMutation().apply(partial) }.isFailure)
+        val stale = result.copy(raw = JsonObject(result.raw + ("state" to result.state.updated("events",
+            JsonArray(listOf(group.principal, group.fee.updated("note", JsonPrimitive("Web edit"))))))))
+        assertTrue(!intent.isSatisfiedBy(stale))
+        assertTrue(runCatching { intent.asMutation().apply(stale) }.isFailure)
+        for (bad in listOf(correction.copy(feeAmount = 0.0), correction.copy(feeAmount = 3.201),
+            correction.copy(principalFields = correction.principalFields.copy(amount = 45.201)),
+            correction.copy(principalFields = correction.principalFields.copy(toAccountId = "acc-cash")),
+            correction.copy(principalFields = correction.principalFields.copy(fromAccountId = "missing")),
+        )) assertTrue(runCatching { mutation.copy(linkedFeeCorrection = bad).apply(result) }.isFailure)
+        val unknownFee = group.fee.updated("externalLink", JsonPrimitive("unknown"))
+        val unknownGroup = CanonicalLinkedFeeGroup(group.principal, unknownFee)
+        assertEquals(null, unknownGroup.financialCorrectionFields())
+        assertTrue(runCatching { mutation.copy(expectedLinkedFee = null).apply(result) }.isFailure)
+        val second = PendingCanonicalMutationIntent.fromMutation(mutation.copy(expectedLinkedFee = edited,
+            date = "2026-09-04", linkedFeeCorrection = correction.copy(feeAmount = 4.0)), "second")
+        assertEquals(listOf(intent, second), compactPendingMutationIntents(listOf(intent), second))
+    }
+
+    @Test
+    fun linkedFinancialPaymentCorrectionExcludesOldPrincipalButNotFeeFromDatedDebt() {
+        val purchased = appendOrdinary(document, "purchase", "card_purchase", 50.0, card = "card-credit")
+        val result = createCanonicalTransactionEntryMutation(purchased,
+            CanonicalTransactionEntryDraft(kind = "card_payment", date = "2026-09-02", amount = 20.0,
+                fromAccountId = "acc-main", cardId = "card-credit", linkedFee = CanonicalLinkedFeeDraft(1.25, "Άλλο")),
+            "payment", now).apply(purchased)
+        val group = requireNotNull(result.linkedFeeGroup("payment"))
+        val original = requireNotNull(group.financialCorrectionFields())
+        val correction = original.copy(principalFields = original.principalFields.copy(amount = 49.0), feeAmount = 2.50)
+        val mutation = EditCanonicalActivity("payment", group.principal.string("note").orEmpty(), "",
+            "2026-09-03T10:00:00Z", expectedLinkedFee = group, linkedFeeCorrection = correction)
+        val fixed = mutation.apply(result)
+        assertEquals(1.0, fixed.creditDebtForCardAt("card-credit", "2026-09-02"), 0.001)
+        assertEquals(52.50, fixed.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(948.50, fixed.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        val intent = PendingCanonicalMutationIntent.fromMutation(mutation, "payment-edit")
+        assertTrue(intent.isSatisfiedBy(fixed))
+        assertEquals(fixed.raw, intent.asMutation().apply(fixed).raw)
+        assertTrue(runCatching { mutation.copy(linkedFeeCorrection = correction.copy(
+            principalFields = correction.principalFields.copy(amount = 50.01))).apply(result) }.isFailure)
+        assertTrue(runCatching { mutation.copy(linkedFeeCorrection = correction.copy(
+            principalFields = correction.principalFields.copy(fromAccountId = "acc-cash"))).apply(result) }.isFailure)
+        assertTrue(runCatching { mutation.copy(date = "2026-09-01").apply(result) }.isFailure)
+    }
+
+    @Test
+    fun linkedFinancialCorrectionRetainsExplicitStatementAllocation() {
+        val configured = document.copy(raw = JsonObject(document.raw + ("state" to
+            document.state.updated("cards", JsonArray(document.state.array("cards").map { row ->
+                if ((row as? JsonObject)?.string("id") == "card-credit") JsonObject(row.jsonObject + mapOf(
+                    "statementClosingDay" to JsonPrimitive(25), "statementDueDay" to JsonPrimitive(5),
+                    "statementBoundaryRule" to JsonPrimitive("next-cycle"))) else row
+            })))))
+        val purchased = appendOrdinary(configured, "purchase", "card_purchase", 100.0, card = "card-credit")
+        val statementId = canonicalCreditStatementId("card-credit", LocalDate.parse("2026-09-25"))
+        // A later purchase supplies additional card debt, not additional debt to the selected statement.
+        val nextCycle = appendOrdinary(purchased, "purchase-next", "card_purchase", 50.0, card = "card-credit",
+            date = "2026-10-02")
+        val paid = createCanonicalTransactionEntryMutation(nextCycle,
+            CanonicalTransactionEntryDraft(kind = "card_payment", date = "2026-10-02", amount = 20.0,
+                fromAccountId = "acc-main", cardId = "card-credit", statementId = statementId,
+                linkedFee = CanonicalLinkedFeeDraft(1.25, "Άλλο")), "payment", now).apply(nextCycle)
+        val group = requireNotNull(paid.linkedFeeGroup("payment"))
+        val original = requireNotNull(group.financialCorrectionFields())
+        val correction = original.copy(principalFields = original.principalFields.copy(amount = 90.0), feeAmount = 2.0)
+        val mutation = EditCanonicalActivity("payment", group.principal.string("note").orEmpty(), "",
+            "2026-10-03T10:00:00Z", expectedLinkedFee = group, linkedFeeCorrection = correction)
+        val fixed = mutation.apply(paid)
+        assertEquals(statementId, fixed.linkedFeeGroup("payment")?.principal?.string("statementId"))
+        assertEquals(paid.state.array("creditStatements"), fixed.state.array("creditStatements"))
+        assertEquals(60.0, fixed.creditDebtForCardAt("card-credit", "2026-10-02"), 0.001)
+        val intent = PendingCanonicalMutationIntent.fromMutation(mutation, "payment-statement-edit")
+        assertTrue(intent.isSatisfiedBy(fixed))
+        assertTrue(runCatching { mutation.copy(linkedFeeCorrection = correction.copy(
+            principalFields = correction.principalFields.copy(amount = 100.01))).apply(paid) }.isFailure)
+        assertTrue(runCatching { mutation.copy(linkedFeeCorrection = correction.copy(
+            principalFields = correction.principalFields.copy(cardId = "card-debit"))).apply(paid) }.isFailure)
+    }
+
+    @Test
     fun linkedFeePendingProjectionMarksBothRowsButRestoresOnlyDeletedRows() {
         val today = LocalDate.parse("2026-09-02")
         val append = PendingCanonicalMutationIntent.fromMutation(

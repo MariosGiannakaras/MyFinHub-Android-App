@@ -85,6 +85,66 @@ data class CanonicalLinkedFeeGroup(val principal: JsonObject, val fee: JsonObjec
         sameExpenseSnapshot(principal, other.principal) && sameExpenseSnapshot(fee, other.fee)
 }
 
+/** Financial edits preserve both original rows; the expense follows the principal's debit account. */
+data class CanonicalLinkedFeeCorrection(
+    val principalFields: CanonicalEventCorrectionFields,
+    val feeAmount: Double,
+) {
+    internal fun toJson() = JsonObject(mapOf(
+        "principalFields" to principalFields.toJson(), "feeAmount" to JsonPrimitive(feeAmount),
+    ))
+
+    companion object {
+        internal fun fromJson(raw: JsonObject) = CanonicalLinkedFeeCorrection(
+            CanonicalEventCorrectionFields.fromJson(requireNotNull(raw["principalFields"] as? JsonObject)),
+            requireNotNull(raw.number("feeAmount")),
+        )
+    }
+}
+
+internal fun CanonicalLinkedFeeGroup.financialCorrectionFields(): CanonicalLinkedFeeCorrection? = runCatching {
+    validate()
+    require(fee.keys.all { it in setOf("id", "kind", "date", "amount", "note", "category",
+        "subcategory", "accountId", "legs", "savingAmount", "receivableDelta", "creditDelta",
+        "feeForEventId", "source", "createdAt", "updatedAt") })
+    require(listOf("savingAmount", "receivableDelta", "creditDelta").all { fee[it] == null || fee.number(it) == 0.0 })
+    val fields = requireNotNull(canonicalEventCorrectionFields(principal))
+    CanonicalLinkedFeeCorrection(fields, requireNotNull(fee.number("amount")))
+}.getOrNull()
+
+internal fun CanonicalFinanceDocument.correctedLinkedFeeFinancials(
+    original: CanonicalLinkedFeeGroup, metadata: CanonicalLinkedFeeGroup,
+    correction: CanonicalLinkedFeeCorrection, nowIso: String,
+): CanonicalLinkedFeeGroup {
+    requireNotNull(original.financialCorrectionFields()) { "Η συνδεδεμένη κίνηση δεν υποστηρίζει οικονομική διόρθωση." }
+    val principalCents = exactPositivePurchaseCents(correction.principalFields.amount)
+    val feeCents = exactPositivePurchaseCents(correction.feeAmount)
+    require(principalCents <= MAX_SAFE_CANONICAL_CENTS - feeCents) { "Η συνολική χρέωση είναι εκτός ορίου." }
+    val originalStatement = original.principal.string("statementId")
+    if (originalStatement != null) {
+        require(canonicalStatementSourceIdCounts()[originalStatement] == 1 &&
+            state.array("creditStatements").filterIsInstance<JsonObject>()
+                .singleOrNull { it.string("id") == originalStatement }?.string("cardId") ==
+                original.principal.string("cardId")) { "Μη έγκυρη συνδεδεμένη δήλωση." }
+    }
+    // Same construction/validation as an ordinary correction: exclude the old
+    // principal from dated card debt, preserve identity and explicit statement.
+    val prepared = correctedOrdinaryEvent(
+        CanonicalEventCorrection(original.principal, correction.principalFields), metadata.principal, nowIso,
+    )
+    require(prepared.statements == state.array("creditStatements"))
+    val principal = prepared.event
+    val from = requireNotNull(principal.string("fromAccountId"))
+    require(from != CREDIT_ACCOUNT_ID && canonicalAccounts().singleOrNull { it.id == from }?.kind
+        ?.let { it != "credit" } == true) { "Ο λογαριασμός προέλευσης δεν είναι διαθέσιμος." }
+    val amount = centsToMoney(feeCents)
+    val fee = metadata.fee.updated("accountId", JsonPrimitive(from))
+        .updated("amount", JsonPrimitive(amount))
+        .updated("legs", JsonArray(listOf(feeLeg(from, -amount))))
+    return CanonicalLinkedFeeGroup(principal, fee.updated("updatedAt", JsonPrimitive(nowIso)))
+        .also { it.validate() }
+}
+
 private fun CanonicalFinanceDocument.eventRows() = state.array("events").filterIsInstance<JsonObject>()
 
 /** null is ordinary history; malformed linked groups fail closed at the mutation boundary. */

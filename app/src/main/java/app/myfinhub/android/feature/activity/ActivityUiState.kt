@@ -4,6 +4,7 @@ import java.text.Collator
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrection
 import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
+import app.myfinhub.android.core.data.CanonicalLinkedFeeCorrection
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
@@ -685,6 +686,7 @@ sealed interface ActivityAction {
         val expenseCorrection: CanonicalExpenseCorrection? = null,
         val expectedLinkedFee: CanonicalLinkedFeeGroup? = null,
         val eventCorrection: CanonicalEventCorrection? = null,
+        val linkedFeeCorrection: CanonicalLinkedFeeCorrection? = null,
     ) : ActivityAction
     data class Delete(val id: String, val expectedLinkedFee: CanonicalLinkedFeeGroup? = null) : ActivityAction
 }

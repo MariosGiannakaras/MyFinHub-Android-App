@@ -654,6 +654,16 @@ internal fun MyFinHubAppContent(
                                 date = date, subcategory = subcategory, expectedLinkedFee = group,
                             ))
                         },
+                        onSaveLinkedFeeFinancial = { date, note, category, subcategory, group, correction ->
+                            if (activityState.canMutateCurrentActivity(
+                                    route.eventId, activityMutationBlocked || activityMutationInFlight,
+                                )
+                            ) onActivityAction(ActivityAction.SaveEdit(
+                                id = route.eventId, note = note, category = category,
+                                date = date, subcategory = subcategory, expectedLinkedFee = group,
+                                linkedFeeCorrection = correction,
+                            ))
+                        },
                     )
                 }
                 entry<AppRoute.CategoryActivity> { route ->

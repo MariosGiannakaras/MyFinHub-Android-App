@@ -239,6 +239,7 @@ data class PendingCanonicalMutationIntent(
             },
             expectedLinkedFee = payload["expectedLinkedFee"]?.let { CanonicalLinkedFeeGroup.fromJson(it as JsonObject) },
             eventCorrection = payload["eventCorrection"]?.let { CanonicalEventCorrection.fromJson(it as JsonObject) },
+            linkedFeeCorrection = payload["linkedFeeCorrection"]?.let { CanonicalLinkedFeeCorrection.fromJson(it as JsonObject) },
         )
         PendingMutationKind.DELETE_ACTIVITY -> DeleteCanonicalActivity(
             transactionId = payload.string("transactionId").orEmpty(),
@@ -588,7 +589,7 @@ data class PendingCanonicalMutationIntent(
                 (it as? JsonObject)?.string("id") == eventId
             }
         }
-        PendingMutationKind.EDIT_ACTIVITY -> if ("expectedLinkedFee" in payload) {
+        PendingMutationKind.EDIT_ACTIVITY -> if ("expectedLinkedFee" in payload || "linkedFeeCorrection" in payload) {
             runCatching { (asMutation() as EditCanonicalActivity).linkedFeeEditSatisfiedBy(document) }.getOrDefault(false)
         } else if ("eventCorrection" in payload) {
             runCatching { (asMutation() as EditCanonicalActivity).eventCorrectionSatisfiedBy(document) }
@@ -892,6 +893,7 @@ data class PendingCanonicalMutationIntent(
                     mutation.legacyToAccountId?.let { put("legacyToAccountId", JsonPrimitive(it)) }
                     mutation.expenseCorrection?.let { put("expenseCorrection", it.toJson()) }
                     mutation.eventCorrection?.let { put("eventCorrection",it.toJson()) }
+                    mutation.linkedFeeCorrection?.let { put("linkedFeeCorrection", it.toJson()) }
                     mutation.expectedLinkedFee?.let { put("expectedLinkedFee", it.toJson()) }
                 }),
                 syncState = syncState,
