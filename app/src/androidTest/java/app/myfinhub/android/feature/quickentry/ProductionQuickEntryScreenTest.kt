@@ -6,6 +6,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
@@ -402,15 +404,33 @@ class ProductionQuickEntryScreenTest {
         composeRule.setContent { MyFinHubTheme {
             ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
         } }
-        composeRule.onNodeWithTag("quick_entry_linked_fee").performScrollTo().performClick()
+        // The editor autofocus opens the emulator IME and moves scroll bounds.
+        // Exercise the real TextButton action without a coordinate-dependent tap
+        // during IME resize, then verify the state and rendered form before input.
+        composeRule.onNodeWithTag("quick_entry_linked_fee").performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        composeRule.runOnIdle {
+            assertTrue(state.feeEnabled)
+            assertEquals("", state.feeAmountText)
+            assertEquals("", state.feeCategory)
+        }
+        composeRule.onNodeWithText("Αφαίρεση προμήθειας").assertExists()
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
-        composeRule.onNodeWithTag("quick_entry_fee_amount").performScrollTo().performTextReplacement("2,351")
-        composeRule.runOnIdle { state = reduceQuickEntry(state, QuickEntryAction.FeeCategoryChanged("Τρόφιμα")) }
+        val feeAmount = composeRule.onNodeWithTag("quick_entry_fee_amount")
+        feeAmount.performScrollTo().performTextReplacement("2,35")
+        composeRule.runOnIdle { assertEquals("2,35", state.feeAmountText) }
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
-        composeRule.onNodeWithTag("quick_entry_fee_amount").performTextReplacement("2,35")
+        feeAmount.performScrollTo().performTextReplacement("2,351")
+        composeRule.runOnIdle {
+            assertEquals("2,351", state.feeAmountText)
+            state = reduceQuickEntry(state, QuickEntryAction.FeeCategoryChanged("Τρόφιμα"))
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        feeAmount.performScrollTo().performTextReplacement("2,35")
         composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
         composeRule.runOnIdle {
             assertEquals("15,00", state.amountText)
+            assertEquals("Τρόφιμα", state.canonicalLinkedFeeDraft()!!.category)
             assertEquals(2.35, state.canonicalLinkedFeeDraft()!!.amount, 0.001)
         }
     }

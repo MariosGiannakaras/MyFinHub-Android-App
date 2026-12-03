@@ -617,6 +617,7 @@ val activityItems = buildActivityItems(
                 totalInstallments = loan.totalInstallments,
                 firstExpectedDate = loan.firstExpectedDate,
                 expenseCategory = loan.expenseCategory,
+                expenseSubcategory = loan.expenseSubcategory,
             )
         },
         loanPaymentsById = document.canonicalLoanPaymentHistory(asOf)

@@ -26,7 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
 import app.myfinhub.android.core.data.moneyToCents
+import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import app.myfinhub.android.core.data.centsToMoney
 import app.myfinhub.android.feature.utilities.amountVisibilityText
 import app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference
@@ -34,6 +38,7 @@ import kotlin.math.abs
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import java.math.BigDecimal
 import kotlin.math.min
 
 private fun loanMoneyLabel(amount: Double): String = safeHistoricalMoneyLabel(amount)
@@ -42,7 +47,7 @@ private fun loanMoneyLabel(amount: Double): String = safeHistoricalMoneyLabel(am
 private fun exactLoanPreviewCents(amount: Double): Long? {
     if (!amount.isFinite() || amount <= 0.0) return null
     val cents = runCatching { moneyToCents(amount) }.getOrNull() ?: return null
-    if (cents <= 0L || cents > 9_007_199_254_740_991L ||
+    if (cents <= 0L || cents > MAX_SAFE_CANONICAL_CENTS ||
         abs(amount * 100.0 - cents.toDouble()) > 1e-6) return null
     return cents
 }
@@ -83,28 +88,35 @@ fun canonicalLoanPaymentPreview(
     if (runCatching { LocalDate.parse(date) }.isFailure) return null
     val usable = eligibleCanonicalLoanPayers(accounts)
     if (usable.count { it.id == source } != 1) return null
+    val amountCents = amountText.toCurrencyCentsOrNull()
+        ?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS && it <= outstandingCents } ?: return null
+    val exactAmount = centsToMoney(amountCents)
     if (loan.isSelfLoan) {
         val target = usable.singleOrNull { it.id == savings &&
             (it.canonicalKind == "savings" ||
                 (it.canonicalKind == "bank" && it.bankAccountCategory == "savings")) }
             ?: return null
         if (target.id == source) return null
-        val amount = amountText.replace(',', '.').toDoubleOrNull() ?: return null
-        val amountCents = exactLoanPreviewCents(amount) ?: return null
-        if (amountCents > outstandingCents) return null
-        val exactAmount = centsToMoney(amountCents)
         return CanonicalLoanPaymentPreview(date, source, 1, exactAmount, target.id, exactAmount)
     }
     val count = countText.toIntOrNull() ?: return null
     if (count !in 1..loan.remainingInstallments) return null
-    val nominalCents = exactLoanPreviewCents(loan.monthlyPayment) ?: return null
-    val sum = runCatching { Math.multiplyExact(nominalCents, count.toLong()) }.getOrNull()
-        ?: return null
-    val cents = min(outstandingCents, sum)
-    if (cents <= 0L) return null
-    return CanonicalLoanPaymentPreview(date, source, count, null, null,
-        centsToMoney(cents))
+    return CanonicalLoanPaymentPreview(date, source, count, exactAmount, null, exactAmount)
 }
+
+/** The contractual amount is a prefill only; a real positive payment may differ. */
+internal fun suggestedLoanPaymentCents(loan: LoanItem, countText: String): Long? {
+    val outstanding = exactLoanPreviewCents(loan.remaining) ?: return null
+    val count = if (loan.isSelfLoan) 1 else countText.toIntOrNull()
+        ?.takeIf { it in 1..loan.remainingInstallments } ?: return null
+    val nominal = exactLoanPreviewCents(loan.monthlyPayment) ?: return null
+    val total = runCatching { Math.multiplyExact(nominal, count.toLong()) }.getOrNull()
+        ?: return null
+    return min(outstanding, total).takeIf { it > 0L }
+}
+
+private fun loanSuggestionText(loan: LoanItem, count: String): String =
+    suggestedLoanPaymentCents(loan, count)?.let { BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty()
 
 /** Explicit review/confirm before any loan-payment mutation is created. */
 @Composable
@@ -115,20 +127,15 @@ fun CanonicalLoanPaymentDialog(
     onConfirm: (String, String, Int, Double?, String?) -> Unit,
     amountsVisible: Boolean? = null,
     mutationBlocked: Boolean = false,
+    initialDate: String = LocalDate.now().toString(),
 ) {
     val revealAmounts = amountsVisible ?: rememberAmountVisibilityPreference()
     val usable = remember(accounts) { eligibleCanonicalLoanPayers(accounts) }
     val savings = usable.filter { it.canonicalKind == "savings" ||
         (it.canonicalKind == "bank" && it.bankAccountCategory == "savings") }
-    var date by rememberSaveable(loan.id) { mutableStateOf(LocalDate.now().toString()) }
+    var date by rememberSaveable(loan.id) { mutableStateOf(initialDate) }
     var count by rememberSaveable(loan.id) { mutableStateOf("1") }
-    var amount by rememberSaveable(loan.id) {
-        // An invalid imported loan must not prefill a plausible repayment
-        // from NaN/Infinity, even though the guarded confirm remains disabled.
-        mutableStateOf(min(loan.remaining, loan.monthlyPayment).let { candidate ->
-            if (exactLoanPreviewCents(candidate) == null) "" else candidate.toString()
-        })
-    }
+    var amount by rememberSaveable(loan.id) { mutableStateOf(loanSuggestionText(loan, "1")) }
     var source by rememberSaveable(loan.id) {
         // Respect a valid explicitly configured payer only; never silently
         // redirect an orphaned or missing default to the first other account.
@@ -160,22 +167,40 @@ fun CanonicalLoanPaymentDialog(
                     modifier = Modifier.fillMaxWidth().testTag("loan_payment_date"),
                     singleLine = true,
                 )
-                if (loan.isSelfLoan) {
+                if (!loan.isSelfLoan) {
                     OutlinedTextField(
-                        value = amount, onValueChange = { amount = it },
-                        label = { Text("Ποσό επιστροφής") },
-                        modifier = Modifier.fillMaxWidth().testTag("loan_payment_amount"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = count, onValueChange = { count = it },
+                        value = count, onValueChange = { next ->
+                            count = next
+                            if (next.toIntOrNull()?.let { it in 1..loan.remainingInstallments } == true) {
+                                amount = loanSuggestionText(loan, next)
+                            }
+                        },
                         label = { Text("Πλήθος δόσεων (έως ${loan.remainingInstallments})") },
                         modifier = Modifier.fillMaxWidth().testTag("loan_payment_count"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                     )
+                    suggestedLoanPaymentCents(loan, count)?.let { cents ->
+                        Text("Προτεινόμενο ποσό: " + amountVisibilityText(
+                            loanMoneyLabel(centsToMoney(cents)), revealAmounts),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("loan_payment_suggestion"))
+                    }
+                }
+                OutlinedTextField(
+                    value = amount, onValueChange = { amount = it },
+                    label = { Text(if (loan.isSelfLoan) "Ποσό επιστροφής" else "Πραγματικό ποσό πληρωμής") },
+                    modifier = Modifier.fillMaxWidth().testTag("loan_payment_amount"),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = if (revealAmounts) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                )
+                if (!loan.isSelfLoan && !loan.liabilityRepayment) {
+                    val purpose = loan.expenseCategory.trim().ifBlank { "Άλλο" }
+                    val sub = loan.expenseSubcategory.trim()
+                    Text("Κατηγορία: " + if (sub.isBlank()) purpose else "$purpose / $sub",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("loan_payment_purpose"))
                 }
                 Text("Λογαριασμός πληρωμής", style = MaterialTheme.typography.labelLarge)
                 if (usable.none { it.id == source }) {

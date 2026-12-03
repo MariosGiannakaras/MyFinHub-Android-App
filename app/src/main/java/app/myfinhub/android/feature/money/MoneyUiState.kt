@@ -133,6 +133,7 @@ data class LoanItem(
     val totalInstallments: Int = 0,
     val firstExpectedDate: String = "",
     val expenseCategory: String = "",
+    val expenseSubcategory: String = "",
 )
 
 data class LendingItem(

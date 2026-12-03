@@ -37,7 +37,7 @@ class WebDuplicateLoanMutationSafetyTest {
         assertEquals(1,doc.canonicalLoanInstallmentPaymentPlan("safe",1,"2026-10-17")!!.count)
         assertThrows(IllegalArgumentException::class.java) {
             createCanonicalLoanPaymentMutation(doc,"duplicate","2026-10-17",
-                "salary","unsafe",now)
+                "salary","unsafe",now,actualAmount=100.0)
         }
         assertThrows(IllegalArgumentException::class.java) {
             createCanonicalTransactionEntryMutation(doc,CanonicalTransactionEntryDraft(
@@ -52,7 +52,7 @@ class WebDuplicateLoanMutationSafetyTest {
         assertEquals(2,doc.canonicalLoanBalanceRows().count { it.id=="help" })
         assertThrows(IllegalArgumentException::class.java) {
             createCanonicalLoanPaymentMutation(doc,"help","2026-10-17","salary",
-                "duplicate-help",now,selfLoanAmount=10.0,savingsAccountId="savings")
+                "duplicate-help",now,actualAmount=10.0,savingsAccountId="savings")
         }
         assertThrows(IllegalArgumentException::class.java) {
             createCanonicalTransactionEntryMutation(doc,CanonicalTransactionEntryDraft(
@@ -65,7 +65,7 @@ class WebDuplicateLoanMutationSafetyTest {
 
     @Test fun uniquelyIdentifiedLoanPaymentStillPostsNormallyWithoutDoubleCounting() {
         val action=createCanonicalLoanPaymentMutation(doc,"safe","2026-10-17",
-            "salary","safe-event",now)
+            "salary","safe-event",now,actualAmount=50.0)
         val paid=action.apply(doc)
         assertEquals(0.0,paid.canonicalLoanBalanceRows("2026-10-17")
             .first { it.id=="safe" }.remaining,0.001)

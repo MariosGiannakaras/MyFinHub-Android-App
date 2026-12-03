@@ -967,7 +967,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     /** User-confirmed loan payment uses the existing strict canonical mutation and offline replay. */
     fun recordLoanPayment(
         loanId: String, accountId: String, date: String, installments: Int,
-        selfLoanAmount: Double?, savingsAccountId: String?,
+        actualAmount: Double?, savingsAccountId: String?,
     ) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
@@ -978,7 +978,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 eventId = "evt-android-${UUID.randomUUID()}",
                 nowIso = Instant.now().toString(),
                 requestedInstallments = installments,
-                selfLoanAmount = selfLoanAmount,
+                actualAmount = actualAmount,
                 savingsAccountId = savingsAccountId,
             )
         }.getOrElse {

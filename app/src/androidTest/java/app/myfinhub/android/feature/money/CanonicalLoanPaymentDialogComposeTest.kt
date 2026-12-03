@@ -4,6 +4,7 @@ import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -73,7 +74,7 @@ class CanonicalLoanPaymentDialogComposeTest {
                 amountsVisible=false)
         } }
         rule.onNodeWithTag("loan_payment_remaining").assertIsDisplayed()
-        rule.onNodeWithTag("loan_payment_review_amount").assertIsDisplayed()
+        rule.onNodeWithTag("loan_payment_review_amount").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("180,00",substring=true).assertDoesNotExist()
         rule.onNodeWithText("100,00",substring=true).assertDoesNotExist()
         rule.runOnIdle { assertEquals(0,posts) }
@@ -89,8 +90,35 @@ class CanonicalLoanPaymentDialogComposeTest {
                 amountsVisible=true)
         } }
         rule.onNodeWithText("180,00",substring=true).assertIsDisplayed()
-        rule.onNodeWithText("100,00",substring=true).assertIsDisplayed()
+        rule.onNodeWithTag("loan_payment_review_amount").performScrollTo().assertTextContains("100,00",substring=true)
         rule.runOnIdle { assertEquals(0,posts) }
+    }
+
+    @Test fun actualAmountIsIndependentOfSuggestedCountAndStrictlyValidatedBeforeConfirm() {
+        val loan=LoanItem("loan","Laptop","",180.0,100.0,"",300.0,
+            remainingInstallments=2,totalInstallments=3,defaultAccountId="salary",
+            expenseCategory="Τεχνολογία",expenseSubcategory="Υπολογιστές")
+        val payments=mutableListOf<Pair<Int,Double?>>()
+        rule.setContent { MyFinHubTheme {
+            CanonicalLoanPaymentDialog(loan,accounts,onDismiss={},
+                onConfirm={ _,_,count,amount,_ -> payments+=count to amount },amountsVisible=true)
+        } }
+        rule.onNodeWithTag("loan_payment_count").performTextReplacement("2")
+        rule.onNodeWithTag("loan_payment_suggestion").performScrollTo()
+            .assertTextContains("180,00",substring=true)
+        val amount = rule.onNodeWithTag("loan_payment_amount")
+        for (invalid in listOf("0","180.01","12.345","1e2")) {
+            amount.performScrollTo().performTextReplacement(invalid)
+            rule.onNodeWithTag("loan_payment_confirm").assertIsNotEnabled()
+        }
+        amount.performScrollTo().performTextReplacement("123,45")
+        rule.onNodeWithTag("loan_payment_purpose").performScrollTo()
+            .assertTextContains("Τεχνολογία / Υπολογιστές",substring=true)
+        rule.onNodeWithTag("loan_payment_review_amount").performScrollTo()
+            .assertTextContains("123,45",substring=true)
+        rule.runOnIdle { assertEquals(0,payments.size) }
+        rule.onNodeWithTag("loan_payment_confirm").assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(listOf(2 to 123.45),payments) }
     }
 
     @Test fun blockedMoneyWritesLeaveAllLoanPaymentButtonsDisabled() {
@@ -204,6 +232,7 @@ class CanonicalLoanPaymentDialogComposeTest {
         rule.onNodeWithTag("loan_record_payment_loan").performClick()
         rule.onNodeWithTag("loan_payment_date").performTextReplacement("2026-10-15")
         rule.onNodeWithTag("loan_payment_count").performTextReplacement("2")
+        rule.onNodeWithTag("loan_payment_amount").performScrollTo().performTextReplacement("147.25")
         rule.runOnIdle { unlocked.value = false }
         rule.onNodeWithTag("loan_payment_confirm").assertDoesNotExist()
         rule.runOnIdle { blocked.value = true; unlocked.value = true }
@@ -214,6 +243,7 @@ class CanonicalLoanPaymentDialogComposeTest {
             assertEquals(1, calls.size)
             assertEquals("2026-10-15", calls.single()[2])
             assertEquals(2, calls.single()[3])
+            assertEquals(147.25, calls.single()[4])
         }
     }
 

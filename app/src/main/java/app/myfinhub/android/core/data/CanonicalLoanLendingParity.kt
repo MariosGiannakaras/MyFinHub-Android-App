@@ -28,6 +28,7 @@ data class CanonicalLoanBalanceRow(
     val totalInstallments: Int = 0,
     val firstExpectedDate: String = "",
     val expenseCategory: String = "",
+    val expenseSubcategory: String = "",
 )
 
 internal fun JsonObject.isOwnLoan(): Boolean =
@@ -103,6 +104,7 @@ fun CanonicalFinanceDocument.canonicalLoanBalanceRows(asOf: String? = null): Lis
             totalInstallments = installments,
             firstExpectedDate = loan.string("firstExpectedDate").orEmpty(),
             expenseCategory = loan.string("expenseCategory").orEmpty(),
+            expenseSubcategory = loan.string("expenseSubcategory").orEmpty(),
         )
     }
 }

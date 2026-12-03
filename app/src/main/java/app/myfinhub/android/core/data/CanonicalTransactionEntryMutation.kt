@@ -105,10 +105,10 @@ fun createCanonicalTransactionEntryMutation(
             "Το δάνειο έχει μη μοναδικό ιστορικό αναγνωριστικό. Δεν επιτρέπεται νέα πληρωμή."
         }
         val debt = matching.single().remaining
-        require(debt > 0.005) { "Το δάνειο δεν έχει υπόλοιπο προς πληρωμή." }
+        require(debt.isFinite() && debt > 0.005) { "Το δάνειο δεν έχει υπόλοιπο προς πληρωμή." }
         val amount = draft.amount ?: throw IllegalArgumentException("Συμπλήρωσε ποσό δόσης.")
-        val cents = moneyToCents(amount)
-        require(cents > 0 && centsToMoney(cents) <= debt + 0.005) {
+        val cents = exactPositivePurchaseCents(amount)
+        require(centsToMoney(cents) - debt <= 1e-8) {
             "Η πληρωμή υπερβαίνει το υπόλοιπο του δανείου."
         }
         if (self) {
@@ -124,8 +124,8 @@ fun createCanonicalTransactionEntryMutation(
             require(count != null && count > 0) { "Επίλεξε έγκυρο πλήθος δόσεων." }
             val plan = document.canonicalLoanInstallmentPaymentPlan(draft.loanId!!, count, draft.date)
                 ?: throw IllegalArgumentException("Δεν υπάρχουν διαθέσιμες δόσεις.")
-            require(count == plan.count && cents == moneyToCents(plan.amount)) {
-                "Το ποσό πρέπει να ισούται με τις επιλεγμένες δόσεις."
+            require(count == plan.count) {
+                "Το πλήθος υπερβαίνει τις διαθέσιμες δόσεις."
             }
         }
     }
@@ -379,8 +379,13 @@ fun createCanonicalTransactionEntryMutation(
         put("kind", JsonPrimitive(draft.kind))
         put("amount", JsonPrimitive(normalizedAmount))
         put("note", JsonPrimitive(draft.note.trim()))
-        draft.category?.trim()?.takeIf(String::isNotBlank)?.let { put("category", JsonPrimitive(it)) }
-        draft.subcategory?.trim()?.takeIf(String::isNotBlank)?.let { put("subcategory", JsonPrimitive(it)) }
+        if (loan != null && draft.kind == "expense") {
+            put("category", JsonPrimitive(loan.installmentExpenseCategory()))
+            loan.installmentExpenseSubcategory()?.let { put("subcategory", JsonPrimitive(it)) }
+        } else {
+            draft.category?.trim()?.takeIf(String::isNotBlank)?.let { put("category", JsonPrimitive(it)) }
+            draft.subcategory?.trim()?.takeIf(String::isNotBlank)?.let { put("subcategory", JsonPrimitive(it)) }
+        }
         normalizedAccountId?.let { put("accountId", JsonPrimitive(it)) }
         normalizedFromId?.let { put("fromAccountId", JsonPrimitive(it)) }
         normalizedToId?.let { put("toAccountId", JsonPrimitive(it)) }
@@ -406,7 +411,7 @@ fun createCanonicalTransactionEntryMutation(
 
     // Apply Web rules once, when the caller builds a new stable event intent, never
     // during server replay or while projecting previously committed history.
-    val ruled = document.applyCanonicalTransactionRules(event)
+    val ruled = if (loan != null) event else document.applyCanonicalTransactionRules(event)
     val finalEvent = if (ruled.string("note").isNullOrBlank()) {
         JsonObject(ruled + ("note" to JsonPrimitive(defaultTransactionNote(draft.kind))))
     } else ruled
