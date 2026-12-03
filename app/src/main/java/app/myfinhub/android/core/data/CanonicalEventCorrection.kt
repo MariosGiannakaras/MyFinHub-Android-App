@@ -14,6 +14,7 @@ data class CanonicalEventCorrectionFields(
     val cardId: String? = null,
     val person: String? = null,
     val expectedReturnDate: String? = null,
+    val parts: List<CanonicalTransactionSplitDraft> = emptyList(),
 ) {
     internal fun toJson() = JsonObject(buildMap {
         put("amount", JsonPrimitive(amount))
@@ -23,12 +24,16 @@ data class CanonicalEventCorrectionFields(
         cardId?.let { put("cardId", JsonPrimitive(it)) }
         person?.let { put("person", JsonPrimitive(it)) }
         expectedReturnDate?.let { put("expectedReturnDate", JsonPrimitive(it)) }
+        if (parts.isNotEmpty()) put("parts", canonicalSplitCorrectionRows(parts))
     })
 
     companion object {
         internal fun fromJson(raw: JsonObject) = CanonicalEventCorrectionFields(
             requireNotNull(raw.number("amount")), raw.string("accountId"), raw.string("fromAccountId"),
             raw.string("toAccountId"), raw.string("cardId"), raw.string("person"), raw.string("expectedReturnDate"),
+            raw["parts"]?.let { rows ->
+                (rows as JsonArray).map { splitCorrectionPart(it as JsonObject) }
+            }.orEmpty(),
         )
     }
 }
@@ -43,7 +48,7 @@ data class CanonicalEventCorrection(val expected: JsonObject, val fields: Canoni
     }
 }
 
-internal val ordinaryEventAccountKinds = setOf("income", "refund", "lending", "repayment")
+internal val ordinaryEventAccountKinds = setOf("income", "refund", "lending", "repayment", "split")
 internal val ordinaryEventTransferKinds = setOf("transfer", "withdrawal", "saving_cash_offset")
 internal val ordinaryEventCardKinds = setOf("card_purchase", "card_payment")
 private val commonKeys = setOf("id","kind","date","amount","note","category","subcategory","legs",
@@ -65,6 +70,7 @@ internal fun canonicalEventCorrectionFields(raw: JsonObject): CanonicalEventCorr
     fun card(id: String?): String = requireNotNull(id).also { require(it.isNotBlank() && it == it.trim()) }
     val keys = when (kind) {
         "income", "refund" -> setOf("accountId")
+        "split" -> setOf("accountId", "parts")
         "lending" -> setOf("accountId","person","expectedReturnDate")
         "repayment" -> setOf("accountId","person")
         "transfer", "withdrawal" -> setOf("fromAccountId","toAccountId")
@@ -74,6 +80,10 @@ internal fun canonicalEventCorrectionFields(raw: JsonObject): CanonicalEventCorr
         else -> error("Unsupported correction kind")
     }
     require(raw.keys.all { it in commonKeys || it in keys })
+    if (kind == "split") {
+        require(canonicalSplitCorrectionTotal(fields.parts) == exactPositivePurchaseCents(amount))
+        require(sameExpenseSnapshot(requireNotNull(raw["parts"]), canonicalSplitCorrectionRows(fields.parts)))
+    } else require(fields.parts.isEmpty())
     if (kind == "saving_cash_offset") require(raw.string("savingSource") == null ||
         raw.string("savingSource") in setOf("pay_and_save","manual_transfer","cash_offset"))
     if (kind in setOf("lending","repayment")) require(fields.person?.let { it.isNotBlank() && it == it.trim() } == true)
@@ -81,7 +91,7 @@ internal fun canonicalEventCorrectionFields(raw: JsonObject): CanonicalEventCorr
     if (kind in ordinaryEventCardKinds) card(fields.cardId)
     val expectedLegs = when (kind) {
         "income","refund","repayment" -> listOf(correctionLeg(real(fields.accountId),amount))
-        "lending" -> listOf(correctionLeg(real(fields.accountId),-amount))
+        "lending","split" -> listOf(correctionLeg(real(fields.accountId),-amount))
         "transfer","withdrawal","saving_cash_offset" -> {
             val from = real(fields.fromAccountId); val to = real(fields.toAccountId)
             require(from != to)
@@ -131,6 +141,31 @@ internal fun CanonicalFinanceDocument.correctedOrdinaryEvent(
     val date = requireNotNull(metadata.string("date"))
     LocalDate.parse(date)
     val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))
+    require(kind == "split" || fields.parts.isEmpty()) { "Τα μέρη επιτρέπονται μόνο σε σύνθετη αγορά." }
+    if (kind == "split") {
+        require(fields.fromAccountId == null && fields.toAccountId == null && fields.cardId == null &&
+            fields.person == null && fields.expectedReturnDate == null)
+        require(canonicalSplitCorrectionTotal(fields.parts) == exactPositivePurchaseCents(amount)) {
+            "Το ποσό πρέπει να ισούται με το σύνολο των μερών."
+        }
+        // Unchanged historical source and parts are safe for metadata-only edits.
+        if (fields == currentFields && date == expected.string("date")) {
+            return PreparedCanonicalCreditStatementEvent(metadata.updated("updatedAt", JsonPrimitive(nowIso)),
+                state.array("creditStatements"))
+        }
+        val account = requireNotNull(fields.accountId)
+        require(account.isNotBlank() && account == account.trim() && account != CREDIT_ACCOUNT_ID &&
+            canonicalAccounts().filter { it.id == account }.singleOrNull()?.kind?.let { it != "credit" } == true) {
+            "Διάλεξε διαθέσιμο λογαριασμό πληρωμής."
+        }
+        val candidate = metadata.updated("accountId", JsonPrimitive(account))
+            .updated("amount", JsonPrimitive(amount))
+            .updated("parts", canonicalSplitCorrectionRows(fields.parts))
+            .updated("legs", JsonArray(listOf(correctionLeg(account, -amount))))
+            .updated("updatedAt", JsonPrimitive(nowIso))
+        require(canonicalEventCorrectionFields(candidate) == fields)
+        return PreparedCanonicalCreditStatementEvent(candidate, state.array("creditStatements"))
+    }
     val originalStatement = expected.string("statementId")
     require(kind != "card_payment" || originalStatement == null || fields.cardId == currentFields.cardId) {
         "Η συνδεδεμένη δήλωση δεν μπορεί να μεταφερθεί σε άλλη κάρτα."

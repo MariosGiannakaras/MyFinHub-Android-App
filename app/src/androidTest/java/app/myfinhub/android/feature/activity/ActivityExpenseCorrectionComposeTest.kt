@@ -1,6 +1,7 @@
 package app.myfinhub.android.feature.activity
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.core.data.CanonicalEventCorrection
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
@@ -164,6 +166,68 @@ class ActivityExpenseCorrectionComposeTest {
         rule.runOnIdle {
             assertEquals(0, navigations)
             current.value = transferItem.copy(eventCorrectionSnapshot = JsonObject(transfer +
+                ("updatedAt" to JsonPrimitive("2026-10-20T09:00:00Z"))))
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithText("Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
+    }
+
+    @Test fun splitCorrectionComputesExactTotalAndKeepsExistingPartIds() {
+        val snapshot = Json.parseToJsonElement("""
+            {"id":"split","kind":"split","date":"2026-10-20","note":"Αγορές",
+             "amount":15,"accountId":"cash","legs":[{"accountId":"cash","amount":-15}],
+             "parts":[{"id":"food","label":"Market","category":"Τρόφιμα","amount":10.10,"kind":"expense"},
+                      {"id":"parking","label":"Parking","category":"Μετακίνηση","amount":4.90,"kind":"expense"}],
+             "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+        """.trimIndent()).jsonObject
+        val current = mutableStateOf(ActivityItem("split", "20 Οκτ", ActivityKind.EXPENSE, "Αγορές",
+            "Αγορές", -15.0, "Μετρητά", null, rawDate = "2026-10-20", accountId = "cash",
+            canonicalKind = "split", eventCorrectionSnapshot = snapshot))
+        val writes = mutableListOf<CanonicalEventCorrection>()
+        val completion = mutableStateOf(0L)
+        var navigations = 0
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = current.value, categoryOptions = emptyList(),
+                expenseCategoryOptions = listOf(ActivityCategoryOption("Τρόφιμα"), ActivityCategoryOption("Μετακίνηση")),
+                accountOptions = eventAccounts.map { ActivityAccountOption(it.id, it.label) },
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> error("Expected split correction") },
+                onSaved = { navigations++ }, eventAccountOptions = eventAccounts,
+                expenseCorrectionCompletion = completion.value,
+                onSaveEvent = { _, _, _, _, edit -> writes += edit },
+            )
+        } }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        val first = rule.onNodeWithTag("activity_split_correction_amount_0")
+        first.performScrollTo().performTextReplacement("12,351")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        first.performTextReplacement("12,35")
+        val second = rule.onNodeWithTag("activity_split_correction_amount_1")
+        second.performScrollTo().performTextReplacement("7.65")
+        rule.onNodeWithText("Προσθήκη μέρους").performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> check(click()) }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithTag("activity_split_correction_amount_2").performScrollTo()
+            .performTextReplacement("0,30")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        rule.onNodeWithText("Αφαίρεση μέρους 3").performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> check(click()) }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, writes.size)
+            val requested = writes.single()
+            assertEquals(snapshot, requested.expected)
+            assertEquals(20.0, requested.fields.amount, 0.001)
+            assertEquals(listOf("food", "parking"), requested.fields.parts.map { it.id })
+            assertEquals(listOf(12.35, 7.65), requested.fields.parts.map { it.amount })
+            assertEquals("cash", requested.fields.accountId)
+            completion.value++
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        rule.runOnIdle {
+            assertEquals(0, navigations)
+            current.value = current.value.copy(eventCorrectionSnapshot = JsonObject(snapshot +
                 ("updatedAt" to JsonPrimitive("2026-10-20T09:00:00Z"))))
         }
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()

@@ -333,3 +333,40 @@ private fun ProductionActivityEventCorrectionFixture(darkTheme: Boolean) {
         )
     }
 }
+
+@PreviewTest
+@Preview(name = "production_activity_split_correction_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivitySplitCorrectionLightScreenshot() { ProductionActivitySplitCorrectionFixture(false) }
+
+@PreviewTest
+@Preview(name = "production_activity_split_correction_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionActivitySplitCorrectionDarkLargeFontScreenshot() { ProductionActivitySplitCorrectionFixture(true) }
+
+@Composable
+private fun ProductionActivitySplitCorrectionFixture(darkTheme: Boolean) {
+    val snapshot = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"split","kind":"split","date":"2026-10-20","note":"Αγορές",
+         "amount":20,"accountId":"bank","legs":[{"accountId":"bank","amount":-20}],
+         "parts":[{"id":"market","label":"Σούπερ μάρκετ","category":"Τρόφιμα","amount":12.35,"kind":"expense"},
+                  {"id":"parking","label":"Στάθμευση","category":"Μετακίνηση","amount":7.65,"kind":"expense"}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val item = ActivityItem("split", "20 Οκτ", ActivityKind.EXPENSE, "Αγορές", "Αγορές",
+        -20.0, "Πειραιώς", null, rawDate = "2026-10-20", accountId = "bank",
+        canonicalKind = "split", eventCorrectionSnapshot = snapshot)
+    val accounts = listOf(QuickEntryAccountOption("bank", "Πειραιώς", "bank"),
+        QuickEntryAccountOption("cash", "Μετρητά", "cash"))
+    MyFinHubTheme(darkTheme = darkTheme) {
+        ActivityEditScreen(
+            item = item, categoryOptions = emptyList(),
+            expenseCategoryOptions = listOf(ActivityCategoryOption("Τρόφιμα"),
+                ActivityCategoryOption("Μετακίνηση"), ActivityCategoryOption("Άλλο")),
+            accountOptions = accounts.map { ActivityAccountOption(it.id, it.label) },
+            mutationInFlight = false, mutationBlocked = false, onBack = {},
+            onSave = { _, _, _, _, _ -> }, onSaved = {},
+            eventAccountOptions = accounts, onSaveEvent = { _, _, _, _, _ -> },
+        )
+    }
+}

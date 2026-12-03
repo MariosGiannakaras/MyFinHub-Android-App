@@ -86,6 +86,8 @@ import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrectionFields
+import app.myfinhub.android.core.data.CanonicalTransactionSplitDraft
+import app.myfinhub.android.core.data.canonicalSplitCorrectionTotal
 import app.myfinhub.android.core.data.canonicalEventCorrectionFields
 import app.myfinhub.android.core.data.ordinaryEventAccountKinds
 import app.myfinhub.android.core.data.ordinaryEventTransferKinds
@@ -1694,7 +1696,28 @@ fun ActivityEditScreen(
     var eventPerson by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.person.orEmpty()) }
     var eventDueDate by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.expectedReturnDate.orEmpty()) }
     var requestedEventCorrection by rememberSaveable(item.id) { mutableStateOf(false) }
-    val eventCents = eventAmountText.toCurrencyCentsOrNull()?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS }
+    val originalParts = originalEventFields?.parts.orEmpty()
+    val editSplit = editEvent && eventKind == "split"
+    var splitIds by rememberSaveable(item.id) { mutableStateOf(ArrayList(originalParts.map { it.id })) }
+    var splitLabels by rememberSaveable(item.id) { mutableStateOf(ArrayList(originalParts.map { it.label })) }
+    var splitCategories by rememberSaveable(item.id) { mutableStateOf(ArrayList(originalParts.map { it.category })) }
+    var splitSubcategories by rememberSaveable(item.id) {
+        mutableStateOf(ArrayList(originalParts.map { it.subcategory.orEmpty() }))
+    }
+    var splitAmounts by rememberSaveable(item.id) {
+        mutableStateOf(ArrayList(originalParts.map { String.format(Locale.US, "%.2f", it.amount) }))
+    }
+    // A split total is derived from the exact per-part cents, never entered separately.
+    val splitDraft = if (editSplit) runCatching {
+        splitIds.mapIndexed { index, id ->
+            val cents = requireNotNull(splitAmounts[index].toCurrencyCentsOrNull()
+                ?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS })
+            CanonicalTransactionSplitDraft(id, splitLabels[index].trim(), splitCategories[index],
+                splitSubcategories[index].trim().takeIf(String::isNotBlank), centsToMoney(cents))
+        }.also { canonicalSplitCorrectionTotal(it) }
+    }.getOrNull() else null
+    val eventCents = if (editSplit) splitDraft?.let(::canonicalSplitCorrectionTotal)
+        else eventAmountText.toCurrencyCentsOrNull()?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS }
     val eventDraft = eventCents?.let { cents ->
         CanonicalEventCorrectionFields(
             amount = centsToMoney(cents),
@@ -1704,6 +1727,7 @@ fun ActivityEditScreen(
             cardId = eventCard.takeIf { eventKind in ordinaryEventCardKinds },
             person = eventPerson.trim().takeIf { eventKind in setOf("lending","repayment") },
             expectedReturnDate = eventDueDate.trim().takeIf { eventKind == "lending" && it.isNotBlank() },
+            parts = splitDraft.orEmpty(),
         )
     }
     val eventDirty = editEvent && eventDraft != originalEventFields
@@ -1824,6 +1848,7 @@ fun ActivityEditScreen(
         groupChanged -> "Η συνδεδεμένη κίνηση άλλαξε. Άνοιξε ξανά την κίνηση."
         expenseVersionChanged -> "Η αγορά άλλαξε. Άνοιξε ξανά την κίνηση."
         eventVersionChanged -> "Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση."
+        editSplit && !eventValid -> "Έλεγξε τον λογαριασμό και τουλάχιστον δύο μέρη με θετικά ακριβή ποσά."
         !eventValid -> "Έλεγξε το θετικό ακριβές ποσό, τους διαθέσιμους λογαριασμούς και τα στοιχεία κίνησης."
         needsExpenseCorrection && correctedSources == null -> "Επίλεξε διαφορετικές διαθέσιμες πηγές με θετικά ακριβή ποσά (έως μία πιστωτική)."
         !dirty -> "Δεν υπάρχουν αλλαγές για αποθήκευση."
@@ -2146,7 +2171,7 @@ fun ActivityEditScreen(
             } else if (editEvent) {
                 val fieldsEnabled = !mutationInFlight && !saveRequested && !item.pendingSync
                 ActivityReadField("Τύπος", item.typeLabel)
-                MyFinHubOutlinedField(
+                if (!editSplit) MyFinHubOutlinedField(
                     value = eventAmountText, onValueChange = { eventAmountText = it },
                     label = "Ποσό κίνησης",
                     modifier = Modifier.testTag("activity_event_correction_amount"),
@@ -2164,6 +2189,73 @@ fun ActivityEditScreen(
                 if (eventKind in ordinaryEventAccountKinds) {
                     S3ChoiceField("Λογαριασμός", eventAccount, eventSourceChoices, enabled = fieldsEnabled,
                         onSelected = { eventAccount = it })
+                }
+                if (editSplit) {
+                    Text("Μέρη αγοράς", style = MaterialTheme.typography.titleMedium)
+                    Text("Το σύνολο υπολογίζεται από τα μέρη. Η αγορά παραμένει μία κίνηση.",
+                        style = MaterialTheme.typography.bodySmall)
+                    ActivityReadField("Συνολικό ποσό", eventCents?.let { cents ->
+                        amountVisibilityText(String.format(Locale.forLanguageTag("el-GR"), "%.2f €", centsToMoney(cents)),
+                            amountsVisible || LocalInspectionMode.current)
+                    } ?: "—")
+                    val available = (expenseCategoryOptions + ActivityCategoryOption("Άλλο")).distinctBy { it.name }
+                    splitIds.forEachIndexed { index, partId ->
+                        androidx.compose.runtime.key(partId) {
+                            val original = originalParts.firstOrNull { it.id == partId }
+                            val categories = if (original != null && available.none { it.name == original.category })
+                                available + ActivityCategoryOption(original.category, listOfNotNull(original.subcategory))
+                            else available
+                            val children = categories.firstOrNull { it.name == splitCategories[index] }
+                                ?.subcategories.orEmpty()
+                            val subcategories = (children + listOfNotNull(original
+                                ?.takeIf { it.category == splitCategories[index] }?.subcategory)).distinct()
+                            Text("Μέρος ${index + 1}", style = MaterialTheme.typography.titleSmall)
+                            MyFinHubOutlinedField(
+                                value = splitLabels[index],
+                                onValueChange = { text -> splitLabels = ArrayList(splitLabels).apply { this[index] = text } },
+                                label = "Περιγραφή μέρους ${index + 1}", enabled = fieldsEnabled,
+                            )
+                            S3ChoiceField("Κατηγορία μέρους ${index + 1}", splitCategories[index],
+                                categories.map { it.name to it.name }, enabled = fieldsEnabled,
+                                onSelected = { selected ->
+                                    splitCategories = ArrayList(splitCategories).apply { this[index] = selected }
+                                    splitSubcategories = ArrayList(splitSubcategories).apply { this[index] = "" }
+                                })
+                            if (subcategories.isNotEmpty()) S3ChoiceField("Υποκατηγορία μέρους ${index + 1}",
+                                splitSubcategories[index], listOf("" to "Χωρίς υποκατηγορία") +
+                                    subcategories.map { it to it }, enabled = fieldsEnabled,
+                                onSelected = { selected ->
+                                    splitSubcategories = ArrayList(splitSubcategories).apply { this[index] = selected }
+                                })
+                            MyFinHubOutlinedField(
+                                value = splitAmounts[index],
+                                onValueChange = { text -> splitAmounts = ArrayList(splitAmounts).apply { this[index] = text } },
+                                label = "Ποσό μέρους ${index + 1}",
+                                modifier = Modifier.testTag("activity_split_correction_amount_$index"),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                visualTransformation = if (amountsVisible || LocalInspectionMode.current)
+                                    VisualTransformation.None else PasswordVisualTransformation(),
+                                errorMessage = if (splitAmounts[index].toCurrencyCentsOrNull()
+                                        ?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS } == null)
+                                    "Θετικό ποσό με έως δύο δεκαδικά." else null,
+                                enabled = fieldsEnabled,
+                            )
+                            if (splitIds.size > 2) TextButton(enabled = fieldsEnabled, onClick = {
+                                splitIds = ArrayList(splitIds).apply { removeAt(index) }
+                                splitLabels = ArrayList(splitLabels).apply { removeAt(index) }
+                                splitCategories = ArrayList(splitCategories).apply { removeAt(index) }
+                                splitSubcategories = ArrayList(splitSubcategories).apply { removeAt(index) }
+                                splitAmounts = ArrayList(splitAmounts).apply { removeAt(index) }
+                            }) { Text("Αφαίρεση μέρους ${index + 1}") }
+                        }
+                    }
+                    OutlinedButton(enabled = fieldsEnabled, onClick = {
+                        splitIds = ArrayList(splitIds).apply { add(java.util.UUID.randomUUID().toString()) }
+                        splitLabels = ArrayList(splitLabels).apply { add("") }
+                        splitCategories = ArrayList(splitCategories).apply { add("Άλλο") }
+                        splitSubcategories = ArrayList(splitSubcategories).apply { add("") }
+                        splitAmounts = ArrayList(splitAmounts).apply { add("") }
+                    }) { Text("Προσθήκη μέρους") }
                 }
                 if (eventKind in ordinaryEventTransferKinds || eventKind == "card_payment") {
                     S3ChoiceField("Από λογαριασμό", eventFrom, eventSourceChoices, enabled = fieldsEnabled,
