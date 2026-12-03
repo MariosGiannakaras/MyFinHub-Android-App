@@ -370,3 +370,46 @@ private fun ProductionActivitySplitCorrectionFixture(darkTheme: Boolean) {
         )
     }
 }
+
+
+@PreviewTest
+@Preview(name = "production_activity_linked_fee_correction_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivityLinkedFeeCorrectionLightScreenshot() { ProductionActivityLinkedFeeCorrectionFixture(false) }
+
+@PreviewTest
+@Preview(name = "production_activity_linked_fee_correction_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionActivityLinkedFeeCorrectionDarkLargeFontScreenshot() { ProductionActivityLinkedFeeCorrectionFixture(true) }
+
+@Composable
+private fun ProductionActivityLinkedFeeCorrectionFixture(darkTheme: Boolean) {
+    val principal = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"transfer","kind":"transfer","date":"2026-10-20","note":"Μεταφορά σε μετρητά",
+         "amount":40,"fromAccountId":"bank","toAccountId":"cash",
+         "legs":[{"accountId":"bank","amount":-40},{"accountId":"cash","amount":40}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val fee = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"transfer:fee","kind":"expense","date":"2026-10-20","note":"Προμήθεια",
+         "amount":2.35,"accountId":"bank","category":"Άλλο","feeForEventId":"transfer",
+         "legs":[{"accountId":"bank","amount":-2.35}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val item = ActivityItem("transfer", "20 Οκτ", ActivityKind.TRANSFER, "Μεταφορά σε μετρητά",
+        "Μεταφορά σε μετρητά", 40.0, "Πειραιώς → Μετρητά", null,
+        rawDate = "2026-10-20", fromAccountId = "bank", toAccountId = "cash",
+        linkedFeeGroup = app.myfinhub.android.core.data.CanonicalLinkedFeeGroup(principal, fee))
+    val accounts = listOf(QuickEntryAccountOption("bank", "Πειραιώς", "bank"),
+        QuickEntryAccountOption("cash", "Μετρητά", "cash"))
+    MyFinHubTheme(darkTheme = darkTheme) {
+        ActivityEditScreen(
+            item = item, categoryOptions = emptyList(),
+            accountOptions = accounts.map { ActivityAccountOption(it.id, it.label) },
+            mutationInFlight = false, mutationBlocked = false, onBack = {},
+            onSave = { _, _, _, _, _ -> }, onSaved = {},
+            eventAccountOptions = accounts, onSaveLinkedFee = { _, _, _, _, _ -> },
+            onSaveLinkedFeeFinancial = { _, _, _, _, _, _ -> },
+        )
+    }
+}

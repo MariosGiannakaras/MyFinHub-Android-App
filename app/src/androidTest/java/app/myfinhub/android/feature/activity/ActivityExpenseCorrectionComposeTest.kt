@@ -12,6 +12,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.core.data.CanonicalEventCorrection
+import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
+import app.myfinhub.android.core.data.CanonicalLinkedFeeCorrection
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -170,6 +172,58 @@ class ActivityExpenseCorrectionComposeTest {
         }
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
         rule.onNodeWithText("Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
+    }
+
+    @Test fun linkedFeeEditorRequiresBothExactAmountsAndWaitsForBothRows() {
+        val fee = Json.parseToJsonElement("""
+            {"id":"transfer:fee","kind":"expense","date":"2026-10-20","note":"Προμήθεια",
+             "amount":2.35,"accountId":"bank","category":"Άλλο","feeForEventId":"transfer",
+             "legs":[{"accountId":"bank","amount":-2.35}],
+             "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+        """.trimIndent()).jsonObject
+        val group = CanonicalLinkedFeeGroup(transfer, fee)
+        val current = mutableStateOf(transferItem.copy(eventCorrectionSnapshot = null, linkedFeeGroup = group))
+        val writes = mutableListOf<CanonicalLinkedFeeCorrection>()
+        val completion = mutableStateOf(0L)
+        var navigations = 0
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = current.value, categoryOptions = emptyList(),
+                accountOptions = eventAccounts.map { ActivityAccountOption(it.id, it.label) },
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> error("Expected group correction") },
+                onSaved = { navigations++ }, eventAccountOptions = eventAccounts,
+                expenseCorrectionCompletion = completion.value,
+                onSaveLinkedFee = { _, _, _, _, _ -> error("Expected financial group correction") },
+                onSaveLinkedFeeFinancial = { _, _, _, _, expected, correction ->
+                    assertEquals(group, expected)
+                    writes += correction
+                },
+            )
+        } }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        val principalField = rule.onNodeWithTag("activity_event_correction_amount")
+        val feeField = rule.onNodeWithTag("activity_linked_fee_correction_amount")
+        principalField.performScrollTo().performTextReplacement("43,21")
+        feeField.performScrollTo().performTextReplacement("3,201")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        feeField.performTextReplacement("3,20")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle {
+            assertEquals(1, writes.size)
+            assertEquals(43.21, writes.single().principalFields.amount, 0.001)
+            assertEquals(3.20, writes.single().feeAmount, 0.001)
+            completion.value++
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        rule.runOnIdle {
+            assertEquals(0, navigations)
+            current.value = current.value.copy(linkedFeeGroup = CanonicalLinkedFeeGroup(transfer,
+                JsonObject(fee + ("note" to JsonPrimitive("Web changed fee")))))
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithText("Η συνδεδεμένη κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
     }
 
     @Test fun splitCorrectionComputesExactTotalAndKeepsExistingPartIds() {

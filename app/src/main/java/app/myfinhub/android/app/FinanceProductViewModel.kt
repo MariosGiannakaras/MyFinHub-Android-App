@@ -577,6 +577,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                         expenseCorrection = action.expenseCorrection,
                         expectedLinkedFee = action.expectedLinkedFee,
                         eventCorrection = action.eventCorrection,
+                        linkedFeeCorrection = action.linkedFeeCorrection,
                     ),
                 )
             }

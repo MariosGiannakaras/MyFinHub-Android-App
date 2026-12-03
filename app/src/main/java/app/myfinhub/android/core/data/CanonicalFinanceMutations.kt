@@ -225,6 +225,7 @@ data class EditCanonicalActivity(
     val expenseCorrection: CanonicalExpenseCorrection? = null,
     val expectedLinkedFee: CanonicalLinkedFeeGroup? = null,
     val eventCorrection: CanonicalEventCorrection? = null,
+    val linkedFeeCorrection: CanonicalLinkedFeeCorrection? = null,
 ) : CanonicalFinanceMutation {
     override val description: String = "Αποθήκευση αλλαγών κίνησης"
 
@@ -268,10 +269,12 @@ data class EditCanonicalActivity(
                 prepared.statements == document.state.array("creditStatements")
         }.getOrDefault(false)
 
-    private fun correctedLinkedGroup(): CanonicalLinkedFeeGroup {
+    private fun correctedLinkedGroup(document: CanonicalFinanceDocument): CanonicalLinkedFeeGroup {
         val expected = requireNotNull(expectedLinkedFee)
         expected.validate()
-        require(transactionId in expected.ids && expenseCorrection == null && legacyType == null)
+        require(transactionId in expected.ids && expenseCorrection == null && eventCorrection == null &&
+            legacyType == null && legacyAmount == null && legacyAccountId == null &&
+            legacyFromAccountId == null && legacyToAccountId == null)
         val newDate = date?.trim()?.also { LocalDate.parse(it) }
         fun update(row: JsonObject): JsonObject {
             val selected = row.string("id") == transactionId
@@ -286,21 +289,24 @@ data class EditCanonicalActivity(
                 next = next.updated("date", JsonPrimitive(newDate))
             return if (selected || next != row) next.updated("updatedAt", JsonPrimitive(nowIso)) else row
         }
-        return CanonicalLinkedFeeGroup(update(expected.principal), update(expected.fee)).also { it.validate() }
+        val metadata = CanonicalLinkedFeeGroup(update(expected.principal), update(expected.fee)).also { it.validate() }
+        return linkedFeeCorrection?.let { document.correctedLinkedFeeFinancials(expected, metadata, it, nowIso) }
+            ?: metadata
     }
 
     internal fun linkedFeeEditSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
         runCatching {
             val current = document.linkedFeeGroup(transactionId) ?: return@runCatching false
-            current.matches(correctedLinkedGroup())
+            current.matches(correctedLinkedGroup(document))
         }.getOrDefault(false)
 
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
         require(listOf(expenseCorrection, expectedLinkedFee, eventCorrection).count { it != null } <= 1)
+        require(linkedFeeCorrection == null || expectedLinkedFee != null)
         if (expectedLinkedFee != null && linkedFeeEditSatisfiedBy(document)) return document
         val linkedGroup = document.requireExpectedLinkedFeeGroup(transactionId, expectedLinkedFee)
         if (linkedGroup != null) {
-            val corrected = correctedLinkedGroup()
+            val corrected = correctedLinkedGroup(document)
             document.validateLinkedPaymentDateChange(linkedGroup, corrected, nowIso)
             val oldCategory = linkedGroup.fee.string("category")
             val newCategory = corrected.fee.string("category")
