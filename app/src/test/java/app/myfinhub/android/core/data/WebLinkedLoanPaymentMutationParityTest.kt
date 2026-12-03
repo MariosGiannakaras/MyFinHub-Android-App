@@ -114,6 +114,126 @@ class WebLinkedLoanPaymentMutationParityTest {
         assertEquals(0.0,paid.monthlyFlow("2026-10").expense,0.001)
     }
 
+    private fun correction(
+        source: CanonicalFinanceDocument, id: String, date: String? = null,
+        change: (CanonicalEventCorrectionFields) -> CanonicalEventCorrectionFields,
+    ): EditCanonicalActivity {
+        val expected = requireNotNull(source.uniqueCorrectableEvent(id))
+        return EditCanonicalActivity(id, expected.string("note").orEmpty(), expected.string("category").orEmpty(),
+            "2026-10-19T10:00:00Z", date = date, subcategory = expected.string("subcategory"),
+            eventCorrection = CanonicalEventCorrection(expected, change(requireNotNull(loanPaymentCorrectionFields(expected)))))
+    }
+
+    @Test fun installmentCorrectionChangesActualAmountCountSourceAndDateWithoutDuplicatingPayment() {
+        val paid = createCanonicalLoanPaymentMutation(document, "regular", "2026-10-17", "salary",
+            "installment", now, requestedInstallments = 2, actualAmount = 83.47).apply(document)
+        val edit = correction(paid, "installment", "2026-10-18") {
+            it.copy(amount = 95.26, accountId = "savings", installmentCount = 1)
+        }
+        val intent = PendingCanonicalMutationIntent.fromMutation(edit, "correct-installment")
+        assertEquals(edit, intent.asMutation())
+        assertTrue(!intent.isSatisfiedBy(paid))
+        val fixed = intent.asMutation().apply(paid)
+        assertEquals("regular", raw(fixed).string("loanId"))
+        for (key in listOf("id", "kind", "loanId", "source", "createdAt", "category", "subcategory")) {
+            assertEquals(raw(paid)[key], raw(fixed)[key])
+        }
+        assertEquals(95.26, raw(fixed).number("amount")!!, 0.001)
+        assertEquals(1.0, raw(fixed).number("installmentCount")!!, 0.001)
+        assertEquals(200.0, fixed.canonicalLoanBalanceRows("2026-10-17").single { it.id == "regular" }.remaining, 0.001)
+        val row = fixed.canonicalLoanBalanceRows("2026-10-18").single { it.id == "regular" }
+        assertEquals(104.74, row.remaining, 0.001)
+        assertEquals(1, row.remainingInstallments)
+        assertEquals(900.0, fixed.accountBalances("2026-10-18").getValue("salary"), 0.001)
+        assertEquals(104.74, fixed.accountBalances("2026-10-18").getValue("savings"), 0.001)
+        assertEquals(95.26, fixed.monthlyFlow("2026-10").expense, 0.001)
+        val history = fixed.canonicalLoanPaymentHistory().getValue("regular").single()
+        assertEquals("installment", history.eventId)
+        assertEquals(1, history.installmentCount)
+        assertEquals(95.26, history.amount, 0.001)
+        assertTrue(intent.isSatisfiedBy(fixed))
+        assertEquals(fixed.raw, intent.asMutation().apply(fixed).raw)
+        val next = PendingCanonicalMutationIntent.fromMutation(correction(fixed, "installment") {
+            it.copy(amount = 96.0)
+        }, "next-correction")
+        assertEquals(listOf(intent, next), compactPendingMutationIntents(listOf(intent), next))
+        val stale = paid.copy(raw = paid.raw.updated("state", paid.state.updated("events",
+            JsonArray(listOf(raw(paid).updated("note", JsonPrimitive("Web changed note")))))))
+        assertTrue(!intent.isSatisfiedBy(stale))
+        assertTrue(runCatching { intent.asMutation().apply(stale) }.isFailure)
+        for (bad in listOf(0.0, 95.261, 200.01)) assertTrue(runCatching {
+            correction(paid, "installment") { it.copy(amount = bad) }.apply(paid)
+        }.isFailure)
+    }
+
+    @Test fun earlierLoanCorrectionCannotConsumeLaterRecordedAmountOrCount() {
+        val first = createCanonicalLoanPaymentMutation(document, "regular", "2026-10-17", "salary",
+            "early", now, actualAmount = 70.0).apply(document)
+        val both = createCanonicalLoanPaymentMutation(first, "regular", "2026-10-20", "salary",
+            "later", now, actualAmount = 60.0).apply(first)
+        assertTrue(runCatching { correction(both, "early") { it.copy(amount = 140.01) }.apply(both) }.isFailure)
+        assertTrue(runCatching { correction(both, "early") { it.copy(installmentCount = 2) }.apply(both) }.isFailure)
+        val fixed = correction(both, "early") { it.copy(amount = 125.0) }.apply(both)
+        assertEquals(15.0, fixed.canonicalLoanBalanceRows().single { it.id == "regular" }.remaining, 0.001)
+        assertEquals(0, fixed.canonicalLoanBalanceRows().single { it.id == "regular" }.remainingInstallments)
+        assertEquals(2, fixed.canonicalLoanPaymentHistory().getValue("regular").size)
+    }
+
+    @Test fun liabilityAndSelfLoanCorrectionRetainKindAndLedgerSemantics() {
+        val paid = createCanonicalLoanPaymentMutation(document, "liability", "2026-10-17", "salary",
+            "liability-event", now, actualAmount = 71.25).apply(document)
+        val edit = correction(paid, "liability-event") { it.copy(amount = 115.10, installmentCount = 2) }
+        val fixed = edit.apply(paid)
+        assertEquals("card_payment", raw(fixed).string("kind"))
+        assertNull(raw(fixed).string("cardId"))
+        assertNull(raw(fixed).string("statementId"))
+        assertEquals(115.10, raw(fixed).number("creditDelta")!!, 0.001)
+        assertEquals(124.90, fixed.canonicalLoanBalanceRows().single { it.id == "liability" }.remaining, 0.001)
+        assertEquals(0.0, fixed.monthlyFlow("2026-10").expense, 0.001)
+        assertTrue(runCatching { correction(paid, "liability-event") {
+            it.copy(cardId = "unrelated-card")
+        }.apply(paid) }.isFailure)
+        val returned = createCanonicalLoanPaymentMutation(document, "help", "2026-10-17", "salary",
+            "return-event", now, actualAmount = 60.0).apply(document)
+        val returnEdit = correction(returned, "return-event") { it.copy(amount = 73.47) }
+        val corrected = returnEdit.apply(returned)
+        assertEquals("transfer", raw(corrected).string("kind"))
+        assertNull(raw(corrected).number("installmentCount"))
+        assertEquals(76.53, corrected.canonicalLoanBalanceRows().single { it.id == "help" }.remaining, 0.001)
+        assertEquals(273.47, corrected.accountBalances("2026-10-17").getValue("savings"), 0.001)
+        assertTrue(runCatching { returnEdit.copy(note = "Unrecognized").apply(returned) }.isFailure)
+        assertTrue(runCatching { correction(returned, "return-event") {
+            it.copy(toAccountId = "salary")
+        }.apply(returned) }.isFailure)
+        assertTrue(runCatching { EditCanonicalActivity("return-event", "Unrecognized", "", now)
+            .apply(returned) }.isFailure)
+        assertTrue(runCatching { EditCanonicalActivity("return-event", raw(returned).string("note").orEmpty(),
+            "", now, date = "2026-10-19").apply(returned) }.isFailure)
+    }
+
+    @Test fun loanCorrectionsRequireUniqueCompatibleLoanAndIndependentKnownEvent() {
+        val paid = createCanonicalLoanPaymentMutation(document, "regular", "2026-10-17", "salary",
+            "installment", now, actualAmount = 50.0).apply(document)
+        val event = raw(paid)
+        val edit = correction(paid, "installment") { it.copy(amount = 51.0) }
+        fun withRows(vararg rows: JsonObject) = paid.copy(raw = paid.raw.updated("state",
+            paid.state.updated("events", JsonArray(rows.toList()))))
+        val scheduled = paid.state.updated("scheduled", JsonArray(listOf(
+            JsonObject(mapOf("completedEventId" to JsonPrimitive("installment"))))))
+        val duplicateLoan = paid.state.updated("customLoans",
+            JsonArray(listOf(requireNotNull(paid.canonicalLoanDefinition("regular")))))
+        for (invalid in listOf(withRows(event, event),
+            withRows(event.updated("recurringId", JsonPrimitive("recurring"))),
+            withRows(event.updated("installmentCount", JsonPrimitive(1.5))),
+            withRows(event.updated("loanId", JsonPrimitive("missing"))),
+            paid.copy(raw = paid.raw.updated("state", scheduled)),
+            paid.copy(raw = paid.raw.updated("state", duplicateLoan)),
+        )) {
+            assertTrue(invalid.correctableEventSnapshots().isEmpty())
+            assertTrue(runCatching { edit.apply(invalid) }.isFailure)
+        }
+    }
+
     @Test fun fallbackPurposeAndZeroPresetUseActualPositiveAmount() {
         val mutation = createCanonicalLoanPaymentMutation(document,"legacy","2026-10-17",
             "salary","partial",now,actualAmount=12.34)

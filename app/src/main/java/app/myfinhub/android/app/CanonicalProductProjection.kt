@@ -274,6 +274,8 @@ val activityItems = buildActivityItems(
         linkedFeeGroup = linkedGroups[item.id]?.getOrNull(),
         linkedFeeInvalid = linkedGroups[item.id]?.isFailure == true,
         eventCorrectionSnapshot = if (item.isLegacyTransaction) null else eventCorrectionSnapshots[item.id],
+        linkedLoanPayment = !item.isLegacyTransaction &&
+            events.getOrNull(item.canonicalSourceOrdinal)?.loanId != null,
     )
 }
 

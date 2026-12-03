@@ -85,6 +85,7 @@ data class ActivityItem(
     val linkedFeeGroup: CanonicalLinkedFeeGroup? = null,
     val linkedFeeInvalid: Boolean = false,
     val eventCorrectionSnapshot: JsonObject? = null,
+    val linkedLoanPayment: Boolean = false,
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */

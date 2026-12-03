@@ -2,7 +2,10 @@ package app.myfinhub.android.core.data
 
 import kotlin.math.max
 import kotlin.math.min
+import java.time.LocalDate
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Loan identity in Web ContextualQuickAdd: seed/override first, custom after it. */
 internal fun CanonicalFinanceDocument.canonicalLoanDefinition(id: String): JsonObject? {
@@ -147,4 +150,100 @@ internal fun CanonicalFinanceDocument.validateLoanPaymentReplay(event: JsonObjec
             "Τα λογιστικά στοιχεία πληρωμής δανείου δεν είναι έγκυρα."
         }
     }
+}
+
+
+internal fun isRecognizedLoanReturnNote(note: String): Boolean =
+    Regex("^(?:ΕΠΙΣΤΡΟΦΗ|RETURN)(?:\\s|:|$)", RegexOption.IGNORE_CASE).containsMatchIn(note.trim())
+
+internal fun loanPaymentKindMatches(raw: JsonObject, loan: CanonicalLoanBalanceRow): Boolean =
+    raw.string("loanId") == loan.id && raw.string("kind") == when {
+        loan.isSelfLoan -> "transfer"
+        loan.isLiabilityRepayment -> "card_payment"
+        else -> "expense"
+    }
+
+/** Only known, independent loan histories with exact ledger facts are eligible. */
+internal fun loanPaymentCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? = runCatching {
+    val kind = requireNotNull(raw.string("kind"))
+    val fields = CanonicalEventCorrectionFields.fromJson(raw)
+    val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))
+    LocalDate.parse(requireNotNull(raw.string("date")))
+    for (key in listOf("id", "loanId")) require(raw.string(key)?.let { it.isNotBlank() && it == it.trim() } == true)
+    fun real(id: String?): String =
+        requireNotNull(id).also { require(it.isNotBlank() && it == it.trim() && it != CREDIT_ACCOUNT_ID) }
+    fun leg(id: String, value: Double) = JsonObject(mapOf("accountId" to JsonPrimitive(id), "amount" to JsonPrimitive(value)))
+    val keys = when (kind) {
+        "expense" -> setOf("accountId", "installmentCount")
+        "card_payment" -> setOf("fromAccountId", "installmentCount")
+        "transfer" -> setOf("fromAccountId", "toAccountId")
+        else -> error("Unsupported loan payment")
+    }
+    require(raw.keys.all { it in keys || it in setOf("id", "kind", "date", "amount", "note",
+        "category", "subcategory", "legs", "savingAmount", "receivableDelta", "creditDelta", "source",
+        "createdAt", "updatedAt", "loanId") })
+    require(if (kind == "transfer") fields.installmentCount == null &&
+        isRecognizedLoanReturnNote(raw.string("note").orEmpty()) else fields.installmentCount != null)
+    val legs = when (kind) {
+        "expense" -> listOf(leg(real(fields.accountId), -amount))
+        "card_payment" -> listOf(leg(real(fields.fromAccountId), -amount), leg(CREDIT_ACCOUNT_ID, amount))
+        else -> {
+            val from = real(fields.fromAccountId)
+            val to = real(fields.toAccountId)
+            require(from != to)
+            listOf(leg(from, -amount), leg(to, amount))
+        }
+    }
+    require(sameExpenseSnapshot(requireNotNull(raw["legs"]), JsonArray(legs)))
+    require(listOf("savingAmount", "receivableDelta").all { raw[it] == null || raw.number(it) == 0.0 })
+    require(if (kind == "card_payment") raw.number("creditDelta") == amount
+        else raw["creditDelta"] == null || raw.number("creditDelta") == 0.0)
+    fields
+}.getOrNull()
+
+internal fun CanonicalFinanceDocument.correctedLoanPayment(
+    correction: CanonicalEventCorrection, metadata: JsonObject, nowIso: String,
+): PreparedCanonicalCreditStatementEvent {
+    val original = correction.expected
+    val currentFields = requireNotNull(loanPaymentCorrectionFields(original))
+    val fields = correction.fields
+    val loanId = requireNotNull(original.string("loanId"))
+    val id = requireNotNull(original.string("id"))
+    val kind = requireNotNull(original.string("kind"))
+    val date = requireNotNull(metadata.string("date"))
+    LocalDate.parse(date)
+    val loan = requireNotNull(canonicalLoanBalanceRows().singleOrNull { it.id == loanId })
+    require(loanPaymentKindMatches(original, loan)) { "Το συνδεδεμένο δάνειο άλλαξε." }
+    require(!loan.isSelfLoan || isRecognizedLoanReturnNote(metadata.string("note").orEmpty())) {
+        "Η επιστροφή πρέπει να ξεκινά με ΕΠΙΣΤΡΟΦΗ ή RETURN."
+    }
+    // Metadata-only edits do not revalidate unchanged historical financial sources.
+    if (fields == currentFields && date == original.string("date")) return PreparedCanonicalCreditStatementEvent(
+        metadata.updated("updatedAt", JsonPrimitive(nowIso)), state.array("creditStatements"))
+    val without = withMutableState(state.updated("events",
+        JsonArray(state.array("events").filterNot { (it as? JsonObject)?.string("id") == id })), nowIso)
+    val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))
+    // Check both the selected date and the complete history without the old payment:
+    // moving/increasing an earlier payment must not overpay a later recorded payment.
+    val remaining = requireNotNull(without.canonicalLoanBalanceRows().singleOrNull { it.id == loanId })
+    require(remaining.remaining.isFinite() && amount - remaining.remaining <= 1e-8 &&
+        (loan.isSelfLoan || (fields.installmentCount ?: 0) in 1..remaining.remainingInstallments)) {
+        "Το ποσό ή το πλήθος υπερβαίνει το διαθέσιμο υπόλοιπο του δανείου."
+    }
+    val draft = CanonicalTransactionEntryDraft(
+        kind = kind, date = date, amount = amount, note = metadata.string("note").orEmpty(),
+        accountId = fields.accountId, fromAccountId = fields.fromAccountId, toAccountId = fields.toAccountId,
+        loanId = loanId, installmentCount = fields.installmentCount,
+        category = metadata.string("category"), subcategory = metadata.string("subcategory"),
+    )
+    val checked = (createCanonicalTransactionEntryMutation(without, draft, id, nowIso) as AppendCanonicalEvent).event
+    require(loanPaymentCorrectionFields(checked) == fields) { "Μη έγκυρα στοιχεία πληρωμής δανείου." }
+    var candidate = metadata
+    // Rebuild ledger facts only; preserve ID, loan, kind, historical purpose and creation provenance.
+    for (key in listOf("amount", "accountId", "fromAccountId", "toAccountId", "legs",
+        "savingAmount", "receivableDelta", "creditDelta", "installmentCount")) {
+        candidate = candidate.updated(key, checked[key])
+    }
+    return PreparedCanonicalCreditStatementEvent(candidate.updated("updatedAt", JsonPrimitive(nowIso)),
+        state.array("creditStatements"))
 }

@@ -413,3 +413,38 @@ private fun ProductionActivityLinkedFeeCorrectionFixture(darkTheme: Boolean) {
         )
     }
 }
+
+
+@PreviewTest
+@Preview(name = "production_activity_loan_correction_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivityLoanCorrectionLightScreenshot() { ProductionActivityLoanCorrectionFixture(false) }
+
+@PreviewTest
+@Preview(name = "production_activity_loan_correction_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionActivityLoanCorrectionDarkLargeFontScreenshot() { ProductionActivityLoanCorrectionFixture(true) }
+
+@Composable
+private fun ProductionActivityLoanCorrectionFixture(darkTheme: Boolean) {
+    val snapshot = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"loan-payment","kind":"expense","date":"2026-10-20","note":"Δόση: Laptop",
+         "loanId":"laptop","installmentCount":1,"amount":83.47,"accountId":"bank",
+         "category":"Τεχνολογία","subcategory":"Υπολογιστές","legs":[{"accountId":"bank","amount":-83.47}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val item = ActivityItem("loan-payment", "20 Οκτ", ActivityKind.EXPENSE, "Δόση: Laptop",
+        "Δόση: Laptop", -83.47, "Πειραιώς", "Τεχνολογία", rawDate = "2026-10-20", accountId = "bank",
+        subcategory = "Υπολογιστές", eventCorrectionSnapshot = snapshot, linkedLoanPayment = true)
+    val accounts = listOf(QuickEntryAccountOption("bank", "Πειραιώς", "bank"),
+        QuickEntryAccountOption("cash", "Μετρητά", "cash"))
+    MyFinHubTheme(darkTheme = darkTheme) {
+        ActivityEditScreen(
+            item = item, categoryOptions = listOf(ActivityCategoryOption("Τεχνολογία", listOf("Υπολογιστές"))),
+            accountOptions = accounts.map { ActivityAccountOption(it.id, it.label) },
+            mutationInFlight = false, mutationBlocked = false, onBack = {},
+            onSave = { _, _, _, _, _ -> }, onSaved = {},
+            eventAccountOptions = accounts, onSaveEvent = { _, _, _, _, _ -> },
+        )
+    }
+}
