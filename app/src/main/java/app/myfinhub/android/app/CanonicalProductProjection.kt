@@ -98,6 +98,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.data.correctableExpenseSnapshots
+import app.myfinhub.android.core.data.correctableEventSnapshots
+import app.myfinhub.android.core.data.matchesFinancialProvider
 import app.myfinhub.android.core.data.linkedFeeGroup
 
 /** UI-only projection of the current canonical server document. */
@@ -246,6 +248,7 @@ val uniqueEventCounterpartyIds = document.state.array("events")
         if (rows.size == 1) id to rows.single().string("counterpartyId") else null
     }.toMap()
 val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
+val eventCorrectionSnapshots = document.correctableEventSnapshots()
 val linkedIds = document.state.array("events").filterIsInstance<JsonObject>()
     .flatMap { row -> row.string("feeForEventId")?.let { listOfNotNull(it, row.string("id")) }.orEmpty() }
     .toSet()
@@ -270,6 +273,7 @@ val activityItems = buildActivityItems(
             else expenseCorrectionSnapshots[item.id],
         linkedFeeGroup = linkedGroups[item.id]?.getOrNull(),
         linkedFeeInvalid = linkedGroups[item.id]?.isFailure == true,
+        eventCorrectionSnapshot = if (item.isLegacyTransaction) null else eventCorrectionSnapshots[item.id],
     )
 }
 
@@ -426,6 +430,13 @@ val activityItems = buildActivityItems(
         expenseCategories = quickEntry.expenseCategories.map { ActivityCategoryOption(it.name, it.subcategories) },
         incomeCategories = quickEntry.incomeCategories.map { ActivityCategoryOption(it.name, it.subcategories) },
         accountOptions = activityAccountOptions,
+        eventPaymentSourceIds = document.canonicalCards().groupBy { it.id }.mapNotNull { (id, rows) ->
+            val card = rows.singleOrNull()?.takeIf { it.active && it.kind == "credit" } ?: return@mapNotNull null
+            id to accounts.filter { account ->
+                accounts.count { it.id == account.id } == 1 && account.kind != "credit" &&
+                    account.matchesFinancialProvider(card.bankId.orEmpty())
+            }.map { it.id }.toSet()
+        }.toMap(),
     )
 
     val canonicalCardProfiles = document.canonicalCards()

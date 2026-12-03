@@ -84,6 +84,16 @@ import app.myfinhub.android.designsystem.WebCategoryIconPolicy
 import app.myfinhub.android.designsystem.rememberWebCategoryIcon
 import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
+import app.myfinhub.android.core.data.CanonicalEventCorrection
+import app.myfinhub.android.core.data.CanonicalEventCorrectionFields
+import app.myfinhub.android.core.data.canonicalEventCorrectionFields
+import app.myfinhub.android.core.data.ordinaryEventAccountKinds
+import app.myfinhub.android.core.data.ordinaryEventTransferKinds
+import app.myfinhub.android.core.data.ordinaryEventCardKinds
+import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
+import app.myfinhub.android.core.data.centsToMoney
+import app.myfinhub.android.feature.quickentry.QuickEntryAccountOption
+import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
 import app.myfinhub.android.core.data.number
 import app.myfinhub.android.core.data.string
@@ -1572,6 +1582,9 @@ fun ActivityEditScreen(
     expenseCorrectionCompletion: Long = 0,
     onSaveExpense: ((String, String, String, String, CanonicalExpenseCorrection) -> Unit)? = null,
     onSaveLinkedFee: ((String, String, String, String, CanonicalLinkedFeeGroup) -> Unit)? = null,
+    eventAccountOptions: List<QuickEntryAccountOption> = emptyList(),
+    eventPaymentSourceIds: Map<String, Set<String>> = emptyMap(),
+    onSaveEvent: ((String, String, String, String, CanonicalEventCorrection) -> Unit)? = null,
 ) {
     if (item == null) {
         Scaffold(
@@ -1662,6 +1675,71 @@ fun ActivityEditScreen(
     val needsExpenseCorrection = expenseDirty || (editExpense &&
         originalExpenseSources.any { it.kind == "credit" } &&
         date != expectedExpense?.get("date")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content })
+    val expectedEventJson = rememberSaveable(item.id) { item.eventCorrectionSnapshot?.toString().orEmpty() }
+    val expectedEvent = remember(expectedEventJson) {
+        runCatching { Json.parseToJsonElement(expectedEventJson) as JsonObject }.getOrNull()
+    }
+    val originalEventFields = remember(expectedEvent) { expectedEvent?.let(::canonicalEventCorrectionFields) }
+    val editEvent = !isLegacy && onSaveEvent != null && originalEventFields != null
+    val eventKind = expectedEvent?.string("kind").orEmpty()
+    val fixedStatement = eventKind == "card_payment" && expectedEvent?.string("statementId") != null
+    val fixedPerson = expectedEvent?.string("counterpartyId") != null
+    var eventAmountText by rememberSaveable(item.id) {
+        mutableStateOf(originalEventFields?.amount?.let { String.format(Locale.US, "%.2f",it) }.orEmpty())
+    }
+    var eventAccount by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.accountId.orEmpty()) }
+    var eventFrom by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.fromAccountId.orEmpty()) }
+    var eventTo by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.toAccountId.orEmpty()) }
+    var eventCard by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.cardId.orEmpty()) }
+    var eventPerson by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.person.orEmpty()) }
+    var eventDueDate by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.expectedReturnDate.orEmpty()) }
+    var requestedEventCorrection by rememberSaveable(item.id) { mutableStateOf(false) }
+    val eventCents = eventAmountText.toCurrencyCentsOrNull()?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS }
+    val eventDraft = eventCents?.let { cents ->
+        CanonicalEventCorrectionFields(
+            amount = centsToMoney(cents),
+            accountId = eventAccount.takeIf { eventKind in ordinaryEventAccountKinds },
+            fromAccountId = eventFrom.takeIf { eventKind in ordinaryEventTransferKinds || eventKind == "card_payment" },
+            toAccountId = eventTo.takeIf { eventKind in ordinaryEventTransferKinds },
+            cardId = eventCard.takeIf { eventKind in ordinaryEventCardKinds },
+            person = eventPerson.trim().takeIf { eventKind in setOf("lending","repayment") },
+            expectedReturnDate = eventDueDate.trim().takeIf { eventKind == "lending" && it.isNotBlank() },
+        )
+    }
+    val eventDirty = editEvent && eventDraft != originalEventFields
+    val eventVersionChanged = editEvent && (item.eventCorrectionSnapshot?.let { current ->
+        expectedEvent?.let { sameExpenseSnapshot(current,it) }
+    } != true)
+    val eventFinancialChange = editEvent && (eventDirty || date != expectedEvent?.string("date"))
+    val eventAccounts = eventAccountOptions.filter { option ->
+        option.id.isNotBlank() && option.id == option.id.trim() && option.kind != "credit" &&
+            eventAccountOptions.count { it.id == option.id } == 1
+    }
+    val eventSourceChoices = eligibleAccountChoices.filter { (id,_) ->
+        eventAccounts.any { it.id == id && (eventKind != "saving_cash_offset" || it.isSavingContributionSource) } &&
+            (eventKind != "card_payment" || id in eventPaymentSourceIds[eventCard].orEmpty())
+    }
+    val eventTargetChoices = eligibleAccountChoices.filter { (id,_) ->
+        eventAccounts.any { it.id == id && (eventKind != "withdrawal" || it.kind == "cash") &&
+            (eventKind != "saving_cash_offset" || it.isSavingsDestination) } && id != eventFrom
+    }
+    val eventCards = expenseFundingChoices.filter { it.first.startsWith("credit:") }
+        .map { it.first.removePrefix("credit:") to it.second }
+    val eventRouteValid = when {
+        eventKind in ordinaryEventAccountKinds -> eventSourceChoices.any { it.first == eventAccount }
+        eventKind in ordinaryEventTransferKinds -> eventSourceChoices.any { it.first == eventFrom } &&
+            eventTargetChoices.any { it.first == eventTo }
+        eventKind == "card_purchase" -> eventCards.any { it.first == eventCard }
+        eventKind == "card_payment" -> eventCards.any { it.first == eventCard } &&
+            eventSourceChoices.any { it.first == eventFrom }
+        else -> false
+    }
+    val validPerson = eventKind !in setOf("lending","repayment") || (eventPerson.isNotBlank() &&
+        (!fixedPerson || eventPerson.trim() == originalEventFields?.person))
+    val validDue = eventKind != "lending" || eventDueDate.isBlank() ||
+        runCatching { LocalDate.parse(eventDueDate.trim()) >= LocalDate.parse(date) }.getOrDefault(false)
+    val eventValid = !eventFinancialChange || (eventDraft != null && eventRouteValid &&
+        validPerson && validDue && (!fixedStatement || eventCard == originalEventFields?.cardId))
     var legacyType by rememberSaveable(item.id) { mutableStateOf(item.canonicalKind) }
     var legacyAmountText by rememberSaveable(item.id) {
         mutableStateOf((if (item.canonicalKind == "expense") -item.amount else item.amount).toString())
@@ -1726,13 +1804,14 @@ fun ActivityEditScreen(
     val dirty = date != item.rawDate.take(10) ||
         note != item.note ||
         category != item.category.orEmpty() ||
-        subcategory != item.subcategory.orEmpty() || legacyDirty || expenseDirty
+        subcategory != item.subcategory.orEmpty() || legacyDirty || expenseDirty || eventDirty
     // Imported and canonical transactions may have no description; account/date/
     // category corrections must not force the owner to fabricate a note.
     val valid = parsedDate != null &&
         (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
-        !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null)
+        !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null) &&
+        !eventVersionChanged && eventValid
 
     val saveBusy = mutationInFlight || (saveRequested && !mutationBlocked)
     val saveHint = when {
@@ -1744,6 +1823,8 @@ fun ActivityEditScreen(
         isLegacy && !legacyAccountValid -> "Επίλεξε τους κατάλληλους λογαριασμούς."
         groupChanged -> "Η συνδεδεμένη κίνηση άλλαξε. Άνοιξε ξανά την κίνηση."
         expenseVersionChanged -> "Η αγορά άλλαξε. Άνοιξε ξανά την κίνηση."
+        eventVersionChanged -> "Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση."
+        !eventValid -> "Έλεγξε το θετικό ακριβές ποσό, τους διαθέσιμους λογαριασμούς και τα στοιχεία κίνησης."
         needsExpenseCorrection && correctedSources == null -> "Επίλεξε διαφορετικές διαθέσιμες πηγές με θετικά ακριβή ποσά (έως μία πιστωτική)."
         !dirty -> "Δεν υπάρχουν αλλαγές για αποθήκευση."
         else -> null
@@ -1778,6 +1859,8 @@ fun ActivityEditScreen(
         requestedExpenseCorrection,
         item.linkedFeeGroup,
         requestedLinkedFee,
+        item.eventCorrectionSnapshot,
+        requestedEventCorrection,
         expenseCorrectionCompletion,
     ) {
         val expensePersisted = !requestedExpenseCorrection ||
@@ -1799,7 +1882,10 @@ fun ActivityEditScreen(
                 actual.principal.string("date") == requestedDate && actual.fee.string("date") == requestedDate &&
                 expectedGroup?.let { !actual.matches(it) } == true
         } == true
-        val financialRequest = requestedExpenseCorrection || requestedLinkedFee
+        val eventPersisted = !requestedEventCorrection ||
+            (item.eventCorrectionSnapshot?.let(::canonicalEventCorrectionFields) == eventDraft &&
+                eventDraft != null && item.eventCorrectionSnapshot != expectedEvent)
+        val financialRequest = requestedExpenseCorrection || requestedLinkedFee || requestedEventCorrection
         val expenseAttemptFinished = !financialRequest ||
             (!mutationInFlight && expenseCorrectionCompletion != requestedExpenseCompletion)
         val persisted = saveRequested && expenseAttemptFinished &&
@@ -1807,7 +1893,7 @@ fun ActivityEditScreen(
             item.rawDate.take(10) == requestedDate &&
             item.note == requestedNote &&
             item.category.orEmpty() == requestedCategory &&
-            item.subcategory.orEmpty() == requestedSubcategory && legacyPersisted && expensePersisted && linkedPersisted
+            item.subcategory.orEmpty() == requestedSubcategory && legacyPersisted && expensePersisted && linkedPersisted && eventPersisted
         when {
             persisted -> {
                 saveRequested = false
@@ -1867,10 +1953,14 @@ fun ActivityEditScreen(
                             requestedLegacyToAccountId = legacyToAccountId
                             requestedExpenseCorrection = needsExpenseCorrection
                             requestedLinkedFee = expectedGroup != null
+                            requestedEventCorrection = editEvent
                             requestedExpenseCompletion = expenseCorrectionCompletion
                             saveRequested = true
                             if (expectedGroup != null) requireNotNull(onSaveLinkedFee)(
                                 date, note.trim(), category, subcategory, expectedGroup,
+                            ) else if (editEvent) requireNotNull(onSaveEvent)(
+                                date,note.trim(),category,subcategory,
+                                CanonicalEventCorrection(requireNotNull(expectedEvent),requireNotNull(eventDraft)),
                             ) else if (needsExpenseCorrection) requireNotNull(onSaveExpense)(
                                 date, note.trim(), category, subcategory,
                                 CanonicalExpenseCorrection(requireNotNull(expectedExpense), requireNotNull(correctedSources)),
@@ -2053,6 +2143,47 @@ fun ActivityEditScreen(
                     amountVisibilityText(String.format(Locale.forLanguageTag("el-GR"), "%.2f €", total),
                         amountsVisible || LocalInspectionMode.current)
                 } ?: "—")
+            } else if (editEvent) {
+                val fieldsEnabled = !mutationInFlight && !saveRequested && !item.pendingSync
+                ActivityReadField("Τύπος", item.typeLabel)
+                MyFinHubOutlinedField(
+                    value = eventAmountText, onValueChange = { eventAmountText = it },
+                    label = "Ποσό κίνησης",
+                    modifier = Modifier.testTag("activity_event_correction_amount"),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = if (amountsVisible || LocalInspectionMode.current)
+                        VisualTransformation.None else PasswordVisualTransformation(),
+                    errorMessage = if (eventCents == null) "Ποσό μεγαλύτερο από μηδέν με έως δύο δεκαδικά." else null,
+                    enabled = fieldsEnabled,
+                )
+                if (eventKind in ordinaryEventCardKinds) {
+                    if (fixedStatement) ActivityReadField("Συνδεδεμένη πιστωτική", item.cardLabel.orEmpty())
+                    else S3ChoiceField("Πιστωτική κάρτα", eventCard, eventCards, enabled = fieldsEnabled,
+                        onSelected = { eventCard = it })
+                }
+                if (eventKind in ordinaryEventAccountKinds) {
+                    S3ChoiceField("Λογαριασμός", eventAccount, eventSourceChoices, enabled = fieldsEnabled,
+                        onSelected = { eventAccount = it })
+                }
+                if (eventKind in ordinaryEventTransferKinds || eventKind == "card_payment") {
+                    S3ChoiceField("Από λογαριασμό", eventFrom, eventSourceChoices, enabled = fieldsEnabled,
+                        onSelected = { chosen -> eventFrom = chosen; if (eventTo == chosen) eventTo = "" })
+                }
+                if (eventKind in ordinaryEventTransferKinds) {
+                    S3ChoiceField("Προς λογαριασμό", eventTo, eventTargetChoices, enabled = fieldsEnabled,
+                        onSelected = { eventTo = it })
+                }
+                if (fixedStatement) Text("Η πληρωμή παραμένει στη συνδεδεμένη δήλωση της ίδιας κάρτας.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (eventKind in setOf("lending","repayment")) {
+                    MyFinHubOutlinedField(value = eventPerson, onValueChange = { eventPerson = it },
+                        label = "Πρόσωπο", enabled = fieldsEnabled && !fixedPerson)
+                    if (eventKind == "lending") MyFinHubOutlinedField(value = eventDueDate,
+                        onValueChange = { eventDueDate = it }, label = "Αναμενόμενη επιστροφή (προαιρετικά)",
+                        enabled = fieldsEnabled)
+                }
+                Text("Η διόρθωση διατηρεί τον τύπο και το αρχικό αναγνωριστικό της κίνησης.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 ActivityReadField(
                     "Ποσό",

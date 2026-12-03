@@ -9,9 +9,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import app.myfinhub.android.core.data.CanonicalEventCorrection
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.designsystem.MyFinHubTheme
+import app.myfinhub.android.feature.quickentry.QuickEntryAccountOption
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -111,5 +113,60 @@ class ActivityExpenseCorrectionComposeTest {
         }
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
         rule.onNodeWithText("Η αγορά άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
+    }
+    private val transfer = Json.parseToJsonElement("""
+        {"id":"transfer","kind":"transfer","date":"2026-10-20","note":"Μεταφορά",
+         "amount":40,"fromAccountId":"bank","toAccountId":"cash",
+         "legs":[{"accountId":"bank","amount":-40},{"accountId":"cash","amount":40}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()).jsonObject
+
+    private val transferItem = ActivityItem(
+        id = "transfer", dateLabel = "20 Οκτ", kind = ActivityKind.TRANSFER,
+        title = "Μεταφορά", subtitle = "Μεταφορά", amount = 40.0,
+        accountLabel = "Τράπεζα → Μετρητά", category = null, rawDate = "2026-10-20",
+        fromAccountId = "bank", toAccountId = "cash", eventCorrectionSnapshot = transfer,
+    )
+    private val eventAccounts = listOf(QuickEntryAccountOption("bank", "Τράπεζα", "bank"),
+        QuickEntryAccountOption("cash", "Μετρητά", "cash"))
+
+    @Test fun ordinaryTransferCorrectionSendsExactAmountAndRejectsAnOpenStaleSnapshot() {
+        val current = mutableStateOf(transferItem)
+        val writes = mutableListOf<CanonicalEventCorrection>()
+        val completion = mutableStateOf(0L)
+        var navigations = 0
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = current.value, categoryOptions = emptyList(),
+                accountOptions = eventAccounts.map { ActivityAccountOption(it.id, it.label) },
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> error("Expected event correction") },
+                onSaved = { navigations++ }, eventAccountOptions = eventAccounts,
+                expenseCorrectionCompletion = completion.value,
+                onSaveEvent = { _, _, _, _, correction -> writes += correction },
+            )
+        } }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        val field = rule.onNodeWithTag("activity_event_correction_amount")
+        field.performScrollTo().performTextReplacement("43,211")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        field.performTextReplacement("43,21")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, writes.size)
+            assertEquals(transfer, writes.single().expected)
+            assertEquals(43.21, writes.single().fields.amount, 0.001)
+            assertEquals("bank", writes.single().fields.fromAccountId)
+            assertEquals("cash", writes.single().fields.toAccountId)
+            completion.value++
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        rule.runOnIdle {
+            assertEquals(0, navigations)
+            current.value = transferItem.copy(eventCorrectionSnapshot = JsonObject(transfer +
+                ("updatedAt" to JsonPrimitive("2026-10-20T09:00:00Z"))))
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithText("Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
     }
 }
