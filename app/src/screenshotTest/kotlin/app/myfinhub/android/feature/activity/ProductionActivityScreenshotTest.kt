@@ -448,3 +448,44 @@ private fun ProductionActivityLoanCorrectionFixture(darkTheme: Boolean) {
         )
     }
 }
+
+
+@PreviewTest
+@Preview(name = "production_activity_recurring_correction_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivityRecurringCorrectionLightScreenshot() { ProductionActivityPlanPaymentCorrectionFixture(false) }
+
+@PreviewTest
+@Preview(name = "production_activity_scheduled_correction_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionActivityScheduledCorrectionDarkLargeFontScreenshot() { ProductionActivityPlanPaymentCorrectionFixture(true) }
+
+@Composable
+private fun ProductionActivityPlanPaymentCorrectionFixture(scheduled: Boolean) {
+    val baseSnapshot = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"plan-payment","kind":"expense","date":"2026-10-20","note":"Πληρωμή internet",
+         "amount":36.75,"accountId":"bank","category":"Σπίτι",
+         "legs":[{"accountId":"bank","amount":-36.75}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val snapshot = if (scheduled) baseSnapshot else kotlinx.serialization.json.JsonObject(
+        baseSnapshot + ("recurringId" to kotlinx.serialization.json.JsonPrimitive("internet")))
+    val plan = if (scheduled) kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"internet-plan","kind":"expense","status":"completed","completedEventId":"plan-payment",
+         "dueDate":"2026-10-19","amount":37,"accountId":"bank"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject else null
+    val item = ActivityItem("plan-payment", "20 Οκτ", ActivityKind.EXPENSE, "Πληρωμή internet",
+        "Πληρωμή internet", -36.75, "Πειραιώς", "Σπίτι", rawDate = "2026-10-20", accountId = "bank",
+        eventCorrectionSnapshot = snapshot, scheduledCorrectionSnapshot = plan, linkedPlanPayment = true)
+    val accounts = listOf(QuickEntryAccountOption("bank", "Πειραιώς", "bank"),
+        QuickEntryAccountOption("cash", "Μετρητά", "cash"))
+    MyFinHubTheme(darkTheme = scheduled) {
+        ActivityEditScreen(
+            item = item, categoryOptions = listOf(ActivityCategoryOption("Σπίτι")),
+            accountOptions = accounts.map { ActivityAccountOption(it.id, it.label) },
+            mutationInFlight = false, mutationBlocked = false, onBack = {},
+            onSave = { _, _, _, _, _ -> }, onSaved = {},
+            eventAccountOptions = accounts, onSaveEvent = { _, _, _, _, _ -> },
+        )
+    }
+}

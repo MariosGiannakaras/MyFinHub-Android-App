@@ -2,10 +2,14 @@ package app.myfinhub.android.core.data
 
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** Web ContextualQuickAdd recurringId-linked normal expense and recurring.ts due dates. */
@@ -14,8 +18,8 @@ class WebLinkedRecurringPaymentMutationParityTest {
     private val doc=CanonicalFinanceDocument(Json.parseToJsonElement("""
       {"seed":{
         "accounts":[{"id":"salary","name":"Μισθοδοσία","kind":"bank",
-          "bankAccountCategory":"payroll"}],
-        "snapshots":[{"date":"2026-10-01","balances":{"salary":500}}],
+          "bankAccountCategory":"payroll"},{"id":"cash","kind":"cash"}],
+        "snapshots":[{"date":"2026-10-01","balances":{"salary":500,"cash":200}}],
         "transactions":[],
         "recurring":[
           {"id":"rent","name":"Ενοίκιο","amount":100,"day":20,
@@ -89,5 +93,44 @@ class WebLinkedRecurringPaymentMutationParityTest {
                     amount=5.0,fromAccountId="salary",toAccountId="salary",
                     recurringId="rent"),"bad-kind",now)
         }
+    }
+
+    @Test fun correctionPreservesRecurringIdentityAndRecomputesActualMonthAndBalances() {
+        val paid = createCanonicalRecurringPaymentMutation(doc, "rent", "2026-10-05",
+            "salary", "payment", now).apply(doc)
+        val before = requireNotNull(paid.uniqueCorrectableEvent("payment"))
+        assertTrue(paid.correctableExpenseSnapshots().isEmpty())
+        val edit = EditCanonicalActivity("payment", "Διορθωμένο", "Σπίτι", "2026-11-06T10:00:00Z",
+            date = "2026-11-05", eventCorrection = CanonicalEventCorrection(before,
+                CanonicalEventCorrectionFields(84.51, accountId = "cash")))
+        val pending = PendingCanonicalMutationIntent.fromMutation(edit, "recurring-correction")
+        val corrected = pending.asMutation().apply(paid)
+        assertTrue(pending.isSatisfiedBy(corrected))
+        assertEquals(corrected.raw, edit.apply(corrected).raw)
+        val raw = corrected.state.array("events").single() as JsonObject
+        assertEquals("rent", raw.string("recurringId"))
+        assertEquals("payment", raw.string("id"))
+        assertEquals(before.string("createdAt"), raw.string("createdAt"))
+        assertEquals(paid.allCanonicalRecurringItems(), corrected.allCanonicalRecurringItems())
+        assertEquals(0, corrected.canonicalRecurringActualPayments("rent", "2026-10-01", "2026-10-31").count)
+        assertEquals(84.51, corrected.canonicalRecurringActualPayments("rent", "2026-11-01", "2026-11-30").totalAmount, 0.001)
+        assertEquals("2026-11-05", corrected.canonicalRecurringPaymentHistory("rent").lastPaymentDateIso)
+        assertEquals(500.0, corrected.accountBalances("2026-11-05")["salary"]!!, 0.001)
+        assertEquals(115.49, corrected.accountBalances("2026-11-05")["cash"]!!, 0.001)
+        assertFalse(pending.isSatisfiedBy(paid))
+        val stale = paid.withMutableState(paid.state.updated("events",
+            JsonArray(listOf(before.updated("note", JsonPrimitive("Άλλη αλλαγή"))))), now)
+        assertTrue(runCatching { pending.asMutation().apply(stale) }.isFailure)
+        val duplicate = paid.withMutableState(paid.state.updated("recurringCustom", JsonArray(listOf(
+            Json.parseToJsonElement("""{"id":"rent","name":"Duplicate","amount":100,"day":20,"accountId":"salary","active":true}""")
+        ))), now)
+        assertTrue(duplicate.correctableEventSnapshots().isEmpty())
+        assertTrue(runCatching { edit.apply(duplicate) }.isFailure)
+        val missing = paid.copy(raw = paid.raw.updated("seed", paid.seed.updated("recurring", JsonArray(emptyList()))))
+        assertTrue(missing.correctableEventSnapshots().isEmpty())
+        assertTrue(runCatching { edit.apply(missing) }.isFailure)
+        assertTrue(runCatching {
+            EditCanonicalActivity("payment", "Πληρωμή", "Σπίτι", now, date = "2026-11-05").apply(paid)
+        }.isFailure)
     }
 }

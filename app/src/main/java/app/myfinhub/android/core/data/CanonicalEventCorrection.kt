@@ -45,12 +45,21 @@ data class CanonicalEventCorrectionFields(
     }
 }
 
-data class CanonicalEventCorrection(val expected: JsonObject, val fields: CanonicalEventCorrectionFields) {
-    internal fun toJson() = JsonObject(mapOf("expected" to expected, "fields" to fields.toJson()))
+data class CanonicalEventCorrection(
+    val expected: JsonObject,
+    val fields: CanonicalEventCorrectionFields,
+    val expectedScheduled: JsonObject? = null,
+) {
+    internal fun toJson() = JsonObject(buildMap {
+        put("expected", expected)
+        put("fields", fields.toJson())
+        expectedScheduled?.let { put("expectedScheduled", it) }
+    })
     companion object {
         internal fun fromJson(raw: JsonObject) = CanonicalEventCorrection(
             requireNotNull(raw["expected"] as? JsonObject),
             CanonicalEventCorrectionFields.fromJson(requireNotNull(raw["fields"] as? JsonObject)),
+            raw["expectedScheduled"]?.let { it as JsonObject },
         )
     }
 }
@@ -67,7 +76,89 @@ private fun correctionLeg(id: String, amount: Double) = JsonObject(mapOf(
 
 /** Fail closed for unknown, ambiguous or unsupported linked historical shapes. */
 internal fun canonicalEventCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? =
-    if ("loanId" in raw) loanPaymentCorrectionFields(raw) else ordinaryEventCorrectionFields(raw)
+    when {
+        "loanId" in raw -> loanPaymentCorrectionFields(raw)
+        raw.string("kind") == "expense" -> planExpenseCorrectionFields(raw)
+        else -> ordinaryEventCorrectionFields(raw)
+    }
+
+private fun planExpenseCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? = runCatching {
+    require(raw.string("kind") == "expense")
+    require(raw.keys.all { it in commonKeys || it in setOf("accountId", "recurringId") })
+    require(raw["counterpartyId"] == null)
+    val fields = CanonicalEventCorrectionFields.fromJson(raw)
+    val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))
+    LocalDate.parse(requireNotNull(raw.string("date")))
+    require(raw.string("id")?.let { it.isNotBlank() && it == it.trim() } == true)
+    val account = requireNotNull(fields.accountId)
+    require(account.isNotBlank() && account == account.trim() && account != CREDIT_ACCOUNT_ID)
+    if ("recurringId" in raw) require(raw.string("recurringId")?.let {
+        it.isNotBlank() && it == it.trim()
+    } == true)
+    require(sameExpenseSnapshot(requireNotNull(raw["legs"]), JsonArray(listOf(correctionLeg(account, -amount)))))
+    require(listOf("savingAmount", "receivableDelta", "creditDelta").all { raw[it] == null || raw.number(it) == 0.0 })
+    fields
+}.getOrNull()
+
+/** Completion links are reverse references. Reject even one ambiguous or malformed owner. */
+internal fun CanonicalFinanceDocument.completedScheduleSnapshots(): Map<String, JsonObject> {
+    val schedules = state.array("scheduled").filterIsInstance<JsonObject>()
+    val counts = schedules.groupingBy { it.string("id") }.eachCount()
+    return schedules.filter { it.string("completedEventId") != null }
+        .groupBy { requireNotNull(it.string("completedEventId")) }
+        .mapNotNull { (eventId, rows) ->
+            val row = rows.singleOrNull() ?: return@mapNotNull null
+            val id = row.string("id")
+            if (id.isNullOrBlank() || id != id.trim() || counts[id] != 1 ||
+                row.string("status") != "completed" ||
+                row.string("kind") !in setOf("expense", "income", "transfer") ||
+                !runCatching { LocalDate.parse(requireNotNull(row.string("dueDate"))) }.isSuccess)
+                null else eventId to row
+        }.toMap()
+}
+
+private fun scheduleMatchesEvent(schedule: JsonObject, event: JsonObject): Boolean =
+    schedule.string("kind") == event.string("kind") &&
+        event.keys.none { it in setOf("recurringId", "loanId", "feeForEventId", "statementId", "counterpartyId") }
+
+internal fun CanonicalFinanceDocument.scheduledCorrectionLinkMatches(correction: CanonicalEventCorrection): Boolean {
+    val id = correction.expected.string("id") ?: return false
+    val hasLink = state.array("scheduled").filterIsInstance<JsonObject>().any { it.string("completedEventId") == id }
+    val expected = correction.expectedScheduled
+    if (!hasLink) return expected == null
+    val current = completedScheduleSnapshots()[id] ?: return false
+    return expected != null && sameExpenseSnapshot(current, expected) &&
+        scheduleMatchesEvent(current, correction.expected)
+}
+
+internal fun CanonicalFinanceDocument.correctedPlanExpense(
+    correction: CanonicalEventCorrection, metadata: JsonObject, nowIso: String,
+): PreparedCanonicalCreditStatementEvent {
+    val original = requireNotNull(planExpenseCorrectionFields(correction.expected))
+    val recurringId = correction.expected.string("recurringId")
+    require(recurringId != null || correction.expectedScheduled != null)
+    require(recurringId == null || allCanonicalRecurringItems().count { it.id == recurringId } == 1)
+    val fields = correction.fields
+    val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))
+    val account = requireNotNull(fields.accountId)
+    require(fields == CanonicalEventCorrectionFields(amount, accountId = account))
+    val date = requireNotNull(metadata.string("date"))
+    LocalDate.parse(date)
+    if (fields == original && date == correction.expected.string("date")) {
+        return PreparedCanonicalCreditStatementEvent(metadata.updated("updatedAt", JsonPrimitive(nowIso)),
+            state.array("creditStatements"))
+    }
+    require(account.isNotBlank() && account == account.trim() && account != CREDIT_ACCOUNT_ID &&
+        canonicalAccounts().singleOrNull { it.id == account }?.kind?.let { it != "credit" } == true) {
+        "Διάλεξε διαθέσιμο λογαριασμό πληρωμής."
+    }
+    val candidate = metadata.updated("accountId", JsonPrimitive(account))
+        .updated("amount", JsonPrimitive(amount))
+        .updated("legs", JsonArray(listOf(correctionLeg(account, -amount))))
+        .updated("updatedAt", JsonPrimitive(nowIso))
+    require(planExpenseCorrectionFields(candidate) == fields)
+    return PreparedCanonicalCreditStatementEvent(candidate, state.array("creditStatements"))
+}
 
 private fun ordinaryEventCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? = runCatching {
     val kind = requireNotNull(raw.string("kind"))
@@ -123,20 +214,30 @@ private fun ordinaryEventCorrectionFields(raw: JsonObject): CanonicalEventCorrec
 internal fun CanonicalFinanceDocument.correctableEventSnapshots(): Map<String,JsonObject> {
     val events = state.array("events").filterIsInstance<JsonObject>()
     val blockedIds = events.mapNotNull { it.string("feeForEventId") }.toSet() +
-        state.array("scheduled").filterIsInstance<JsonObject>().mapNotNull { it.string("completedEventId") } +
         effectiveLegacyTransactions().map { it.id }
+    val scheduledIds = state.array("scheduled").filterIsInstance<JsonObject>()
+        .mapNotNull { it.string("completedEventId") }.toSet()
+    val scheduleSnapshots = completedScheduleSnapshots()
+    val recurringCounts by lazy { allCanonicalRecurringItems().groupingBy { it.id }.eachCount() }
     val statements = state.array("creditStatements").filterIsInstance<JsonObject>().groupBy { it.string("id") }
     val loanRows by lazy { canonicalLoanBalanceRows().groupBy { it.id } }
     return events.groupBy { it.string("id") }.mapNotNull { (id,rows) ->
-        val raw = rows.singleOrNull()
-        val statementId = raw?.string("statementId")
+        if (id == null || id in blockedIds) return@mapNotNull null
+        val raw = rows.singleOrNull() ?: return@mapNotNull null
+        val statementId = raw.string("statementId")
         val validStatement = statementId == null || (statementId.isNotBlank() &&
-            statements[statementId]?.singleOrNull()?.string("cardId") == raw?.string("cardId") &&
-            raw?.string("cardId") != null)
-        val validLoan = raw?.string("loanId")?.let { loanId ->
-            loanRows[loanId]?.singleOrNull()?.let { loanPaymentKindMatches(requireNotNull(raw), it) } == true
+            statements[statementId]?.singleOrNull()?.string("cardId") == raw.string("cardId") &&
+            raw.string("cardId") != null)
+        val validLoan = raw.string("loanId")?.let { loanId ->
+            loanRows[loanId]?.singleOrNull()?.let { loanPaymentKindMatches(raw, it) } == true
         } ?: true
-        if (id != null && id !in blockedIds && raw != null && validStatement && validLoan &&
+        val recurringId = raw.string("recurringId")
+        val validRecurring = recurringId == null || recurringCounts[recurringId] == 1
+        val validSchedule = id !in scheduledIds ||
+            scheduleSnapshots[id]?.let { scheduleMatchesEvent(it, raw) } == true
+        val supportedExpense = raw.string("kind") != "expense" ||
+            raw.string("loanId") != null || recurringId != null || id in scheduledIds
+        if (validStatement && validLoan && validRecurring && validSchedule && supportedExpense &&
             canonicalEventCorrectionFields(raw) != null) id to raw else null
     }.toMap()
 }

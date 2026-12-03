@@ -258,9 +258,14 @@ data class EditCanonicalActivity(
         if (date != null) metadata = metadata.updated("date", JsonPrimitive(date.trim()))
         if (subcategory != null) metadata = metadata.updated("subcategory",
             subcategory.trim().takeIf(String::isNotBlank)?.let(::JsonPrimitive))
-        return if (correction.expected.string("loanId") != null)
-            document.correctedLoanPayment(correction, metadata, nowIso)
-        else document.correctedOrdinaryEvent(correction, metadata, nowIso)
+        require(document.scheduledCorrectionLinkMatches(correction)) {
+            "Η σύνδεση του προγραμματισμού άλλαξε. Άνοιξε ξανά την κίνηση."
+        }
+        return when {
+            correction.expected.string("loanId") != null -> document.correctedLoanPayment(correction, metadata, nowIso)
+            correction.expected.string("kind") == "expense" -> document.correctedPlanExpense(correction, metadata, nowIso)
+            else -> document.correctedOrdinaryEvent(correction, metadata, nowIso)
+        }
     }
 
     internal fun eventCorrectionSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
@@ -431,6 +436,14 @@ data class EditCanonicalActivity(
                 if (current.string("kind") == "transfer") require(
                     isRecognizedLoanReturnNote(normalizedNote) == isRecognizedLoanReturnNote(current.string("note").orEmpty())
                 ) { "Η αλλαγή περιγραφής δεν μπορεί να αλλάξει την αναγνώριση επιστροφής δανείου." }
+            }
+            if ("recurringId" in current || document.state.array("scheduled").filterIsInstance<JsonObject>()
+                    .any { it.string("completedEventId") == transactionId }) {
+                require(events.count { (it as? JsonObject)?.string("id") == transactionId } == 1 &&
+                    document.effectiveLegacyTransactions().none { it.id == transactionId })
+                require(normalizedDate == null || normalizedDate == current.string("date")) {
+                    "Η ημερομηνία συνδεδεμένης πληρωμής απαιτεί ασφαλή οικονομική διόρθωση."
+                }
             }
             val updatedEvent = commonUpdates(current).updated("updatedAt", JsonPrimitive(nowIso))
             val updatedEvents = events.toMutableList().apply { this[eventIndex] = updatedEvent }
