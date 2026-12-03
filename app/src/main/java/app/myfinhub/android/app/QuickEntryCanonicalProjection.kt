@@ -3,6 +3,8 @@ package app.myfinhub.android.app
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.canonicalAccounts
+import app.myfinhub.android.core.data.manualReconciliationPreview
+import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import app.myfinhub.android.core.data.canonicalCards
 import app.myfinhub.android.core.data.canonicalCounterpartyDirectory
 import app.myfinhub.android.core.data.canonicalCounterpartyKindForEvent
@@ -200,7 +202,17 @@ internal fun projectQuickEntryState(
         incomeCategories = incomeCategories,
         defaultExpenseAccountId = defaultExpenseId,
         defaultIncomeAccountId = defaultIncomeId,
-    )
+    ).let { projectReconciliation(document, it) }
+}
+
+private fun projectReconciliation(document: CanonicalFinanceDocument, state: QuickEntryUiState): QuickEntryUiState {
+    val preview = if (state.kind == QuickEntryKind.RECONCILIATION) runCatching {
+        document.manualReconciliationPreview(state.accountId, state.dateText,
+            state.actualBalanceText.toCurrencyCentsOrNull(),
+            state.statementMovementText.toCurrencyCentsOrNull())
+    }.getOrNull() else null
+    return state.copy(reconciliationPreview = preview,
+        reviewedReconciliation = state.reviewedReconciliation?.takeIf { it == preview })
 }
 
 /**
@@ -243,7 +255,7 @@ internal fun reduceQuickEntryWithCanonicalStatements(
             )
         }
         else -> reduced
-    }
+    }.let { projectReconciliation(document, it) }
 }
 
 /**

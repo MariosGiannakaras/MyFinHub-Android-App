@@ -1,5 +1,7 @@
 package app.myfinhub.android.feature.quickentry
 
+import app.myfinhub.android.core.data.CanonicalReconciliationPreview
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -303,7 +305,11 @@ class QuickEntryReducerTest {
                 kind = QuickEntryKind.RECONCILIATION,
                 amountText = "",
                 actualBalanceText = "1035,25",
-            ),
+            ).let { draft ->
+                val preview = CanonicalReconciliationPreview(draft.accountId, draft.dateText, 100000,
+                    103525, differenceCents = 3525)
+                reduceQuickEntry(draft.copy(reconciliationPreview = preview), QuickEntryAction.ConfirmReconciliation(true))
+            },
             QuickEntryAction.Save,
         )
         assertNull(valid.validationMessage)
@@ -400,7 +406,12 @@ class QuickEntryReducerTest {
                 ),
             )
 
-            val result = reduceQuickEntry(draft, QuickEntryAction.Save)
+            val reviewed = if (kind == QuickEntryKind.RECONCILIATION) {
+                val preview = CanonicalReconciliationPreview(draft.accountId, draft.dateText, 100000,
+                    125040, differenceCents = 25040)
+                reduceQuickEntry(draft.copy(reconciliationPreview = preview), QuickEntryAction.ConfirmReconciliation(true))
+            } else draft
+            val result = reduceQuickEntry(reviewed, QuickEntryAction.Save)
 
             assertNull("${kind.name}: ${result.validationMessage}", result.validationMessage)
             assertTrue("${kind.name} did not create a preview", result.savedSummary != null)

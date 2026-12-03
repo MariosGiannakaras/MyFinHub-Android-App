@@ -620,6 +620,7 @@ class CanonicalTransactionEntryMutationTest {
                 date = "2026-09-02",
                 actualBalance = 1_035.25,
                 accountId = "acc-main",
+                reconciliationReview = document.manualReconciliationPreview("acc-main", "2026-09-02", 103525),
             ),
             "evt-reconcile",
             now,

@@ -10,6 +10,8 @@ import app.myfinhub.android.feature.quickentry.QuickEntryUiState
 import app.myfinhub.android.feature.quickentry.canonicalFundingDrafts
 import app.myfinhub.android.feature.quickentry.canonicalLinkedFeeDraft
 import app.myfinhub.android.feature.quickentry.multiFunding
+import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
+import app.myfinhub.android.feature.quickentry.reconciliationInputsMatch
 
 internal fun createQuickEntryCanonicalMutation(
     document: CanonicalFinanceDocument,
@@ -20,7 +22,12 @@ internal fun createQuickEntryCanonicalMutation(
     require(state.validationMessage == null) { "Η φόρμα κίνησης δεν είναι έγκυρη." }
 
     val actualBalance = if (state.kind == QuickEntryKind.RECONCILIATION) {
-        state.actualBalanceText.replace(',', '.').toDoubleOrNull()
+        requireNotNull(state.actualBalanceText.toCurrencyCentsOrNull()).div(100.0)
+            .also {
+                val review = requireNotNull(state.reviewedReconciliation)
+                require(review == state.reconciliationPreview && state.reconciliationInputsMatch(review) &&
+                    review.problem(true) == null)
+            }
     } else {
         null
     }
@@ -58,6 +65,7 @@ internal fun createQuickEntryCanonicalMutation(
         // The explicit source remains correct even if the user note says Pay & Save.
         savingSource = if (state.kind == QuickEntryKind.SAVING) "manual_transfer" else null,
         actualBalance = actualBalance,
+        reconciliationReview = state.reviewedReconciliation.takeIf { state.kind == QuickEntryKind.RECONCILIATION },
         funding = state.canonicalFundingDrafts(),
         linkedFee = state.canonicalLinkedFeeDraft(),
         parts = if (state.kind == QuickEntryKind.SPLIT) {

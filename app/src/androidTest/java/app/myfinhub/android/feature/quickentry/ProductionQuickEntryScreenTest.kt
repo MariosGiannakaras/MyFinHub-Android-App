@@ -1,5 +1,7 @@
 package app.myfinhub.android.feature.quickentry
 
+import app.myfinhub.android.core.data.CanonicalReconciliationPreview
+
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.SideEffect
@@ -266,7 +268,7 @@ class ProductionQuickEntryScreenTest {
     }
 
     @Test
-    fun requiredAmountsAndLendingPersonGateSubmissionButValidZeroReconciliationIsAccepted() {
+    fun requiredAmountsAndLendingPersonGateSubmissionAndReconciliationRequiresReview() {
         var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
         composeRule.setContent {
             MyFinHubTheme {
@@ -284,8 +286,19 @@ class ProductionQuickEntryScreenTest {
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
         composeRule.runOnIdle { state = validState(QuickEntryKind.RECONCILIATION).copy(actualBalanceText = "") }
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
-        composeRule.runOnIdle { state = state.copy(actualBalanceText = "0") }
+        composeRule.runOnIdle {
+            val preview = CanonicalReconciliationPreview(state.accountId, state.dateText, 100000,
+                0, differenceCents = -100000)
+            state = state.copy(actualBalanceText = "0", reconciliationPreview = preview)
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { state = reduceQuickEntry(state, QuickEntryAction.ConfirmReconciliation(true)) }
         composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            val preview = state.reconciliationPreview!!.copy(verifiedBalanceCents = 100000, differenceCents = 0)
+            state = state.copy(actualBalanceText = "1000", reconciliationPreview = preview)
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
     }
 
     @Test
@@ -435,6 +448,19 @@ class ProductionQuickEntryScreenTest {
         }
     }
 
+    @Test
+    fun reconciliationReviewCheckboxEnablesSaveAndChangingSearchInvalidatesIt() {
+        var state by mutableStateOf(validState(QuickEntryKind.RECONCILIATION).copy(reviewedReconciliation = null))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("reconciliation_confirm").performScrollTo().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.onNodeWithTag("reconciliation_statement_amount").performScrollTo().performTextReplacement("12,34")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(
         kind = kind,
         amountText = if (kind == QuickEntryKind.RECONCILIATION) "" else "15,00",
@@ -451,5 +477,11 @@ class ProductionQuickEntryScreenTest {
             QuickEntrySplitPartDraft("p2", category = "Μετακίνηση", amountText = "4,90"),
         ),
         dirty = true,
-    )
+    ).let { draft ->
+        if (kind == QuickEntryKind.RECONCILIATION) {
+            val preview = CanonicalReconciliationPreview(draft.accountId, draft.dateText, 100000,
+                125040, differenceCents = 25040)
+            draft.copy(reconciliationPreview = preview, reviewedReconciliation = preview)
+        } else draft
+    }
 }
