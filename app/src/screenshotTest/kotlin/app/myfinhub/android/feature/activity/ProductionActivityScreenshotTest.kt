@@ -489,3 +489,46 @@ private fun ProductionActivityPlanPaymentCorrectionFixture(scheduled: Boolean) {
         )
     }
 }
+
+
+@PreviewTest
+@Preview(name = "production_activity_reconciliation_correction_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ProductionActivityReconciliationCorrectionLightScreenshot() { ProductionActivityReconciliationCorrectionFixture(false) }
+
+@PreviewTest
+@Preview(name = "production_activity_reconciliation_correction_dark_large_font", widthDp = 412, heightDp = 915,
+    fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionActivityReconciliationCorrectionDarkLargeFontScreenshot() { ProductionActivityReconciliationCorrectionFixture(true) }
+
+@Composable
+private fun ProductionActivityReconciliationCorrectionFixture(darkTheme: Boolean) {
+    val adjustment = kotlinx.serialization.json.Json.parseToJsonElement("""
+        {"id":"adjust","kind":"reconciliation","date":"2026-10-20","note":"Συμφωνία υπολοίπου",
+         "amount":15.75,"accountId":"bank","legs":[{"accountId":"bank","amount":-15.75}],
+         "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+    """.trimIndent()) as kotlinx.serialization.json.JsonObject
+    val document = app.myfinhub.android.core.data.CanonicalFinanceDocument(
+        kotlinx.serialization.json.Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"bank","kind":"bank"},{"id":"cash","kind":"cash"}],
+               "snapshots":[{"date":"2026-10-01","balances":{"bank":1000,"cash":100}}]},
+             "state":{"events":[
+                 {"id":"expense","kind":"expense","date":"2026-10-18","amount":20,"note":"Αγορά",
+                  "accountId":"bank","legs":[{"accountId":"bank","amount":-20}]},$adjustment]}}
+        """.trimIndent()) as kotlinx.serialization.json.JsonObject)
+    val item = ActivityItem("adjust", "20 Οκτ", ActivityKind.TRANSFER, "Συμφωνία υπολοίπου",
+        "Συμφωνία υπολοίπου", -15.75, "Πειραιώς", null, rawDate = "2026-10-20", accountId = "bank",
+        canonicalKind = "reconciliation", eventCorrectionSnapshot = adjustment)
+    val accounts = listOf(QuickEntryAccountOption("bank", "Πειραιώς", "bank"),
+        QuickEntryAccountOption("cash", "Μετρητά", "cash"))
+    MyFinHubTheme(darkTheme = darkTheme) {
+        ActivityEditScreen(
+            item = item, categoryOptions = emptyList(),
+            accountOptions = accounts.map { ActivityAccountOption(it.id, it.label) },
+            mutationInFlight = false, mutationBlocked = false, onBack = {},
+            onSave = { _, _, _, _, _ -> }, onSaved = {}, eventAccountOptions = accounts,
+            onSaveEvent = { _, _, _, _, _ -> }, reconciliationDocument = document,
+        )
+    }
+}

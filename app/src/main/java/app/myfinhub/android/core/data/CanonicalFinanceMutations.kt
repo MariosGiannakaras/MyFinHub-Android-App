@@ -257,7 +257,9 @@ data class EditCanonicalActivity(
             sameExpenseSnapshot(current, prepared.event) && prepared.statements == document.state.array("creditStatements")
         }.getOrDefault(false)
 
-    private fun correctedEvent(document: CanonicalFinanceDocument): PreparedCanonicalCreditStatementEvent {
+    private fun correctedEvent(
+        document: CanonicalFinanceDocument, validateReview: Boolean = true,
+    ): PreparedCanonicalCreditStatementEvent {
         val correction = requireNotNull(eventCorrection)
         require(legacyType == null && legacyAmount == null && legacyAccountId == null &&
             legacyFromAccountId == null && legacyToAccountId == null && expenseCorrection == null &&
@@ -270,7 +272,10 @@ data class EditCanonicalActivity(
         require(document.scheduledCorrectionLinkMatches(correction)) {
             "Η σύνδεση του προγραμματισμού άλλαξε. Άνοιξε ξανά την κίνηση."
         }
+        require(correction.reconciliationReview == null || correction.expected.string("kind") == "reconciliation")
         return when {
+            correction.expected.string("kind") == "reconciliation" ->
+                document.correctedReconciliation(correction, metadata, nowIso, validateReview)
             correction.expected.string("loanId") != null -> document.correctedLoanPayment(correction, metadata, nowIso)
             correction.expected.string("kind") == "expense" -> document.correctedPlanExpense(correction, metadata, nowIso)
             else -> document.correctedOrdinaryEvent(correction, metadata, nowIso)
@@ -280,7 +285,7 @@ data class EditCanonicalActivity(
     internal fun eventCorrectionSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
         runCatching {
             val current = document.uniqueCorrectableEvent(transactionId) ?: return@runCatching false
-            val prepared = correctedEvent(document)
+            val prepared = correctedEvent(document, validateReview = false)
             sameExpenseSnapshot(current, prepared.event) &&
                 prepared.statements == document.state.array("creditStatements")
         }.getOrDefault(false)

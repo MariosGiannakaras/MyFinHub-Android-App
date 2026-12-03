@@ -3,6 +3,8 @@ package app.myfinhub.android.feature.activity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,6 +14,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.core.data.CanonicalEventCorrection
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.EditCanonicalActivity
+import app.myfinhub.android.core.data.array
+import app.myfinhub.android.core.data.updated
+import app.myfinhub.android.core.data.withMutableState
+import app.myfinhub.android.core.data.uniqueCorrectableEvent
 import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
 import app.myfinhub.android.core.data.CanonicalLinkedFeeCorrection
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
@@ -20,6 +28,7 @@ import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.quickentry.QuickEntryAccountOption
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -403,6 +412,74 @@ class ActivityExpenseCorrectionComposeTest {
             assertEquals("bank", writes.single().fields.accountId)
             assertEquals(35.55, writes.single().fields.amount, 0.001)
             assertEquals(null, writes.single().expectedScheduled)
+        }
+    }
+
+    @Test fun reconciliationEditorRequiresFreshReviewAndSavesTheSignedReplacement() {
+        val adjustment = Json.parseToJsonElement("""
+            {"id":"adjust","kind":"reconciliation","date":"2026-10-20","note":"Συμφωνία",
+             "amount":15.75,"accountId":"bank","legs":[{"accountId":"bank","amount":-15.75}],
+             "source":"user","createdAt":"2026-10-20T08:00:00Z","updatedAt":"2026-10-20T08:00:00Z"}
+        """).jsonObject
+        val source = mutableStateOf(CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"bank","kind":"bank"},{"id":"cash","kind":"cash"}],
+               "snapshots":[{"date":"2026-10-01","balances":{"bank":1000,"cash":100}}]},
+             "state":{"events":[$adjustment]}}
+        """).jsonObject))
+        val current = mutableStateOf(ActivityItem("adjust", "20 Οκτ", ActivityKind.TRANSFER,
+            "Συμφωνία", "Συμφωνία", -15.75, "Τράπεζα", null,
+            rawDate = "2026-10-20", accountId = "bank", canonicalKind = "reconciliation",
+            eventCorrectionSnapshot = adjustment))
+        val writes = mutableListOf<CanonicalEventCorrection>()
+        val completion = mutableStateOf(0L)
+        var saved = 0
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = current.value, categoryOptions = emptyList(),
+                accountOptions = eventAccounts.map { ActivityAccountOption(it.id, it.label) },
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> error("Expected reviewed event correction") },
+                onSaved = { saved++ }, eventAccountOptions = eventAccounts,
+                expenseCorrectionCompletion = completion.value,
+                reconciliationDocument = source.value,
+                onSaveEvent = { date, note, category, subcategory, correction ->
+                    writes += correction
+                    source.value = EditCanonicalActivity("adjust", note, category, "2026-10-21T08:00:00Z",
+                        date = date, subcategory = subcategory, eventCorrection = correction).apply(source.value)
+                    current.value = current.value.copy(amount = 20.75,
+                        eventCorrectionSnapshot = source.value.uniqueCorrectableEvent("adjust"))
+                    completion.value++
+                },
+            )
+        } }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithTag("activity_reconciliation_balance").performScrollTo().performTextReplacement("1015,75")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithTag("reconciliation_confirm").performScrollTo().assertIsOff().performClick().assertIsOn()
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        rule.runOnIdle {
+            val late = Json.parseToJsonElement("""
+                {"id":"late","kind":"expense","date":"2026-10-19","amount":5,"accountId":"bank",
+                 "legs":[{"accountId":"bank","amount":-5}]}
+            """).jsonObject
+            val doc = source.value
+            source.value = doc.withMutableState(doc.state.updated("events",
+                JsonArray(doc.state.array("events") + late)), "2026-10-21T07:00:00Z")
+        }
+        rule.onNodeWithTag("reconciliation_confirm").assertIsOff()
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithTag("reconciliation_confirm").performScrollTo().performClick().assertIsOn()
+        rule.onNodeWithTag("reconciliation_statement_amount").performScrollTo().performTextReplacement("5,00")
+        rule.onNodeWithTag("reconciliation_confirm").performScrollTo().assertIsOff()
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithTag("reconciliation_confirm").performClick().assertIsOn()
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, writes.size)
+            assertEquals(adjustment, writes.single().expected)
+            assertEquals(JsonPrimitive(2075L), writes.single().reconciliationReview?.get("differenceCents"))
+            assertEquals(JsonPrimitive(500L), writes.single().reconciliationReview?.get("statementMovementCents"))
+            assertEquals(1, saved)
         }
     }
 }
