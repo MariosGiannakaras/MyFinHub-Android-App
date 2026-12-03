@@ -226,6 +226,58 @@ class ActivityExpenseCorrectionComposeTest {
         rule.onNodeWithText("Η συνδεδεμένη κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
     }
 
+    @Test fun linkedLoanLiabilityEditorUsesAmountAndCountWithoutSelectingCreditCard() {
+        val snapshot = Json.parseToJsonElement("""
+            {"id":"loan-payment","kind":"card_payment","date":"2026-10-20","note":"Δόση: Υποχρέωση",
+             "loanId":"liability","installmentCount":1,"amount":71.25,"fromAccountId":"bank",
+             "legs":[{"accountId":"bank","amount":-71.25},{"accountId":"credit-card","amount":71.25}],
+             "creditDelta":71.25,"source":"user","createdAt":"2026-10-20T08:00:00Z",
+             "updatedAt":"2026-10-20T08:00:00Z"}
+        """.trimIndent()).jsonObject
+        val current = mutableStateOf(transferItem.copy(
+            id = "loan-payment", canonicalKind = "card_payment", note = "Δόση: Υποχρέωση",
+            amount = 71.25, fromAccountId = "bank", toAccountId = null, accountLabel = "Τράπεζα",
+            eventCorrectionSnapshot = snapshot, linkedLoanPayment = true,
+        ))
+        val writes = mutableListOf<CanonicalEventCorrection>()
+        val completion = mutableStateOf(0L)
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = current.value, categoryOptions = emptyList(),
+                accountOptions = eventAccounts.map { ActivityAccountOption(it.id, it.label) },
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> error("Expected loan correction") },
+                onSaved = { error("Unpersisted request must not navigate") },
+                eventAccountOptions = eventAccounts, expenseCorrectionCompletion = completion.value,
+                onSaveEvent = { _, _, _, _, correction -> writes += correction },
+            )
+        } }
+        rule.onNodeWithText("Πιστωτική κάρτα").assertDoesNotExist()
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        val amount = rule.onNodeWithTag("activity_event_correction_amount")
+        val count = rule.onNodeWithTag("activity_loan_correction_count")
+        amount.performScrollTo().performTextReplacement("91,25")
+        count.performScrollTo().performTextReplacement("0")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        count.performTextReplacement("2")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle {
+            assertEquals(1, writes.size)
+            assertEquals(snapshot, writes.single().expected)
+            assertEquals(91.25, writes.single().fields.amount, 0.001)
+            assertEquals(2, writes.single().fields.installmentCount)
+            assertEquals(null, writes.single().fields.cardId)
+            completion.value++
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        rule.runOnIdle {
+            current.value = current.value.copy(eventCorrectionSnapshot = JsonObject(snapshot +
+                ("updatedAt" to JsonPrimitive("2026-10-20T09:00:00Z"))))
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithText("Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
+    }
+
     @Test fun splitCorrectionComputesExactTotalAndKeepsExistingPartIds() {
         val snapshot = Json.parseToJsonElement("""
             {"id":"split","kind":"split","date":"2026-10-20","note":"Αγορές",

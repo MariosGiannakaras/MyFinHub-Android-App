@@ -258,7 +258,9 @@ data class EditCanonicalActivity(
         if (date != null) metadata = metadata.updated("date", JsonPrimitive(date.trim()))
         if (subcategory != null) metadata = metadata.updated("subcategory",
             subcategory.trim().takeIf(String::isNotBlank)?.let(::JsonPrimitive))
-        return document.correctedOrdinaryEvent(correction, metadata, nowIso)
+        return if (correction.expected.string("loanId") != null)
+            document.correctedLoanPayment(correction, metadata, nowIso)
+        else document.correctedOrdinaryEvent(correction, metadata, nowIso)
     }
 
     internal fun eventCorrectionSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
@@ -419,6 +421,17 @@ data class EditCanonicalActivity(
         if (eventIndex >= 0) {
             require(legacyType == null) { "Τα στοιχεία ποσού/λογαριασμού των events δεν τροποποιούνται." }
             val current = events[eventIndex] as JsonObject
+            if (current.string("loanId") != null) {
+                require(events.count { (it as? JsonObject)?.string("id") == transactionId } == 1 &&
+                    document.effectiveLegacyTransactions().none { it.id == transactionId })
+                // Older metadata-only intents must not bypass linked financial/date validation.
+                require(normalizedDate == null || normalizedDate == current.string("date")) {
+                    "Η ημερομηνία πληρωμής δανείου απαιτεί ασφαλή οικονομική διόρθωση."
+                }
+                if (current.string("kind") == "transfer") require(
+                    isRecognizedLoanReturnNote(normalizedNote) == isRecognizedLoanReturnNote(current.string("note").orEmpty())
+                ) { "Η αλλαγή περιγραφής δεν μπορεί να αλλάξει την αναγνώριση επιστροφής δανείου." }
+            }
             val updatedEvent = commonUpdates(current).updated("updatedAt", JsonPrimitive(nowIso))
             val updatedEvents = events.toMutableList().apply { this[eventIndex] = updatedEvent }
             return document.withMutableState(document.state.updated("events", JsonArray(updatedEvents)), nowIso)

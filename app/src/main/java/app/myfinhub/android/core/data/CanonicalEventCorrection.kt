@@ -15,6 +15,7 @@ data class CanonicalEventCorrectionFields(
     val person: String? = null,
     val expectedReturnDate: String? = null,
     val parts: List<CanonicalTransactionSplitDraft> = emptyList(),
+    val installmentCount: Int? = null,
 ) {
     internal fun toJson() = JsonObject(buildMap {
         put("amount", JsonPrimitive(amount))
@@ -25,6 +26,7 @@ data class CanonicalEventCorrectionFields(
         person?.let { put("person", JsonPrimitive(it)) }
         expectedReturnDate?.let { put("expectedReturnDate", JsonPrimitive(it)) }
         if (parts.isNotEmpty()) put("parts", canonicalSplitCorrectionRows(parts))
+        installmentCount?.let { put("installmentCount", JsonPrimitive(it)) }
     })
 
     companion object {
@@ -34,6 +36,11 @@ data class CanonicalEventCorrectionFields(
             raw["parts"]?.let { rows ->
                 (rows as JsonArray).map { splitCorrectionPart(it as JsonObject) }
             }.orEmpty(),
+            raw["installmentCount"]?.let {
+                val count = requireNotNull(raw.number("installmentCount"))
+                require(count.isFinite() && count in 1.0..Int.MAX_VALUE.toDouble() && count % 1.0 == 0.0)
+                count.toInt()
+            },
         )
     }
 }
@@ -58,8 +65,11 @@ private fun correctionLeg(id: String, amount: Double) = JsonObject(mapOf(
     "accountId" to JsonPrimitive(id), "amount" to JsonPrimitive(amount),
 ))
 
-/** Fail closed for linked, unknown, ambiguous or noncanonical historical shapes. */
-internal fun canonicalEventCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? = runCatching {
+/** Fail closed for unknown, ambiguous or unsupported linked historical shapes. */
+internal fun canonicalEventCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? =
+    if ("loanId" in raw) loanPaymentCorrectionFields(raw) else ordinaryEventCorrectionFields(raw)
+
+private fun ordinaryEventCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? = runCatching {
     val kind = requireNotNull(raw.string("kind"))
     val fields = CanonicalEventCorrectionFields.fromJson(raw)
     val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))
@@ -116,13 +126,17 @@ internal fun CanonicalFinanceDocument.correctableEventSnapshots(): Map<String,Js
         state.array("scheduled").filterIsInstance<JsonObject>().mapNotNull { it.string("completedEventId") } +
         effectiveLegacyTransactions().map { it.id }
     val statements = state.array("creditStatements").filterIsInstance<JsonObject>().groupBy { it.string("id") }
+    val loanRows by lazy { canonicalLoanBalanceRows().groupBy { it.id } }
     return events.groupBy { it.string("id") }.mapNotNull { (id,rows) ->
         val raw = rows.singleOrNull()
         val statementId = raw?.string("statementId")
         val validStatement = statementId == null || (statementId.isNotBlank() &&
             statements[statementId]?.singleOrNull()?.string("cardId") == raw?.string("cardId") &&
             raw?.string("cardId") != null)
-        if (id != null && id !in blockedIds && raw != null && validStatement &&
+        val validLoan = raw?.string("loanId")?.let { loanId ->
+            loanRows[loanId]?.singleOrNull()?.let { loanPaymentKindMatches(requireNotNull(raw), it) } == true
+        } ?: true
+        if (id != null && id !in blockedIds && raw != null && validStatement && validLoan &&
             canonicalEventCorrectionFields(raw) != null) id to raw else null
     }.toMap()
 }
@@ -134,13 +148,14 @@ internal fun CanonicalFinanceDocument.correctedOrdinaryEvent(
     correction: CanonicalEventCorrection, metadata: JsonObject, nowIso: String,
 ): PreparedCanonicalCreditStatementEvent {
     val expected = correction.expected
-    val currentFields = requireNotNull(canonicalEventCorrectionFields(expected))
+    val currentFields = requireNotNull(ordinaryEventCorrectionFields(expected))
     val fields = correction.fields
     val kind = requireNotNull(expected.string("kind"))
     val id = requireNotNull(expected.string("id"))
     val date = requireNotNull(metadata.string("date"))
     LocalDate.parse(date)
     val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))
+    require(fields.installmentCount == null)
     require(kind == "split" || fields.parts.isEmpty()) { "Τα μέρη επιτρέπονται μόνο σε σύνθετη αγορά." }
     if (kind == "split") {
         require(fields.fromAccountId == null && fields.toAccountId == null && fields.cardId == null &&

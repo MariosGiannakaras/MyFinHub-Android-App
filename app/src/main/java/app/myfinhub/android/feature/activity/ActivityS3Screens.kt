@@ -89,6 +89,7 @@ import app.myfinhub.android.core.data.CanonicalEventCorrectionFields
 import app.myfinhub.android.core.data.CanonicalTransactionSplitDraft
 import app.myfinhub.android.core.data.canonicalSplitCorrectionTotal
 import app.myfinhub.android.core.data.canonicalEventCorrectionFields
+import app.myfinhub.android.core.data.isRecognizedLoanReturnNote
 import app.myfinhub.android.core.data.ordinaryEventAccountKinds
 import app.myfinhub.android.core.data.ordinaryEventTransferKinds
 import app.myfinhub.android.core.data.ordinaryEventCardKinds
@@ -1697,6 +1698,21 @@ fun ActivityEditScreen(
     val editEvent = editLinkedFinancial ||
         (!isLegacy && expectedGroup == null && onSaveEvent != null && originalEventFields != null)
     val eventKind = expectedEvent?.string("kind").orEmpty()
+    val editLoan = editEvent && expectedEvent?.string("loanId") != null
+    val editLoanInstallments = editLoan && eventKind != "transfer"
+    val loanDateReadOnly = item.linkedLoanPayment && !editLoan
+    var installmentCountText by rememberSaveable(item.id) {
+        mutableStateOf(originalEventFields?.installmentCount?.toString().orEmpty())
+    }
+    val loanCount = installmentCountText.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
+        ?.toIntOrNull()?.takeIf { it > 0 }
+    val loanCountValid = !editLoanInstallments || loanCount != null
+    val loanNoteValid = when {
+        editLoan && eventKind == "transfer" -> isRecognizedLoanReturnNote(note)
+        loanDateReadOnly && item.canonicalKind == "transfer" ->
+            isRecognizedLoanReturnNote(note) == isRecognizedLoanReturnNote(item.note)
+        else -> true
+    }
     val fixedStatement = eventKind == "card_payment" && expectedEvent?.string("statementId") != null
     val fixedPerson = expectedEvent?.string("counterpartyId") != null
     var eventAmountText by rememberSaveable(item.id) {
@@ -1734,13 +1750,14 @@ fun ActivityEditScreen(
     val eventDraft = eventCents?.let { cents ->
         CanonicalEventCorrectionFields(
             amount = centsToMoney(cents),
-            accountId = eventAccount.takeIf { eventKind in ordinaryEventAccountKinds },
+            accountId = eventAccount.takeIf { eventKind in ordinaryEventAccountKinds || (editLoan && eventKind == "expense") },
             fromAccountId = eventFrom.takeIf { eventKind in ordinaryEventTransferKinds || eventKind == "card_payment" },
             toAccountId = eventTo.takeIf { eventKind in ordinaryEventTransferKinds },
-            cardId = eventCard.takeIf { eventKind in ordinaryEventCardKinds },
+            cardId = eventCard.takeIf { !editLoan && eventKind in ordinaryEventCardKinds },
             person = eventPerson.trim().takeIf { eventKind in setOf("lending","repayment") },
             expectedReturnDate = eventDueDate.trim().takeIf { eventKind == "lending" && it.isNotBlank() },
             parts = splitDraft.orEmpty(),
+            installmentCount = loanCount.takeIf { editLoanInstallments },
         )
     }
     val eventDirty = editEvent && eventDraft != originalEventFields
@@ -1758,15 +1775,17 @@ fun ActivityEditScreen(
     }
     val eventSourceChoices = eligibleAccountChoices.filter { (id,_) ->
         eventAccounts.any { it.id == id && (eventKind != "saving_cash_offset" || it.isSavingContributionSource) } &&
-            (eventKind != "card_payment" || id in eventPaymentSourceIds[eventCard].orEmpty())
+            (editLoan || eventKind != "card_payment" || id in eventPaymentSourceIds[eventCard].orEmpty())
     }
     val eventTargetChoices = eligibleAccountChoices.filter { (id,_) ->
         eventAccounts.any { it.id == id && (eventKind != "withdrawal" || it.kind == "cash") &&
-            (eventKind != "saving_cash_offset" || it.isSavingsDestination) } && id != eventFrom
+            ((eventKind != "saving_cash_offset" && !editLoan) || it.isSavingsDestination) } && id != eventFrom
     }
     val eventCards = expenseFundingChoices.filter { it.first.startsWith("credit:") }
         .map { it.first.removePrefix("credit:") to it.second }
     val eventRouteValid = when {
+        editLoan && eventKind == "expense" -> eventSourceChoices.any { it.first == eventAccount }
+        editLoan && eventKind == "card_payment" -> eventSourceChoices.any { it.first == eventFrom }
         eventKind in ordinaryEventAccountKinds -> eventSourceChoices.any { it.first == eventAccount }
         eventKind in ordinaryEventTransferKinds -> eventSourceChoices.any { it.first == eventFrom } &&
             eventTargetChoices.any { it.first == eventTo }
@@ -1852,7 +1871,8 @@ fun ActivityEditScreen(
         (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
         !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null) &&
-        !eventVersionChanged && eventValid && (!linkedFinancialChange || linkedDraft != null)
+        !eventVersionChanged && eventValid && loanCountValid && loanNoteValid &&
+        (!loanDateReadOnly || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
 
     val saveBusy = mutationInFlight || (saveRequested && !mutationBlocked)
     val saveHint = when {
@@ -1866,6 +1886,8 @@ fun ActivityEditScreen(
         expenseVersionChanged -> "Η αγορά άλλαξε. Άνοιξε ξανά την κίνηση."
         eventVersionChanged -> "Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση."
         linkedFinancialChange && linkedDraft == null -> "Έλεγξε τα δύο θετικά ακριβή ποσά και το σύνολο της χρέωσης."
+        !loanCountValid -> "Συμπλήρωσε θετικό ακέραιο πλήθος δόσεων."
+        !loanNoteValid -> "Η περιγραφή πρέπει να διατηρεί την αναγνώριση επιστροφής δανείου."
         editSplit && !eventValid -> "Έλεγξε τον λογαριασμό και τουλάχιστον δύο μέρη με θετικά ακριβή ποσά."
         !eventValid -> "Έλεγξε το θετικό ακριβές ποσό, τους διαθέσιμους λογαριασμούς και τα στοιχεία κίνησης."
         needsExpenseCorrection && correctedSources == null -> "Επίλεξε διαφορετικές διαθέσιμες πηγές με θετικά ακριβή ποσά (έως μία πιστωτική)."
@@ -2224,14 +2246,28 @@ fun ActivityEditScreen(
                             amountsVisible || LocalInspectionMode.current)
                     } ?: "—")
                 }
-                if (eventKind in ordinaryEventCardKinds) {
+                if (editLoanInstallments) MyFinHubOutlinedField(
+                    value = installmentCountText, onValueChange = { installmentCountText = it },
+                    label = "Πλήθος δόσεων",
+                    modifier = Modifier.testTag("activity_loan_correction_count"),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    errorMessage = if (!loanCountValid) "Θετικός ακέραιος αριθμός." else null,
+                    enabled = fieldsEnabled,
+                )
+                if (editLoan) Text(
+                    if (editLoanInstallments) "Πληρωμή συνδεδεμένου δανείου. Το ποσό και το πλήθος δόσεων ελέγχονται στο υπόλοιπο του ίδιου δανείου."
+                    else "Επιστροφή στο ίδιο δάνειο. Η περιγραφή πρέπει να ξεκινά με ΕΠΙΣΤΡΟΦΗ ή RETURN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!editLoan && eventKind in ordinaryEventCardKinds) {
                     if (fixedStatement) ActivityReadField("Συνδεδεμένη πιστωτική",
                         eventCards.firstOrNull { it.first == eventCard }?.second.takeIf { editLinkedFinancial }
                             ?: item.cardLabel.orEmpty())
                     else S3ChoiceField("Πιστωτική κάρτα", eventCard, eventCards, enabled = fieldsEnabled,
                         onSelected = { eventCard = it })
                 }
-                if (eventKind in ordinaryEventAccountKinds) {
+                if (eventKind in ordinaryEventAccountKinds || (editLoan && eventKind == "expense")) {
                     S3ChoiceField("Λογαριασμός", eventAccount, eventSourceChoices, enabled = fieldsEnabled,
                         onSelected = { eventAccount = it })
                 }
@@ -2342,7 +2378,11 @@ fun ActivityEditScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            DateEntryField(
+            if (loanDateReadOnly) {
+                ActivityReadField("Ημερομηνία", date)
+                Text("Η ιστορική πληρωμή δανείου δεν είναι διαθέσιμη για ασφαλή οικονομική διόρθωση.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else DateEntryField(
                 value = date,
                 onValueChange = { if (!mutationInFlight && !saveRequested && !item.pendingSync) date = it },
                 label = "Ημερομηνία",
