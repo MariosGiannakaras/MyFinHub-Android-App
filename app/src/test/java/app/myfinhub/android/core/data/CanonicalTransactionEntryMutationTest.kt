@@ -695,6 +695,85 @@ class CanonicalTransactionEntryMutationTest {
         )
     }
 
+    private fun splitForCorrection(): CanonicalFinanceDocument =
+        createCanonicalTransactionEntryMutation(document, CanonicalTransactionEntryDraft(
+            kind = "split", date = "2026-09-02", accountId = "acc-main", note = "Αγορές",
+            parts = listOf(
+                CanonicalTransactionSplitDraft("part-1", "Market", "Τρόφιμα", "Σούπερ μάρκετ", 10.10),
+                CanonicalTransactionSplitDraft("part-2", "Parking", "Μετακίνηση", amount = 4.90),
+            ),
+        ), "split-edit", now).apply(document)
+
+    @Test
+    fun splitCorrectionDerivesOneExpensePreservesIdsAndRebuildsCategoryAndAccountEffects() {
+        val existing = splitForCorrection()
+        val snapshot = requireNotNull(existing.uniqueCorrectableEvent("split-edit"))
+        val original = requireNotNull(canonicalEventCorrectionFields(snapshot))
+        val parts = listOf(original.parts[0].copy(amount = 12.35),
+            original.parts[1].copy(category = "Άλλο", amount = 7.65),
+            CanonicalTransactionSplitDraft("part-3", "Καφές", "Τρόφιμα", amount = 0.30))
+        val edit = ordinaryEdit(existing, "split-edit") { it.copy(amount = 20.30, accountId = "acc-cash", parts = parts) }
+        val intent = PendingCanonicalMutationIntent.fromMutation(edit, "split-correction")
+        assertTrue(!intent.isSatisfiedBy(existing))
+        val corrected = intent.asMutation().apply(existing)
+        val actual = requireNotNull(corrected.uniqueCorrectableEvent("split-edit"))
+        assertEquals(1, corrected.canonicalEvents().size)
+        for (key in listOf("id", "kind", "createdAt", "source")) assertEquals(snapshot[key], actual[key])
+        assertEquals(parts, canonicalEventCorrectionFields(actual)?.parts)
+        assertEquals(1000.0, corrected.accountBalances("2026-09-02").getValue("acc-main"), 0.001)
+        assertEquals(79.70, corrected.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+        assertEquals(20.30, corrected.monthlyFlow("2026-09").expense, 0.001)
+        val item = projectCanonicalProduct(corrected, LocalDate.parse("2026-09-02")).activityState.items.single()
+        assertEquals(listOf(12.35, 7.65, 0.30), item.splitParts.map { it.amount })
+        assertEquals(12.65, requireNotNull(item.categoryContributions).getValue("Τρόφιμα"), 0.001)
+        assertEquals(7.65, requireNotNull(item.categoryContributions).getValue("Άλλο"), 0.001)
+        assertTrue(intent.isSatisfiedBy(corrected))
+        assertEquals(corrected.raw, intent.asMutation().apply(corrected).raw)
+        val next = PendingCanonicalMutationIntent.fromMutation(ordinaryEdit(corrected,"split-edit") {
+            it.copy(amount = 20.0, parts = it.parts.take(2))
+        }, "split-remove")
+        assertEquals(listOf(intent, next), compactPendingMutationIntents(listOf(intent), next))
+        val removed = next.asMutation().apply(corrected)
+        assertEquals(2, removed.canonicalEvents().single().parts.size)
+        assertTrue(!intent.isSatisfiedBy(removed))
+        assertTrue(runCatching { intent.asMutation().apply(removed) }.isFailure)
+        assertTrue(next.isSatisfiedBy(removed))
+        val deleted = DeleteCanonicalActivity("split-edit", now).apply(removed)
+        assertEquals(0.0, deleted.monthlyFlow("2026-09").expense, 0.001)
+        assertEquals(100.0, deleted.accountBalances("2026-09-02").getValue("acc-cash"), 0.001)
+    }
+
+    @Test
+    fun splitCorrectionRejectsSubcentDuplicateMissingSourceMismatchedTotalAndMalformedHistory() {
+        val existing = splitForCorrection()
+        val snapshot = requireNotNull(existing.uniqueCorrectableEvent("split-edit"))
+        val fields = requireNotNull(canonicalEventCorrectionFields(snapshot))
+        val invalid = listOf(
+            fields.copy(amount = 15.01),
+            fields.copy(accountId = "unknown", amount = 15.0),
+            fields.copy(parts = listOf(fields.parts.first(), fields.parts.first()), amount = 20.20),
+            fields.copy(parts = listOf(fields.parts.first()), amount = 10.10),
+            fields.copy(parts = listOf(fields.parts.first().copy(amount = 10.101), fields.parts.last())),
+            fields.copy(parts = listOf(fields.parts.first().copy(amount = 0.0), fields.parts.last()), amount = 4.90),
+            fields.copy(cardId = "card-credit"),
+        )
+        invalid.forEach { bad ->
+            assertTrue(runCatching { ordinaryEdit(existing, "split-edit") { bad }.apply(existing) }.isFailure)
+        }
+        fun altered(event: JsonObject) = existing.copy(raw = JsonObject(existing.raw +
+            ("state" to existing.state.updated("events", JsonArray(listOf(event))))))
+        val malformed = altered(snapshot.updated("amount", JsonPrimitive(15.01)))
+        assertTrue(malformed.correctableEventSnapshots().isEmpty())
+        val linked = altered(snapshot.updated("recurringId", JsonPrimitive("repeat")))
+        assertTrue(linked.correctableEventSnapshots().isEmpty())
+        val stale = altered(snapshot.updated("note", JsonPrimitive("Web αλλαγή")))
+        val intent = PendingCanonicalMutationIntent.fromMutation(ordinaryEdit(existing, "split-edit") {
+            it.copy(amount = 16.0, parts = listOf(it.parts.first().copy(amount = 11.10), it.parts.last()))
+        }, "split-stale")
+        assertTrue(!intent.isSatisfiedBy(stale))
+        assertTrue(runCatching { intent.asMutation().apply(stale) }.isFailure)
+    }
+
     private fun appendOrdinary(
         source: CanonicalFinanceDocument, id: String, kind: String, amount: Double,
         account: String? = null, from: String? = null, to: String? = null,
