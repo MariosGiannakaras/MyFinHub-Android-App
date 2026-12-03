@@ -1700,7 +1700,15 @@ fun ActivityEditScreen(
     val eventKind = expectedEvent?.string("kind").orEmpty()
     val editLoan = editEvent && expectedEvent?.string("loanId") != null
     val editLoanInstallments = editLoan && eventKind != "transfer"
+    val expectedScheduledJson = rememberSaveable(item.id) { item.scheduledCorrectionSnapshot?.toString().orEmpty() }
+    val expectedScheduled = remember(expectedScheduledJson) {
+        runCatching { Json.parseToJsonElement(expectedScheduledJson) as JsonObject }.getOrNull()
+    }
+    val editScheduled = editEvent && expectedScheduled != null
+    val editRecurring = editEvent && expectedEvent?.string("recurringId") != null
+    val planDateReadOnly = item.linkedPlanPayment && !editScheduled && !editRecurring
     val loanDateReadOnly = item.linkedLoanPayment && !editLoan
+    val editSingleExpense = editEvent && eventKind == "expense"
     var installmentCountText by rememberSaveable(item.id) {
         mutableStateOf(originalEventFields?.installmentCount?.toString().orEmpty())
     }
@@ -1750,7 +1758,7 @@ fun ActivityEditScreen(
     val eventDraft = eventCents?.let { cents ->
         CanonicalEventCorrectionFields(
             amount = centsToMoney(cents),
-            accountId = eventAccount.takeIf { eventKind in ordinaryEventAccountKinds || (editLoan && eventKind == "expense") },
+            accountId = eventAccount.takeIf { eventKind in ordinaryEventAccountKinds || editSingleExpense },
             fromAccountId = eventFrom.takeIf { eventKind in ordinaryEventTransferKinds || eventKind == "card_payment" },
             toAccountId = eventTo.takeIf { eventKind in ordinaryEventTransferKinds },
             cardId = eventCard.takeIf { !editLoan && eventKind in ordinaryEventCardKinds },
@@ -1761,9 +1769,11 @@ fun ActivityEditScreen(
         )
     }
     val eventDirty = editEvent && eventDraft != originalEventFields
+    val scheduledVersionMatches = if (expectedScheduled == null) item.scheduledCorrectionSnapshot == null
+        else item.scheduledCorrectionSnapshot?.let { sameExpenseSnapshot(it, expectedScheduled) } == true
     val eventVersionChanged = editEvent && !editLinkedFinancial && (item.eventCorrectionSnapshot?.let { current ->
         expectedEvent?.let { sameExpenseSnapshot(current,it) }
-    } != true)
+    } != true || !scheduledVersionMatches)
     val eventFinancialChange = editEvent && (eventDirty || date != expectedEvent?.string("date"))
     val linkedFinancialChange = editLinkedFinancial && (eventFinancialChange || feeDirty)
     val linkedDraft = if (editLinkedFinancial && eventDraft != null && eventCents != null && feeCents != null &&
@@ -1784,7 +1794,7 @@ fun ActivityEditScreen(
     val eventCards = expenseFundingChoices.filter { it.first.startsWith("credit:") }
         .map { it.first.removePrefix("credit:") to it.second }
     val eventRouteValid = when {
-        editLoan && eventKind == "expense" -> eventSourceChoices.any { it.first == eventAccount }
+        editSingleExpense -> eventSourceChoices.any { it.first == eventAccount }
         editLoan && eventKind == "card_payment" -> eventSourceChoices.any { it.first == eventFrom }
         eventKind in ordinaryEventAccountKinds -> eventSourceChoices.any { it.first == eventAccount }
         eventKind in ordinaryEventTransferKinds -> eventSourceChoices.any { it.first == eventFrom } &&
@@ -1872,7 +1882,7 @@ fun ActivityEditScreen(
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
         !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null) &&
         !eventVersionChanged && eventValid && loanCountValid && loanNoteValid &&
-        (!loanDateReadOnly || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
+        (!(loanDateReadOnly || planDateReadOnly) || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
 
     val saveBusy = mutationInFlight || (saveRequested && !mutationBlocked)
     val saveHint = when {
@@ -1926,6 +1936,7 @@ fun ActivityEditScreen(
         requestedLinkedFee,
         requestedLinkedFinancial,
         item.eventCorrectionSnapshot,
+        item.scheduledCorrectionSnapshot,
         requestedEventCorrection,
         expenseCorrectionCompletion,
     ) {
@@ -1951,7 +1962,7 @@ fun ActivityEditScreen(
         } == true
         val eventPersisted = !requestedEventCorrection ||
             (item.eventCorrectionSnapshot?.let(::canonicalEventCorrectionFields) == eventDraft &&
-                eventDraft != null && item.eventCorrectionSnapshot != expectedEvent)
+                eventDraft != null && item.eventCorrectionSnapshot != expectedEvent && scheduledVersionMatches)
         val financialRequest = requestedExpenseCorrection || requestedLinkedFee || requestedEventCorrection
         val expenseAttemptFinished = !financialRequest ||
             (!mutationInFlight && expenseCorrectionCompletion != requestedExpenseCompletion)
@@ -2030,7 +2041,7 @@ fun ActivityEditScreen(
                                 date, note.trim(), category, subcategory, expectedGroup,
                             ) else if (editEvent) requireNotNull(onSaveEvent)(
                                 date,note.trim(),category,subcategory,
-                                CanonicalEventCorrection(requireNotNull(expectedEvent),requireNotNull(eventDraft)),
+                                CanonicalEventCorrection(requireNotNull(expectedEvent),requireNotNull(eventDraft),expectedScheduled),
                             ) else if (needsExpenseCorrection) requireNotNull(onSaveExpense)(
                                 date, note.trim(), category, subcategory,
                                 CanonicalExpenseCorrection(requireNotNull(expectedExpense), requireNotNull(correctedSources)),
@@ -2260,6 +2271,12 @@ fun ActivityEditScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (editRecurring || editScheduled) Text(
+                    if (editRecurring) "Διορθώνεται μόνο η πραγματοποιημένη πληρωμή, όχι το πάγιο."
+                    else "Διορθώνεται μόνο η πραγματοποιημένη κίνηση. Ο αρχικός προγραμματισμός παραμένει.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (!editLoan && eventKind in ordinaryEventCardKinds) {
                     if (fixedStatement) ActivityReadField("Συνδεδεμένη πιστωτική",
                         eventCards.firstOrNull { it.first == eventCard }?.second.takeIf { editLinkedFinancial }
@@ -2267,7 +2284,7 @@ fun ActivityEditScreen(
                     else S3ChoiceField("Πιστωτική κάρτα", eventCard, eventCards, enabled = fieldsEnabled,
                         onSelected = { eventCard = it })
                 }
-                if (eventKind in ordinaryEventAccountKinds || (editLoan && eventKind == "expense")) {
+                if (eventKind in ordinaryEventAccountKinds || editSingleExpense) {
                     S3ChoiceField("Λογαριασμός", eventAccount, eventSourceChoices, enabled = fieldsEnabled,
                         onSelected = { eventAccount = it })
                 }
@@ -2378,9 +2395,10 @@ fun ActivityEditScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (loanDateReadOnly) {
+            if (loanDateReadOnly || planDateReadOnly) {
                 ActivityReadField("Ημερομηνία", date)
-                Text("Η ιστορική πληρωμή δανείου δεν είναι διαθέσιμη για ασφαλή οικονομική διόρθωση.",
+                Text(if (loanDateReadOnly) "Η ιστορική πληρωμή δανείου δεν είναι διαθέσιμη για ασφαλή οικονομική διόρθωση."
+                    else "Η συνδεδεμένη πληρωμή δεν είναι διαθέσιμη για ασφαλή οικονομική διόρθωση.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else DateEntryField(
                 value = date,

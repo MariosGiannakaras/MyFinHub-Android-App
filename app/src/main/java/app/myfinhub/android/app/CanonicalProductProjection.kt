@@ -99,6 +99,7 @@ import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.data.correctableExpenseSnapshots
 import app.myfinhub.android.core.data.correctableEventSnapshots
+import app.myfinhub.android.core.data.completedScheduleSnapshots
 import app.myfinhub.android.core.data.matchesFinancialProvider
 import app.myfinhub.android.core.data.linkedFeeGroup
 
@@ -249,6 +250,10 @@ val uniqueEventCounterpartyIds = document.state.array("events")
     }.toMap()
 val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
 val eventCorrectionSnapshots = document.correctableEventSnapshots()
+val completedScheduleSnapshots = document.completedScheduleSnapshots()
+val linkedPlanIds = (document.state.array("events").filterIsInstance<JsonObject>()
+    .filter { "recurringId" in it }.mapNotNull { it.string("id") } +
+    document.state.array("scheduled").filterIsInstance<JsonObject>().mapNotNull { it.string("completedEventId") }).toSet()
 val linkedIds = document.state.array("events").filterIsInstance<JsonObject>()
     .flatMap { row -> row.string("feeForEventId")?.let { listOfNotNull(it, row.string("id")) }.orEmpty() }
     .toSet()
@@ -276,6 +281,9 @@ val activityItems = buildActivityItems(
         eventCorrectionSnapshot = if (item.isLegacyTransaction) null else eventCorrectionSnapshots[item.id],
         linkedLoanPayment = !item.isLegacyTransaction &&
             events.getOrNull(item.canonicalSourceOrdinal)?.loanId != null,
+        scheduledCorrectionSnapshot = if (!item.isLegacyTransaction && item.id in eventCorrectionSnapshots)
+            completedScheduleSnapshots[item.id] else null,
+        linkedPlanPayment = !item.isLegacyTransaction && item.id in linkedPlanIds,
     )
 }
 

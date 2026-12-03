@@ -339,4 +339,70 @@ class ActivityExpenseCorrectionComposeTest {
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
         rule.onNodeWithText("Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
     }
+
+    @Test fun scheduledEditSendsOriginalCompletionSnapshotAndRejectsChangedPlan() {
+        val plan = Json.parseToJsonElement("""
+            {"id":"plan","kind":"transfer","status":"completed","completedEventId":"transfer",
+             "dueDate":"2026-10-19","amount":35,"fromAccountId":"bank","toAccountId":"cash"}
+        """.trimIndent()).jsonObject
+        val current = mutableStateOf(transferItem.copy(scheduledCorrectionSnapshot = plan, linkedPlanPayment = true))
+        val writes = mutableListOf<CanonicalEventCorrection>()
+        val completion = mutableStateOf(0L)
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = current.value, categoryOptions = emptyList(),
+                accountOptions = eventAccounts.map { ActivityAccountOption(it.id, it.label) },
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> error("Expected event correction") },
+                onSaved = {}, eventAccountOptions = eventAccounts,
+                expenseCorrectionCompletion = completion.value,
+                onSaveEvent = { _, _, _, _, correction -> writes += correction },
+            )
+        } }
+        rule.onNodeWithTag("activity_event_correction_amount").performScrollTo().performTextReplacement("43,21")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, writes.size)
+            assertEquals(plan, writes.single().expectedScheduled)
+            assertEquals(43.21, writes.single().fields.amount, 0.001)
+            completion.value++
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        rule.runOnIdle {
+            current.value = current.value.copy(scheduledCorrectionSnapshot = JsonObject(plan +
+                ("amount" to JsonPrimitive(37))))
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        rule.onNodeWithText("Η κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
+    }
+
+    @Test fun recurringExpenseUsesSingleSourceCorrectionRatherThanIndependentPurchase() {
+        val recurring = Json.parseToJsonElement("""
+            {"id":"recurring","kind":"expense","date":"2026-10-20","note":"Πάγιο",
+             "amount":40,"accountId":"bank","recurringId":"rent",
+             "legs":[{"accountId":"bank","amount":-40}]}
+        """.trimIndent()).jsonObject
+        val paid = ActivityItem("recurring", "20 Οκτ", ActivityKind.EXPENSE, "Πάγιο",
+            "Πάγιο", -40.0, "Τράπεζα", null, rawDate = "2026-10-20", accountId = "bank",
+            eventCorrectionSnapshot = recurring, linkedPlanPayment = true)
+        val writes = mutableListOf<CanonicalEventCorrection>()
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = paid, categoryOptions = emptyList(),
+                accountOptions = eventAccounts.map { ActivityAccountOption(it.id, it.label) },
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> error("Expected event correction") },
+                onSaved = {}, eventAccountOptions = eventAccounts,
+                onSaveEvent = { _, _, _, _, correction -> writes += correction },
+            )
+        } }
+        rule.onNodeWithTag("activity_event_correction_amount").performScrollTo().performTextReplacement("35,55")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(recurring, writes.single().expected)
+            assertEquals("bank", writes.single().fields.accountId)
+            assertEquals(35.55, writes.single().fields.amount, 0.001)
+            assertEquals(null, writes.single().expectedScheduled)
+        }
+    }
 }

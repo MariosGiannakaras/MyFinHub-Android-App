@@ -2,11 +2,14 @@ package app.myfinhub.android.core.data
 
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** Web lending.ts / scheduled.ts goldens for as-of limits and atomic finance transitions. */
@@ -170,5 +173,72 @@ class WebScheduledLendingAsOfLifecycleTest {
             CompleteCanonicalScheduledTransaction("rent","repaid","2026-10-17",at).apply(base)
         }
         assertTrue(base.canonicalScheduled().all { it.status=="pending" })
+    }
+
+    @Test fun correctionsOfAllThreeCompletedKindsPreserveTheirPlannedRowsAndReplaceOnlyActualMoney() {
+        var document = base
+        for (id in listOf("rent", "bonus", "move")) {
+            document = CompleteCanonicalScheduledTransaction(id, "$id-event", "2026-10-17", at).apply(document)
+        }
+        val originalPlans = document.state.array("scheduled")
+        val unrelatedEvents = document.state.array("events").take(3)
+        val edits = listOf(
+            "rent" to CanonicalEventCorrectionFields(53.21, accountId = "savings"),
+            "bonus" to CanonicalEventCorrectionFields(110.25, accountId = "savings"),
+            "move" to CanonicalEventCorrectionFields(22.17, fromAccountId = "savings", toAccountId = "salary"),
+        )
+        for ((id, fields) in edits) {
+            val eventId = "$id-event"
+            val before = requireNotNull(document.uniqueCorrectableEvent(eventId))
+            val plan = requireNotNull(document.completedScheduleSnapshots()[eventId])
+            assertTrue(eventId !in document.correctableExpenseSnapshots())
+            val edit = EditCanonicalActivity(eventId, "Διόρθωση", "", "2026-10-19T10:00:00Z",
+                date = "2026-10-19", eventCorrection = CanonicalEventCorrection(before, fields, plan))
+            val intent = PendingCanonicalMutationIntent.fromMutation(edit, "edit-$eventId")
+            assertFalse(intent.isSatisfiedBy(document))
+            document = intent.asMutation().apply(document)
+            assertTrue(intent.isSatisfiedBy(document))
+            assertEquals(document.raw, edit.apply(document).raw)
+            assertEquals(fields, canonicalEventCorrectionFields(requireNotNull(document.uniqueCorrectableEvent(eventId))))
+            assertEquals(originalPlans, document.state.array("scheduled"))
+            assertEquals(unrelatedEvents, document.state.array("events").take(3))
+            assertEquals(6, document.state.array("events").size)
+        }
+        assertEquals(532.17, document.accountBalances("2026-10-19")["salary"]!!, 0.001)
+        assertEquals(234.87, document.accountBalances("2026-10-19")["savings"]!!, 0.001)
+        assertEquals(0, document.cashFlowForecast(LocalDate.parse("2026-10-19"), 30)
+            .sourceCounts["scheduled"] ?: 0)
+    }
+
+    @Test fun staleOrAmbiguousCompletionCannotRetargetOrAcknowledgeAQueuedCorrection() {
+        val paid = CompleteCanonicalScheduledTransaction("rent", "rent-event", "2026-10-17", at).apply(base)
+        val original = requireNotNull(paid.uniqueCorrectableEvent("rent-event"))
+        val plan = requireNotNull(paid.completedScheduleSnapshots()["rent-event"])
+        val edit = EditCanonicalActivity("rent-event", "Διόρθωση", "", "2026-10-19T10:00:00Z",
+            date = "2026-10-19", eventCorrection = CanonicalEventCorrection(original,
+                CanonicalEventCorrectionFields(53.21, accountId = "savings"), plan))
+        val intent = PendingCanonicalMutationIntent.fromMutation(edit, "edit-rent")
+        val corrected = intent.asMutation().apply(paid)
+        fun withPlans(doc: CanonicalFinanceDocument, vararg rows: JsonObject) =
+            doc.withMutableState(doc.state.updated("scheduled", JsonArray(rows.toList())), at)
+        for (bad in listOf(
+            emptyList(),
+            listOf(plan.updated("completedEventId", JsonPrimitive("different"))),
+            listOf(plan.updated("status", JsonPrimitive("pending"))),
+            listOf(plan.updated("kind", JsonPrimitive("income"))),
+            listOf(plan, plan.updated("id", JsonPrimitive("duplicate-owner"))),
+            listOf(plan, plan.updated("completedEventId", null)),
+            listOf(plan.updated("amount", JsonPrimitive(300))),
+        )) {
+            assertTrue(runCatching { intent.asMutation().apply(withPlans(paid, *bad.toTypedArray())) }.isFailure)
+            assertFalse(intent.isSatisfiedBy(withPlans(corrected, *bad.toTypedArray())))
+        }
+        assertTrue(runCatching {
+            edit.copy(eventCorrection = CanonicalEventCorrection(original,
+                CanonicalEventCorrectionFields(53.21, accountId = "savings"))).apply(paid)
+        }.isFailure)
+        assertTrue(runCatching {
+            EditCanonicalActivity("rent-event", "Νοίκι", "", at, date = "2026-10-19").apply(paid)
+        }.isFailure)
     }
 }
