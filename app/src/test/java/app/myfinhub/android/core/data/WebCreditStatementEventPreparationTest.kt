@@ -1,6 +1,7 @@
 package app.myfinhub.android.core.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -66,6 +67,52 @@ class WebCreditStatementEventPreparationTest {
             withClosingDay.state.array("creditStatements").map { (it as JsonObject).string("id") })
         val rerun = append(withClosingDay, event("p2","2026-10-25","card_purchase","visa"))
         assertEquals(withClosingDay.raw,rerun.raw)
+    }
+
+    @Test fun derivedPurchaseReceiptUsesStoredCycleAndRejectsConflictingLinksOrMoney() {
+        val purchase = event("receipt", "2026-10-25", "card_purchase", "visa")
+        val pending = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(purchase, now), "receipt-intent", PendingMutationSyncState.NEEDS_REVIEW)
+        val committed = pending.asMutation().apply(data)
+        val row = committed.state.array("events").single() as JsonObject
+        val cycle = committed.state.array("creditStatements").single() as JsonObject
+        assertEquals("visa:2026-11-25", row.string("statementId"))
+        assertTrue(pending.isSatisfiedBy(committed))
+        assertEquals(committed.raw, pending.asMutation().apply(committed).raw)
+
+        val changedCards = committed.state.array("cards").map {
+            val card = it as JsonObject
+            if (card.string("id") == "visa") card.updated("statementClosingDay", JsonPrimitive(10)) else card
+        }
+        val changedConfig = committed.withMutableState(
+            committed.state.updated("cards", JsonArray(changedCards)), now)
+        assertTrue(pending.isSatisfiedBy(changedConfig))
+        assertEquals(changedConfig.raw, pending.asMutation().apply(changedConfig).raw)
+
+        val wrongCycle = cycle.updated("cardId", JsonPrimitive("debit"))
+        val wrongBoundary = cycle.updated("openDate", JsonPrimitive("2026-10-26"))
+        for (cycles in listOf(listOf(wrongCycle), listOf(wrongBoundary), listOf(cycle, cycle))) {
+            val conflict = committed.withMutableState(
+                committed.state.updated("creditStatements", JsonArray(cycles)), now)
+            assertFalse(pending.isSatisfiedBy(conflict))
+            assertTrue(runCatching { pending.asMutation().apply(conflict) }.isFailure)
+            val beforeAppend = conflict.withMutableState(
+                conflict.state.updated("events", JsonArray(emptyList())), now)
+            // A cross-card record makes preparation remain unlinked, so only
+            // malformed/ambiguous automatic associations must fail the append.
+            if (cycles.first().string("cardId") == "visa") {
+                assertTrue(runCatching { pending.asMutation().apply(beforeAppend) }.isFailure)
+            }
+        }
+        val changedAmount = committed.withMutableState(
+            committed.state.updated("events", JsonArray(listOf(row.updated("amount", JsonPrimitive(26))))), now)
+        assertFalse(pending.isSatisfiedBy(changedAmount))
+        assertTrue(runCatching { pending.asMutation().apply(changedAmount) }.isFailure)
+
+        // The genuinely empty legacy statement ID also permitted automatic assignment.
+        val emptyLink = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(purchase.updated("statementId", JsonPrimitive("")), now), "empty-link")
+        assertTrue(emptyLink.isSatisfiedBy(committed))
     }
 
     @Test fun paymentsWithoutStatementStayUnlinkedAndValidPaymentLinkIsRetained() {
@@ -197,7 +244,7 @@ class WebCreditStatementEventPreparationTest {
     @Test fun mixedFundingExpenseCreatesStatementButPlainExpenseDoesNot() {
         val withCash = data.copy(raw = JsonObject(data.raw + ("seed" to
             Json.parseToJsonElement("""{"accounts":[{"id":"cash","kind":"cash","name":"Cash"}]}""").jsonObject)))
-        val first = createCanonicalTransactionEntryMutation(
+        val mutation = createCanonicalTransactionEntryMutation(
             withCash,
             CanonicalTransactionEntryDraft(
                 kind = "expense", date = "2026-10-20", amount = 130.0,
@@ -206,7 +253,11 @@ class WebCreditStatementEventPreparationTest {
                     CanonicalPurchaseFundingDraft("credit", "visa", 40.0),
                 ),
             ), "m1", now,
-        ).apply(withCash)
+        )
+        val intent = PendingCanonicalMutationIntent.fromMutation(mutation, "mixed-statement-receipt")
+        val first = intent.asMutation().apply(withCash)
+        assertTrue(intent.isSatisfiedBy(first))
+        assertEquals(first.raw, intent.asMutation().apply(first).raw)
         val created = first.state.array("creditStatements").single() as JsonObject
         assertEquals("visa:2026-10-25", created.string("id"))
         assertEquals(created.string("id"),

@@ -596,10 +596,7 @@ data class PendingCanonicalMutationIntent(
         } else if (payload.obj("event").string("loanId") != null) {
             runCatching { document.loanPaymentAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         } else {
-            val eventId = appendedEventId.orEmpty()
-            eventId.isNotBlank() && document.state.array("events").any {
-                (it as? JsonObject)?.string("id") == eventId
-            }
+            runCatching { document.canonicalAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         }
         PendingMutationKind.CONFIRM_LENDING_PLAN ->
             runCatching { (asMutation() as ConfirmCanonicalLendingPlan).satisfiedBy(document) }.getOrDefault(false)
