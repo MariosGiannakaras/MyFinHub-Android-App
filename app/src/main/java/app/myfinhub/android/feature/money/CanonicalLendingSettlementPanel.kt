@@ -3,10 +3,8 @@ package app.myfinhub.android.feature.money
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -16,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
@@ -124,14 +121,12 @@ internal fun CanonicalLendingSettlementPanel(
                 }
             }
             if (review != null && onConfirm != null && result.isSuccess) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = acknowledged, onCheckedChange = { acknowledged = it },
-                        enabled = !mutationBlocked,
-                        modifier = Modifier.testTag("lending_plan_acknowledge"),
-                    )
-                    Text("Επιβεβαιώνω μόνο το πρόγραμμα, χωρίς καταχώριση είσπραξης.")
-                }
+                CanonicalLendingConfirmationRow(
+                    label = "Επιβεβαιώνω μόνο το πρόγραμμα, χωρίς καταχώριση είσπραξης.",
+                    checked = acknowledged, onCheckedChange = { acknowledged = it },
+                    enabled = !mutationBlocked,
+                    modifier = Modifier.testTag("lending_plan_acknowledge"),
+                )
                 Button(
                     onClick = { acknowledged = false; onConfirm(review) },
                     enabled = acknowledged && !mutationBlocked,

@@ -207,7 +207,7 @@ fun CanonicalFinanceDocument.reviewLendingPlan(
     val previous = matches.singleOrNull()
     if (previous != null) {
         val id = previous.string("id")
-        require(!id.isNullOrBlank() && rows.count { it.string("id") == id } == 1 &&
+        require(!id.isNullOrBlank() && id == id.trim() && rows.count { it.string("id") == id } == 1 &&
             canonicalConfirmedLendingPlanRows().singleOrNull { it.person == person }?.let { it.validationError == null } == true) {
             "Το υπάρχον πρόγραμμα χρειάζεται έλεγχο."
         }

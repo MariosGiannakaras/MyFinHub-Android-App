@@ -2,13 +2,11 @@ package app.myfinhub.android.feature.money
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -19,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,14 +79,12 @@ internal fun CanonicalLendingWriteOffDialog(
                         amountVisibilityText(safeHistoricalMoneyLabel(review.outstandingCents / 100.0), amountsVisible))
                     Text("Μετά τη διαγραφή: " +
                         amountVisibilityText(safeHistoricalMoneyLabel((review.outstandingCents - review.amountCents) / 100.0), amountsVisible))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = acknowledged, onCheckedChange = { acknowledged = it },
-                            enabled = !mutationBlocked,
-                            modifier = Modifier.testTag("lending_writeoff_acknowledge"),
-                        )
-                        Text("Επιβεβαιώνω τη διαγραφή χωρίς είσπραξη.")
-                    }
+                    CanonicalLendingConfirmationRow(
+                        label = "Επιβεβαιώνω τη διαγραφή χωρίς είσπραξη.",
+                        checked = acknowledged, onCheckedChange = { acknowledged = it },
+                        enabled = !mutationBlocked,
+                        modifier = Modifier.testTag("lending_writeoff_acknowledge"),
+                    )
                 }
                 result?.exceptionOrNull()?.let {
                     Text(it.message ?: "Η διαγραφή χρειάζεται έλεγχο.",

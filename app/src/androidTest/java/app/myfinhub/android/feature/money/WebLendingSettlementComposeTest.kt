@@ -130,7 +130,7 @@ class WebLendingSettlementComposeTest {
         } }
         rule.onNodeWithTag("lending_settlement_amount").performTextReplacement("90")
         rule.onNodeWithTag("lending_plan_confirm").performScrollTo().assertIsNotEnabled()
-        rule.onNodeWithTag("lending_plan_acknowledge").performScrollTo().performClick()
+        rule.onNodeWithText("Επιβεβαιώνω μόνο το πρόγραμμα, χωρίς καταχώριση είσπραξης.").performScrollTo().performClick()
         rule.onNodeWithTag("lending_plan_confirm").assertIsEnabled()
         rule.onNodeWithTag("lending_settlement_amount").performScrollTo().performTextReplacement("60")
         rule.onNodeWithTag("lending_plan_confirm").performScrollTo().assertIsNotEnabled()
@@ -153,7 +153,7 @@ class WebLendingSettlementComposeTest {
         rule.onNodeWithTag("lending_writeoff_error").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("lending_writeoff_confirm").assertIsNotEnabled()
         rule.onNodeWithTag("lending_writeoff_amount").performScrollTo().performTextReplacement("20,50")
-        rule.onNodeWithTag("lending_writeoff_acknowledge").performScrollTo().performClick()
+        rule.onNodeWithText("Επιβεβαιώνω τη διαγραφή χωρίς είσπραξη.").performScrollTo().performClick()
         rule.onNodeWithTag("lending_writeoff_confirm").assertIsEnabled()
         rule.runOnIdle { assertNull(reviewed) }
         rule.onNodeWithTag("lending_writeoff_confirm").performClick()
