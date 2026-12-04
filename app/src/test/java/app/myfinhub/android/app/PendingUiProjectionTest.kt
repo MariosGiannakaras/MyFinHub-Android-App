@@ -11,6 +11,7 @@ import app.myfinhub.android.core.data.PendingMutationSyncState
 import app.myfinhub.android.core.data.UpsertOverallBudget
 import app.myfinhub.android.core.data.canonicalFixture
 import app.myfinhub.android.core.data.createCanonicalEventMutation
+import app.myfinhub.android.core.data.projectPendingMutationPrefix
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -215,6 +216,65 @@ class PendingUiProjectionTest {
         )
 
         assertEquals("Έλεγξε το μηνιαίο όριο.", result.planState.message)
+    }
+
+    @Test
+    fun blockedReplayAnnotatesOnlyTheAppliedPrefixAndRetainsQueueCounts() {
+        val server = canonicalFixture()
+        val prefix = PendingCanonicalMutationIntent.fromMutation(
+            EditCanonicalActivity("tx-exp", "Νέα σημείωση", "Τρόφιμα", now),
+            intentId = "valid-edit",
+        )
+        val conflict = PendingCanonicalMutationIntent.fromMutation(
+            createCanonicalEventMutation(
+                document = server,
+                draft = CanonicalEventDraft(
+                    kind = "expense",
+                    date = "2026-08-23",
+                    amount = 4.5,
+                    note = "Different event with existing ID",
+                    category = "Τρόφιμα",
+                    accountId = "acc-main",
+                ),
+                eventId = "evt-exp",
+                nowIso = now,
+            ),
+            intentId = "conflicting-append",
+            syncState = PendingMutationSyncState.NEEDS_REVIEW,
+        )
+        val deletion = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("tx-custom", now), "dependent-delete",
+        )
+        val budget = PendingCanonicalMutationIntent.fromMutation(
+            UpsertOverallBudget(
+                month = "2026-08", amount = 900.0, alertThreshold = 75,
+                budgetId = "budget-pending", nowIso = now,
+            ),
+            "dependent-budget",
+        )
+        val queue = listOf(prefix, conflict, deletion, budget)
+        val replay = projectPendingMutationPrefix(server, queue)
+        assertEquals("conflicting-append", replay.blockedIntentId)
+        assertEquals(1, replay.appliedCount)
+        val projection = projectCanonicalProduct(replay.document, today)
+        val result = projectPendingUi(projection, server, queue, today, replay.appliedCount)
+        assertEquals("Εκκρεμεί επεξεργασία", result.activityState.items.first { it.id == "tx-exp" }.pendingLabel)
+        assertFalse(result.activityState.items.first { it.id == "evt-exp" }.pendingSync)
+        assertFalse(result.activityState.items.first { it.id == "tx-custom" }.pendingSync)
+        assertEquals(projection.activityState.items.map { it.id }, result.activityState.items.map { it.id })
+        assertNull(result.planState.message)
+        val counts = financePendingCounts(queue.size, 1, exposePending = true)
+        assertEquals(4, counts.visibleChangeCount)
+        assertEquals(4, counts.blockingBackupCount)
+        assertEquals(1, counts.visibleReviewCount)
+
+        val blockedAtStart = projectPendingMutationPrefix(server, queue.drop(1))
+        assertEquals(0, blockedAtStart.appliedCount)
+        val unchanged = projectCanonicalProduct(server, today)
+        val stale = unchanged.copy(planState = unchanged.planState.copy(message = "Αλλαγή budget · Προς συγχρονισμό"))
+        val cleared = projectPendingUi(stale, server, queue.drop(1), today, blockedAtStart.appliedCount)
+        assertTrue(cleared.activityState.items.none { it.pendingSync })
+        assertNull(cleared.planState.message)
     }
 
     private fun projectWithPending(

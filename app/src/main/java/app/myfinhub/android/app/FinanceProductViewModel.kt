@@ -176,6 +176,8 @@ sealed interface FinanceProductState {
         /** Always reflects the durable queue, even when pending UI is intentionally hidden online. */
         val backupPendingChangeCount: Int = 0,
         val expenseCorrectionCompletion: Long = 0,
+        /** Number of intents represented by this projection (not the durable queue size). */
+        val appliedPendingCount: Int = 0,
     ) : FinanceProductState
     data class Failure(
         val message: String,
@@ -336,6 +338,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                                 saving = existing.saving,
                                 offline = true,
                                 issue = existing.issue,
+                                appliedPendingCount = existing.appliedPendingCount.coerceAtMost(pendingMutations.size),
                             )
                         }
                     }
@@ -407,6 +410,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                     saving = existing.saving,
                     offline = true,
                     issue = existing.issue,
+                    appliedPendingCount = existing.appliedPendingCount.coerceAtMost(pendingMutations.size),
                 )
             }
         }
@@ -2313,7 +2317,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 "Μια εκκρεμής αλλαγή δεν ταιριάζει με τα τρέχοντα δεδομένα. Διατηρήθηκε για έλεγχο μαζί με τις επόμενες αλλαγές.",
             )
         } else issue
-        return readyForDocument(pendingProjection.document, previous, saving, offline, effectiveIssue)
+        return readyForDocument(
+            pendingProjection.document, previous, saving, offline, effectiveIssue,
+            appliedPendingCount = pendingProjection.appliedCount,
+        )
     }
 
     private fun readyForDocument(
@@ -2321,7 +2328,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         previous: CanonicalProductProjection?,
         saving: Boolean,
         offline: Boolean,
-        issue: FinanceSyncIssue? = null,
+        issue: FinanceSyncIssue?,
+        appliedPendingCount: Int,
     ): FinanceProductState.Ready {
         val projection = projectCanonicalProduct(
             document, LocalDate.now(), previous,
@@ -2334,7 +2342,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             exposePending = exposePending,
         )
         return FinanceProductState.Ready(
-            projection = if (exposePending) markPendingTransactions(projection) else projection,
+            projection = if (exposePending) markPendingTransactions(projection, appliedPendingCount) else projection,
             saving = saving,
             issue = issue,
             offline = offline,
@@ -2344,6 +2352,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             pendingReviewCount = counts.visibleReviewCount,
             backupPendingChangeCount = counts.blockingBackupCount,
             expenseCorrectionCompletion = expenseCorrectionCompletion,
+            appliedPendingCount = appliedPendingCount,
         )
     }
 
@@ -2352,6 +2361,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         saving: Boolean = false,
         offline: Boolean = false,
         issue: FinanceSyncIssue? = null,
+        appliedPendingCount: Int = pendingMutations.size,
     ): FinanceProductState.Ready {
         val exposePending = offline || issue != null
         val counts = financePendingCounts(
@@ -2360,7 +2370,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             exposePending = exposePending,
         )
         return FinanceProductState.Ready(
-            projection = if (exposePending) markPendingTransactions(projection) else projection,
+            projection = if (exposePending) markPendingTransactions(projection, appliedPendingCount) else projection,
             saving = saving,
             issue = issue,
             offline = offline,
@@ -2370,18 +2380,23 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             pendingReviewCount = counts.visibleReviewCount,
             backupPendingChangeCount = counts.blockingBackupCount,
             expenseCorrectionCompletion = expenseCorrectionCompletion,
+            appliedPendingCount = appliedPendingCount,
         )
     }
 
     private fun applyAllPending(serverDocument: CanonicalFinanceDocument): CanonicalFinanceDocument =
         pendingMutations.fold(serverDocument) { document, pending -> pending.asMutation().apply(document) }
 
-    private fun markPendingTransactions(projection: CanonicalProductProjection): CanonicalProductProjection =
+    private fun markPendingTransactions(
+        projection: CanonicalProductProjection,
+        appliedPendingCount: Int,
+    ): CanonicalProductProjection =
         projectPendingUi(
             projection = projection,
             serverDocument = lastServerDocument,
             pending = pendingMutations,
             today = LocalDate.now(),
+            appliedPendingCount = appliedPendingCount,
         )
 
     private fun pendingTransactionIds(): Set<String> =
