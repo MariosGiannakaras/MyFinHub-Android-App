@@ -53,6 +53,7 @@ import app.myfinhub.android.core.data.PendingCanonicalMutationIntent
 import app.myfinhub.android.core.data.PendingMutationKind
 import app.myfinhub.android.core.data.PendingMutationSyncState
 import app.myfinhub.android.core.data.reconcileSatisfiedPendingMutations
+import app.myfinhub.android.core.data.projectPendingMutationPrefix
 import app.myfinhub.android.core.data.undoLatestNeverSentPendingMutation
 import app.myfinhub.android.core.data.UpsertOverallBudget
 import app.myfinhub.android.core.data.UpsertCategoryBudget
@@ -1825,8 +1826,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             FinanceProductState.Loading
         } else {
             lastServerDocument?.let { document ->
-                readyForDocument(
-                    document = applyAllPending(document),
+                readyForPendingDocument(
+                    serverDocument = document,
                     previous = previousProjection,
                     saving = true,
                     offline = financeSnapshotRequiresRevalidation(
@@ -1913,8 +1914,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             return
         }
 
-        mutableState.value = readyForDocument(
-            document = applyAllPending(serverDocument),
+        mutableState.value = readyForPendingDocument(
+            serverDocument = serverDocument,
             previous = previousProjection,
             saving = true,
             offline = false,
@@ -2286,8 +2287,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         issue: FinanceSyncIssue? = reviewIssueOrNull(),
     ) {
         val serverDocument = lastServerDocument ?: return
-        mutableState.value = readyForDocument(
-            document = applyAllPending(serverDocument),
+        mutableState.value = readyForPendingDocument(
+            serverDocument = serverDocument,
             previous = previous,
             saving = false,
             offline = offline,
@@ -2296,6 +2297,23 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         // Only consume the continuation once a fresh/revalidated local projection is published;
         // the interim sync presentation may also need it, and failed loads may be retried.
         lockedPresentation = null
+    }
+
+    private fun readyForPendingDocument(
+        serverDocument: CanonicalFinanceDocument,
+        previous: CanonicalProductProjection?,
+        saving: Boolean,
+        offline: Boolean,
+        issue: FinanceSyncIssue? = null,
+    ): FinanceProductState.Ready {
+        val pendingProjection = projectPendingMutationPrefix(serverDocument, pendingMutations)
+        val effectiveIssue = if (pendingProjection.blockedIntentId != null) {
+            FinanceSyncIssue(
+                FinanceSyncIssueKind.REVISION_CONFLICT,
+                "Μια εκκρεμής αλλαγή δεν ταιριάζει με τα τρέχοντα δεδομένα. Διατηρήθηκε για έλεγχο μαζί με τις επόμενες αλλαγές.",
+            )
+        } else issue
+        return readyForDocument(pendingProjection.document, previous, saving, offline, effectiveIssue)
     }
 
     private fun readyForDocument(

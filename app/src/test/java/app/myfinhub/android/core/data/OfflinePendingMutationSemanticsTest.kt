@@ -126,6 +126,32 @@ class OfflinePendingMutationSemanticsTest {
     }
 
     @Test
+    fun conflictProjectionKeepsServerAndValidPrefixWithoutApplyingDependentTail() {
+        val first = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-prefix", "Valid"), NOW), "prefix")
+        val conflicting = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-existing", "Different"), NOW),
+            "conflict", PendingMutationSyncState.NEEDS_REVIEW)
+        val tail = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("evt-existing", NOW), "tail")
+        val server = document()
+        val queue = listOf(first, conflicting, tail)
+        val projection = projectPendingMutationPrefix(server, queue)
+        assertEquals("conflict", projection.blockedIntentId)
+        assertEquals(first.asMutation().apply(server).raw, projection.document.raw)
+        assertTrue(projection.document.state.array("events").any {
+            (it as? JsonObject)?.string("id") == "evt-existing"
+        })
+        assertEquals(queue, reconcileSatisfiedPendingMutations(server, queue))
+        assertTrue(runCatching {
+            queue.fold(server) { current, intent -> intent.asMutation().apply(current) }
+        }.isFailure)
+        val healthy = projectPendingMutationPrefix(server, listOf(first))
+        assertEquals(null, healthy.blockedIntentId)
+        assertEquals(first.asMutation().apply(server).raw, healthy.document.raw)
+    }
+
+    @Test
     fun freshServerState_reconcilesAlreadySatisfiedMutationsWithoutReplay() {
         val append = PendingCanonicalMutationIntent.fromMutation(
             AppendCanonicalEvent(event("evt-new", "Νέα"), NOW),
