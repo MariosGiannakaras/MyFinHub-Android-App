@@ -25,6 +25,7 @@ internal fun ReceiptImportChoices(
     onGallery: () -> Unit,
     onBankInbox: () -> Unit,
     onAliases: () -> Unit,
+    onReceiptInbox: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -57,6 +58,13 @@ internal fun ReceiptImportChoices(
             supporting = "Από τις φωτογραφίες της συσκευής",
             onClick = onGallery,
             modifier = Modifier.testTag("receipt_gallery"),
+        )
+        if (onReceiptInbox != null) MyFinHubSettingsLinkRow(
+            label = "Τοπικές αποδείξεις",
+            leadingIcon = MyFinHubIcons.Photo,
+            supporting = "Αποθηκευμένες αποδείξεις και σύνδεση με υπάρχουσα αγορά",
+            onClick = onReceiptInbox,
+            modifier = Modifier.testTag("receipt_open_inbox"),
         )
         HorizontalDivider()
         Text("Τραπεζικά SMS", style = MaterialTheme.typography.titleSmall,

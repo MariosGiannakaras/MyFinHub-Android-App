@@ -151,4 +151,32 @@ class ReceiptReviewComposeTest {
             ), result)
         }
     }
+
+    @Test fun localSaveAfterReviewedReceiptDoesNotConfirmNewMovement() {
+        var saved: ReceiptPrefill? = null
+        var applied: ReceiptPrefill? = null
+        val item = ActivityItem(
+            id = "existing", dateLabel = "2026-12-01", kind = ActivityKind.EXPENSE,
+            title = "TEST STORE", subtitle = "", amount = -17.43, accountLabel = "Bank",
+            category = "Food", rawDate = "2026-12-01", note = "TEST STORE",
+            canonicalKind = "expense", financeExpenseContribution = 17.43,
+        )
+        composeRule.setContent {
+            MyFinHubTheme {
+                ReceiptReviewDialog(
+                    proposal = ReceiptProposal("TEST STORE", LocalDate.parse("2026-12-01"),
+                        1743L, ReceiptCurrency.EUR),
+                    activityItems = listOf(item),
+                    onDismiss = {}, onApply = { applied = it },
+                    onSaveReceipt = { saved = it; true },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
+        composeRule.onNodeWithTag("receipt_save_local").performScrollTo().assertIsEnabled().performClick()
+        composeRule.runOnIdle {
+            assertEquals("17.43", saved?.amountText)
+            assertEquals(null, applied)
+        }
+    }
 }
