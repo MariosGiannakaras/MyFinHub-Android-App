@@ -1,6 +1,12 @@
 package app.myfinhub.android.feature.money
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -8,6 +14,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.designsystem.MyFinHubTheme
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.CanonicalLendingPlanReview
+import app.myfinhub.android.core.data.CanonicalLendingWriteOffReview
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -99,4 +112,51 @@ class WebLendingSettlementComposeTest {
         rule.onNodeWithText("∞", substring = true).assertDoesNotExist()
     }
 
+
+    private fun lendingDocument() = CanonicalFinanceDocument(Json.parseToJsonElement(
+        """{"seed":{"lending":[{"person":"Alex","outstanding":100,"entries":[{"date":"2026-01-01","lent":100}]}]},
+           "state":{"events":[],"lendingPlans":[]}}"""
+    ).jsonObject)
+
+    @Test fun planRequiresFreshAcknowledgementAndNeverAutoConfirms() {
+        var confirmed: CanonicalLendingPlanReview? = null
+        rule.setContent { MyFinHubTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                CanonicalLendingSettlementPanel(
+                    "Alex", 100.0, "2026-08-17", true, lendingDocument(),
+                    onConfirm = { confirmed = it },
+                )
+            }
+        } }
+        rule.onNodeWithTag("lending_settlement_amount").performTextReplacement("90")
+        rule.onNodeWithTag("lending_plan_confirm").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag("lending_plan_acknowledge").performScrollTo().performClick()
+        rule.onNodeWithTag("lending_plan_confirm").assertIsEnabled()
+        rule.onNodeWithTag("lending_settlement_amount").performScrollTo().performTextReplacement("60")
+        rule.onNodeWithTag("lending_plan_confirm").performScrollTo().assertIsNotEnabled()
+        rule.runOnIdle { assertNull(confirmed) }
+        rule.onNodeWithTag("lending_plan_acknowledge").performScrollTo().performClick()
+        rule.onNodeWithTag("lending_plan_confirm").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(6000L, requireNotNull(confirmed).amountCents) }
+    }
+
+    @Test fun writeoffRequiresExplicitNoncashConfirmation() {
+        var reviewed: CanonicalLendingWriteOffReview? = null
+        rule.setContent { MyFinHubTheme {
+            CanonicalLendingWriteOffDialog(
+                lendingDocument(), "Alex", "2026-08-17", true, false,
+                onDismiss = {}, onConfirm = { review, _ -> reviewed = review },
+            )
+        } }
+        rule.onNodeWithTag("lending_writeoff_confirm").assertIsNotEnabled()
+        rule.onNodeWithTag("lending_writeoff_amount").performScrollTo().performTextReplacement("100,01")
+        rule.onNodeWithTag("lending_writeoff_error").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("lending_writeoff_confirm").assertIsNotEnabled()
+        rule.onNodeWithTag("lending_writeoff_amount").performScrollTo().performTextReplacement("20,50")
+        rule.onNodeWithTag("lending_writeoff_acknowledge").performScrollTo().performClick()
+        rule.onNodeWithTag("lending_writeoff_confirm").assertIsEnabled()
+        rule.runOnIdle { assertNull(reviewed) }
+        rule.onNodeWithTag("lending_writeoff_confirm").performClick()
+        rule.runOnIdle { assertEquals(2050L, requireNotNull(reviewed).amountCents) }
+    }
 }

@@ -1446,11 +1446,15 @@ fun CanonicalLendingScreen(
     onRecordRepayment: (LendingItem) -> Unit = {},
     onRecordLending: (String) -> Unit = {},
     mutationBlocked: Boolean = false,
+    lendingDocument: app.myfinhub.android.core.data.CanonicalFinanceDocument? = null,
+    onConfirmLendingPlan: ((app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit)? = null,
+    onWriteOff: ((app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     var query by rememberSaveable { mutableStateOf("") }
     var selectedPerson by rememberSaveable { mutableStateOf<String?>(null) }
     var settlementPerson by rememberSaveable { mutableStateOf<String?>(null) }
+    var writeOffPerson by rememberSaveable { mutableStateOf<String?>(null) }
     var actionFilter by rememberSaveable { mutableStateOf("all") }
     var peopleLimit by rememberSaveable { mutableStateOf(24) }
     var historyLimit by rememberSaveable { mutableStateOf(30) }
@@ -1472,6 +1476,17 @@ fun CanonicalLendingScreen(
             (actionFilter == "all" || entry.action == actionFilter)
     }
     val displayedTotal = state.lendingReceivable
+    val writeOffTarget = writeOffPerson?.takeIf { person ->
+        state.lendingItems.count { it.personLabel == person && it.amount > 0.005 } == 1
+    }
+    if (writeOffTarget != null && lendingDocument != null && onWriteOff != null && !state.asOfDate.isNullOrEmpty()) {
+        CanonicalLendingWriteOffDialog(
+            document = lendingDocument, person = writeOffTarget, asOf = state.asOfDate,
+            amountsVisible = amountsVisible, mutationBlocked = mutationBlocked,
+            onDismiss = { writeOffPerson = null },
+            onConfirm = { review, note -> writeOffPerson = null; onWriteOff(review, note) },
+        )
+    }
     Scaffold(
         topBar = {
             MyFinHubScreenHeader(
@@ -1636,6 +1651,9 @@ fun CanonicalLendingScreen(
                                             outstanding = balance,
                                             asOf = state.asOfDate,
                                             amountsVisible = amountsVisible,
+                                            document = lendingDocument,
+                                            onConfirm = onConfirmLendingPlan,
+                                            mutationBlocked = mutationBlocked,
                                         )
                                     }
                                 }
@@ -1652,6 +1670,12 @@ fun CanonicalLendingScreen(
                                         modifier = Modifier.fillMaxWidth()
                                             .testTag("lending_record_repayment"),
                                     ) { Text("Μου επιστρέφει · νέα καταχώριση") }
+                                    if (lendingDocument != null && onWriteOff != null && !state.asOfDate.isNullOrEmpty()) {
+                                        TextButton(
+                                            onClick = { writeOffPerson = person }, enabled = !mutationBlocked,
+                                            modifier = Modifier.fillMaxWidth().testTag("lending_writeoff_open"),
+                                        ) { Text("Διαγραφή απαίτησης · χωρίς είσπραξη") }
+                                    }
                                 }
                             }
                         }

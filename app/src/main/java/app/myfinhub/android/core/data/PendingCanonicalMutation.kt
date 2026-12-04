@@ -20,6 +20,7 @@ enum class PendingMutationSyncState {
 
 enum class PendingMutationKind {
     APPEND_EVENT,
+    CONFIRM_LENDING_PLAN,
     EDIT_ACTIVITY,
     DELETE_ACTIVITY,
     UPSERT_OVERALL_BUDGET,
@@ -222,6 +223,12 @@ data class PendingCanonicalMutationIntent(
             nowIso = payload.string("nowIso").orEmpty(),
             linkedFee = payload["linkedFee"]?.let { it as JsonObject },
             reconciliationReview = payload["reconciliationReview"]?.let { it as JsonObject },
+            lendingWriteOffReview = payload["lendingWriteOffReview"]?.let { it as JsonObject },
+        )
+        PendingMutationKind.CONFIRM_LENDING_PLAN -> ConfirmCanonicalLendingPlan(
+            review = CanonicalLendingPlanReview.fromJson(payload.obj("review")),
+            planId = payload.string("planId").orEmpty(),
+            nowIso = payload.string("nowIso").orEmpty(),
         )
         PendingMutationKind.EDIT_ACTIVITY -> EditCanonicalActivity(
             transactionId = payload.string("transactionId").orEmpty(),
@@ -584,6 +591,8 @@ data class PendingCanonicalMutationIntent(
                 .getOrDefault(false)
         } else if (payload.obj("event").string("kind") == "reconciliation") {
             runCatching { document.reconciliationAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
+        } else if (payload.obj("event").string("kind") == "lending_writeoff") {
+            runCatching { document.lendingWriteOffSatisfied(payload.obj("event")) }.getOrDefault(false)
         } else if (payload.obj("event").string("loanId") != null) {
             runCatching { document.loanPaymentAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         } else {
@@ -592,6 +601,8 @@ data class PendingCanonicalMutationIntent(
                 (it as? JsonObject)?.string("id") == eventId
             }
         }
+        PendingMutationKind.CONFIRM_LENDING_PLAN ->
+            runCatching { (asMutation() as ConfirmCanonicalLendingPlan).satisfiedBy(document) }.getOrDefault(false)
         PendingMutationKind.EDIT_ACTIVITY -> if ("expectedLinkedFee" in payload || "linkedFeeCorrection" in payload) {
             runCatching { (asMutation() as EditCanonicalActivity).linkedFeeEditSatisfiedBy(document) }.getOrDefault(false)
         } else if ("eventCorrection" in payload) {
@@ -905,9 +916,17 @@ data class PendingCanonicalMutationIntent(
                         put("nowIso", JsonPrimitive(mutation.nowIso))
                         mutation.linkedFee?.let { put("linkedFee", it) }
                         mutation.reconciliationReview?.let { put("reconciliationReview", it) }
+                        mutation.lendingWriteOffReview?.let { put("lendingWriteOffReview", it) }
                     },
                 ),
                 syncState = syncState,
+            )
+            is ConfirmCanonicalLendingPlan -> PendingCanonicalMutationIntent(
+                intentId = intentId, kind = PendingMutationKind.CONFIRM_LENDING_PLAN,
+                payload = JsonObject(mapOf(
+                    "review" to mutation.review.toJson(), "planId" to JsonPrimitive(mutation.planId),
+                    "nowIso" to JsonPrimitive(mutation.nowIso),
+                )), syncState = syncState,
             )
             is EditCanonicalActivity -> PendingCanonicalMutationIntent(
                 intentId = intentId,

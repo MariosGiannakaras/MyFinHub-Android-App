@@ -105,6 +105,7 @@ data class AppendCanonicalEvent(
     val nowIso: String,
     val linkedFee: JsonObject? = null,
     val reconciliationReview: JsonObject? = null,
+    val lendingWriteOffReview: JsonObject? = null,
 ) : CanonicalFinanceMutation {
     override val description: String = "Αποθήκευση κίνησης"
 
@@ -112,6 +113,8 @@ data class AppendCanonicalEvent(
         require(event.string("feeForEventId") == null) { "Η προμήθεια χρειάζεται ενιαία καταχώριση με την κύρια κίνηση." }
         require(event.string("kind") == "reconciliation" || reconciliationReview == null)
         require(event.string("kind") != "reconciliation" || linkedFee == null)
+        require(event.string("kind") == "lending_writeoff" || lendingWriteOffReview == null)
+        require(event.string("kind") != "lending_writeoff" || linkedFee == null)
         linkedFee?.let { return document.appendLinkedFee(event, it, nowIso) }
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")
@@ -121,6 +124,12 @@ data class AppendCanonicalEvent(
                 "Η διόρθωση υπάρχει ήδη με διαφορετικά στοιχεία."
             }
             document.validateReconciliationReplay(event, reconciliationReview)
+        } else if (event.string("kind") == "lending_writeoff") {
+            if (document.lendingWriteOffSatisfied(event)) return document
+            require(events.none { (it as? JsonObject)?.string("id") == id }) {
+                "Η διαγραφή απαίτησης υπάρχει ήδη με διαφορετικά στοιχεία."
+            }
+            document.validateLendingWriteOffReplay(event, lendingWriteOffReview)
         } else if (event.string("loanId") != null) {
             if (document.loanPaymentAppendSatisfied(event)) return document
             require(events.none { (it as? JsonObject)?.string("id") == id }) {
@@ -128,6 +137,7 @@ data class AppendCanonicalEvent(
             }
             document.validateLoanPaymentReplay(event, nowIso)
         } else if (events.any { (it as? JsonObject)?.string("id") == id }) return document
+        if (event.string("kind") == "repayment") document.validateLendingRepaymentReplay(event)
         document.validateCanonicalPurchaseFundingReplay(event)
         // The immutable queued event may be replayed on a newer server source.
         // For an explicitly linked card payment, do NOT silently strip its chosen
@@ -357,7 +367,9 @@ data class EditCanonicalActivity(
             var state = document.state.updated("events",JsonArray(events))
             if (prepared.statements != document.state.array("creditStatements"))
                 state = state.updated("creditStatements",JsonArray(prepared.statements))
-            return document.withMutableState(state,nowIso)
+            return document.withMutableState(state,nowIso).also {
+                it.requireValidLendingWriteOffHistory(listOf(current, prepared.event))
+            }
         }
         if (expenseCorrection != null) {
             val current = requireNotNull(document.uniqueCorrectableExpense(transactionId)) {
@@ -536,7 +548,9 @@ data class DeleteCanonicalActivity(
         val eventIndex = events.indexOfFirst { (it as? JsonObject)?.string("id") == id }
         if (eventIndex >= 0) {
             val updatedEvents = events.toMutableList().apply { removeAt(eventIndex) }
-            return document.withMutableState(document.state.updated("events", JsonArray(updatedEvents)), nowIso)
+            return document.withMutableState(document.state.updated("events", JsonArray(updatedEvents)), nowIso).also {
+                it.requireValidLendingWriteOffHistory(listOfNotNull(events[eventIndex] as? JsonObject))
+            }
         }
 
         val custom = document.state.array("customTransactions")

@@ -838,13 +838,13 @@ private fun buildActivityItems(
 }
 private fun eventActivityKind(kind: String): ActivityKind = when (kind) {
     "income", "refund", "repayment" -> ActivityKind.INCOME
-    "transfer", "withdrawal", "saving_cash_offset", "reconciliation" -> ActivityKind.TRANSFER
+    "transfer", "withdrawal", "saving_cash_offset", "reconciliation", "lending_writeoff" -> ActivityKind.TRANSFER
     "card_payment" -> ActivityKind.CARD_PAYMENT
     else -> ActivityKind.EXPENSE
 }
 
 private fun eventDisplayAmount(event: CanonicalEvent): Double = when (event.kind) {
-    "expense", "card_purchase", "split", "lending", "card_payment" -> -event.amount
+    "expense", "card_purchase", "split", "lending", "card_payment", "lending_writeoff" -> -event.amount
     else -> event.amount
 }
 
@@ -902,6 +902,7 @@ private fun eventKindLabel(kind: String): String = when (kind) {
     "refund" -> "Επιστροφή"
     "lending" -> "Δανεισμός"
     "repayment" -> "Αποπληρωμή"
+    "lending_writeoff" -> "Διαγραφή απαίτησης"
     "card_purchase" -> "Αγορά με κάρτα"
     "card_payment" -> "Πληρωμή κάρτας"
     "reconciliation" -> "Συμφωνία υπολοίπου"
