@@ -5,7 +5,7 @@ Active tracker: issue #155 — **Reconcile Android finance contracts and restore
 
 ## Open
 
-- [ ] Verify all six exact-head gates for the applied pending-prefix UI correction; stable develop and no blocking reviews, then merge and close #604. No new signed APK; #594 physical S24, #345/Web #688 backend-owned integration/provisioning and signed biometric proof remain separate D8 blockers.
+- [ ] D8 rc31: owner standing authorization recorded. Fresh Android-owned source PR must pass six exact-head gates with stable develop and nonblocking review; mark ready, submit only guarded production request for 1.0.0-rc31, verify protected publisher and actual artifact. #594 physical S24/Play Protect/install continuity and #345 biometric trust/provisioning/signed S24 proof remain separate; no stable promotion.
 - [ ] Physical S24: current/new signed candidate in-place update, bank SMS capture/recovery, state continuity, receipt/camera, Play Protect and unified PIN/biometric proof remain independent.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: D8 remains pending: Verify all six exact-head gates for the applied pending-prefix UI correction; stable develop and no blocking reviews, then merge and close #604. No new signed APK; #594 physical S24, #345/Web #688 backend-owned integration/provisioning and signed biometric proof remain separate D8 blockers.
+Next: D8 rc31: owner standing authorization recorded. Fresh Android-owned source PR must pass six exact-head gates with stable develop and nonblocking review; mark ready, submit only guarded production request for 1.0.0-rc31, verify protected publisher and actual artifact. #594 physical S24/Play Protect/install continuity and #345 biometric trust/provisioning/signed S24 proof remain separate; no stable promotion.
 
 
 ## Active Web parity progress
