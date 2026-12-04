@@ -477,6 +477,11 @@ fun MyFinHubRoot(
                 } == true,
                 activityItems = (financeState as? FinanceProductState.Ready)?.projection?.activityState?.items.orEmpty(),
                 categoryOptions = (financeState as? FinanceProductState.Ready)?.projection?.activityState?.expenseCategories.orEmpty(),
+                currentReceiptPurchaseMayAssociate = { anchor ->
+                    val finance = financeViewModel.state.value as? FinanceProductState.Ready
+                    finance != null && !finance.saving && finance.issue == null &&
+                        app.myfinhub.android.feature.receipt.receiptAssociationMatches(anchor, finance.projection.activityState.items)
+                },
                 currentOwnerMayEdit = { owner ->
                     val current = authViewModel.currentSharedReady()
                     val finance = financeViewModel.state.value as? FinanceProductState.Ready

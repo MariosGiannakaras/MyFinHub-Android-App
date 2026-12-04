@@ -79,7 +79,7 @@ internal data class ReceiptImportController(
 )
 internal val LocalReceiptImportController = staticCompositionLocalOf<ReceiptImportController?> { null }
 
-private enum class ReceiptPhase { CHOOSE, BANK_INBOX, BANK_TEXT, BANK_LOOKUP, BANK_ALIASES, CAMERA_PERMISSION, CAMERA_READY, CAMERA, QR_SCAN, PICKER, RECOGNIZE, REVIEW, ERROR }
+private enum class ReceiptPhase { CHOOSE, RECEIPT_INBOX, BANK_INBOX, BANK_TEXT, BANK_LOOKUP, BANK_ALIASES, CAMERA_PERMISSION, CAMERA_READY, CAMERA, QR_SCAN, PICKER, RECOGNIZE, REVIEW, ERROR }
 private enum class ReceiptFailure { CAMERA_PERMISSION, CAMERA_LAUNCH, QR_LAUNCH, PICKER_LAUNCH, RECOGNITION, EXTERNAL_PENDING }
 private data class ReceiptRequest(
     val ownerId: String,
@@ -133,6 +133,9 @@ internal fun ReceiptImportHost(
     authorized: Boolean,
     activityItems: List<ActivityItem>,
     currentOwnerMayEdit: (String) -> Boolean,
+    currentReceiptPurchaseMayAssociate: (ReceiptPurchaseAnchor) -> Boolean = { anchor ->
+        receiptAssociationMatches(anchor, activityItems)
+    },
     categoryOptions: List<ActivityCategoryOption> = emptyList(),
     bankInboxRequested: Boolean = false,
     onBankInboxOpened: () -> Unit = {},
@@ -148,12 +151,14 @@ internal fun ReceiptImportHost(
     val context = LocalContext.current.applicationContext
     val merchantAliases = remember(context) { BankMerchantAliasStore(context) }
     val bankSmsInbox = remember(context) { BankSmsInboxStore(context) }
+    val receiptInbox = remember(context) { ReceiptInboxStore(context) }
     var request by remember { mutableStateOf<ReceiptRequest?>(null) }
     var reviewed by remember { mutableStateOf<Pair<String, ReceiptPrefill>?>(null) }
     val liveAuth by rememberUpdatedState(auth)
     val liveContinuationOwner by rememberUpdatedState(continuationOwner)
     val externalResults = remember { ReceiptExternalResultGate() }
     val mayEdit by rememberUpdatedState(currentOwnerMayEdit)
+    val liveMayAssociate by rememberUpdatedState(currentReceiptPurchaseMayAssociate)
     val liveBankEventIds by rememberUpdatedState(existingBankEventIds)
     val liveBankDraftId by rememberUpdatedState(activeBankDraftId)
     val liveBankSmsMayHandle by rememberUpdatedState(currentBankSmsMayHandle)
@@ -477,6 +482,10 @@ internal fun ReceiptImportHost(
                             request = active.copy(phase = ReceiptPhase.BANK_INBOX)
                         }
                     },
+                    onReceiptInbox = {
+                        if (mayEdit(active.ownerId) && request == active)
+                            request = active.copy(phase = ReceiptPhase.RECEIPT_INBOX)
+                    },
                     onAliases = {
                         if (mayEdit(active.ownerId) && request == active) {
                             request = active.copy(phase = ReceiptPhase.BANK_ALIASES)
@@ -485,6 +494,12 @@ internal fun ReceiptImportHost(
                 )
             },
             confirmButton = { TextButton(onClick = { clear() }) { Text("Ακύρωση") } },
+        )
+        ReceiptPhase.RECEIPT_INBOX -> ReceiptInboxDialog(
+            owner = active.ownerId, store = receiptInbox, activityItems = activityItems,
+            mayEdit = { request == active && mayEdit(active.ownerId) },
+            mayAssociate = { anchor -> request == active && mayEdit(active.ownerId) && liveMayAssociate(anchor) },
+            onDismiss = { if (request == active) request = active.copy(phase = ReceiptPhase.CHOOSE) },
         )
         ReceiptPhase.BANK_INBOX -> BankSmsInboxDialog(
             owner = active.ownerId, store = bankSmsInbox, aliases = merchantAliases,
@@ -565,6 +580,22 @@ internal fun ReceiptImportHost(
                 retainedInputs = reviewInputs,
                 activityItems = activityItems,
                 categoryOptions = categoryOptions,
+                onSaveReceipt = if (proposal.bankAlert == null) { prefill ->
+                    val saved = try {
+                        val draft = ReceiptInboxDraft.fromReviewed(prefill)
+                        withContext(Dispatchers.IO) {
+                            receiptInbox.save(active.ownerId, draft) {
+                                request == active && mayEdit(active.ownerId)
+                            }
+                        }
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { false }
+                    if (saved && request == active && mayEdit(active.ownerId)) {
+                        active.cameraFile?.delete()
+                        request = ReceiptRequest(active.ownerId, ReceiptPhase.RECEIPT_INBOX)
+                    }
+                    saved
+                } else null,
                 onDismiss = {
                     if (request == active && active.pendingBankSmsId != null && mayEdit(active.ownerId)) {
                         request = active.copy(phase = ReceiptPhase.BANK_INBOX, pendingBankSmsId = null, proposal = null)
@@ -694,10 +725,13 @@ internal fun ReceiptReviewDialog(
     categoryOptions: List<ActivityCategoryOption> = emptyList(),
     onSaveAlias: (suspend (String) -> Boolean)? = null,
     retainedInputs: ReceiptReviewInputs? = null,
+    onSaveReceipt: (suspend (ReceiptPrefill) -> Boolean)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     val aliasScope = rememberCoroutineScope()
     var aliasBusy by remember(proposal) { mutableStateOf(false) }
+    var inboxBusy by remember(proposal) { mutableStateOf(false) }
+    var inboxError by remember(proposal) { mutableStateOf(false) }
     var aliasStatus by remember(proposal) { mutableStateOf<String?>(null) }
     val inputs = retainedInputs ?: remember(proposal) { ReceiptReviewInputs(proposal) }
     var amount by inputs.amount
@@ -728,8 +762,15 @@ internal fun ReceiptReviewDialog(
     // Split is only available for original confirmed EUR receipts, never foreign/unknown amounts.
     val parts = if (reviewedLines.size == proposal.items.size && proposal.currency == ReceiptCurrency.EUR)
         reviewedReceiptSplit(reviewedLines, cents, confirmedEuro) else emptyList()
+    val reviewedPrefill = if (confirmedEuro && cents != null && parsedDate != null &&
+        (!useSplit || parts.isNotEmpty()) && (!qrDisagreement || qrConfirmed)) ReceiptPrefill(
+        receiptAmountText(cents), parsedDate.toString(), merchant.trim(),
+        if (useSplit) parts else emptyList(),
+        suggestion.takeIf { useSuggestion && !useSplit },
+        bankAlert?.kind, bankAlert?.lastFour?.takeIf { creditPurchase },
+    ) else null
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!inboxBusy) onDismiss() },
         title = { Text(if (bankAlert != null) "Έλεγχος τραπεζικής ειδοποίησης" else "Έλεγχος απόδειξης") },
         properties = DialogProperties(securePolicy = if (bankAlert != null) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
         text = {
@@ -868,11 +909,27 @@ internal fun ReceiptReviewDialog(
                         else Text("Επίλεξε κατηγορία και υποκατηγορία ανά είδος στην επόμενη φόρμα.")
                     }
                 }
+                if (onSaveReceipt != null && bankAlert == null) {
+                    TextButton(
+                        enabled = !inboxBusy && reviewedPrefill != null,
+                        onClick = {
+                            val prefill = reviewedPrefill ?: return@TextButton
+                            inboxBusy = true; inboxError = false
+                            aliasScope.launch {
+                                try { inboxError = !onSaveReceipt(prefill) }
+                                finally { inboxBusy = false }
+                            }
+                        },
+                        modifier = Modifier.testTag("receipt_save_local"),
+                    ) { Text("Αποθήκευση τοπικής απόδειξης / σύνδεση") }
+                    if (inboxError) Text("Η απόδειξη δεν αποθηκεύτηκε στη συσκευή.",
+                        color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = !aliasBusy && confirmedEuro && cents != null && parsedDate != null &&
+                enabled = !inboxBusy && !aliasBusy && confirmedEuro && cents != null && parsedDate != null &&
                     (matches.isEmpty() || duplicateConfirmed) && (!useSplit || parts.isNotEmpty()) &&
                     (!qrDisagreement || qrConfirmed) && (bankAlert == null || bankConfirmed),
                 onClick = {
@@ -887,6 +944,6 @@ internal fun ReceiptReviewDialog(
                 modifier = Modifier.testTag("receipt_review_apply"),
             ) { Text("Συνέχεια") }
         },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("receipt_review_cancel")) { Text("Ακύρωση") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !inboxBusy, modifier = Modifier.testTag("receipt_review_cancel")) { Text("Ακύρωση") } },
     )
 }
