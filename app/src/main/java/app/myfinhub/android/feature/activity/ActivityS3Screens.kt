@@ -193,7 +193,7 @@ internal fun formatActivityFlowEuro(item: ActivityItem): String {
         item.canonicalKind == "transfer" || item.canonicalKind == "card_payment" -> "↔ $money"
         // Lending changes cash and receivables, not operating income/expense.
         // Show the cash direction without reclassifying financial flow.
-        item.canonicalKind == "lending" -> "−$money"
+        item.canonicalKind in setOf("lending", "lending_writeoff") -> "−$money"
         item.canonicalKind == "repayment" -> "+$money"
         income > 0.0 || expense < 0.0 -> "+$money"
         expense > 0.0 -> "−$money"

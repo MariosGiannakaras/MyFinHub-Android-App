@@ -82,6 +82,10 @@ import app.myfinhub.android.core.data.webOverallBudgetStableId
 import app.myfinhub.android.core.data.settingsObject
 import app.myfinhub.android.core.data.number
 import app.myfinhub.android.core.data.array
+import app.myfinhub.android.core.data.CanonicalLendingPlanReview
+import app.myfinhub.android.core.data.CanonicalLendingWriteOffReview
+import app.myfinhub.android.core.data.ConfirmCanonicalLendingPlan
+import app.myfinhub.android.core.data.createLendingWriteOff
 import app.myfinhub.android.core.data.string
 import app.myfinhub.android.feature.plan.CategoryBudgetEditRequest
 import kotlinx.serialization.json.JsonObject
@@ -988,6 +992,33 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 operation = "Καταχώριση πληρωμής δανείου",
                 throwable = it,
                 message = "Η πληρωμή δεν μπόρεσε να προετοιμαστεί.",
+            ))
+            return
+        }
+        applyMutation(mutation)
+    }
+
+    /** Reviewed lending actions use the same durable, session-fenced finance mutation path. */
+    fun confirmLendingPlan(review: CanonicalLendingPlanReview) {
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (review.asOf != LocalDate.now().toString()) return
+        val id = review.previous?.string("id") ?: "lending-plan-android-${UUID.randomUUID()}"
+        applyMutation(ConfirmCanonicalLendingPlan(review, id, Instant.now().toString()))
+    }
+
+    fun writeOffLending(review: CanonicalLendingWriteOffReview, note: String) {
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (review.asOf != LocalDate.now().toString()) return
+        val mutation = runCatching {
+            ready.projection.document.createLendingWriteOff(
+                review, note, "evt-android-${UUID.randomUUID()}", Instant.now().toString(),
+            )
+        }.getOrElse {
+            mutableNotices.tryEmit(unexpectedUserNotice(
+                operation = "Διαγραφή απαίτησης", throwable = it,
+                message = "Η διαγραφή δεν μπόρεσε να προετοιμαστεί. Έλεγξε ξανά την απαίτηση.",
             ))
             return
         }
@@ -2344,6 +2375,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         PendingChangeUi(
             label = when (pending.kind) {
                 PendingMutationKind.APPEND_EVENT -> "Νέα κίνηση"
+                PendingMutationKind.CONFIRM_LENDING_PLAN -> "Επιβεβαίωση προγράμματος επιστροφής"
                 PendingMutationKind.EDIT_ACTIVITY -> "Επεξεργασία κίνησης"
                 PendingMutationKind.DELETE_ACTIVITY -> "Διαγραφή κίνησης"
                 PendingMutationKind.UPSERT_OVERALL_BUDGET -> "Αλλαγή budget"

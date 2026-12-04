@@ -230,6 +230,8 @@ internal fun MyFinHubAppContent(
     onCloseScheduled: (String, String) -> Unit = { _, _ -> },
     onRecordLoanPayment: (String, String, String, Int, Double?, String?) -> Unit = { _, _, _, _, _, _ -> },
     onSaveLoanMetadata: ((app.myfinhub.android.feature.money.LoanMetadataEditRequest) -> Unit)? = null,
+    onConfirmLendingPlan: ((app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit)? = null,
+    onWriteOffLending: ((app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit)? = null,
     onSaveSavingsGoal: ((String?, String, String, String?) -> Unit)? = null,
     onDeleteSavingsGoal: ((String) -> Unit)? = null,
     planMutationInFlight: Boolean = false,
@@ -972,6 +974,11 @@ internal fun MyFinHubAppContent(
                 entry<AppRoute.Lending> {
                     CanonicalLendingScreen(
                         state = moneyState,
+                        lendingDocument = remember(backupFinanceDocument) {
+                            backupFinanceDocument?.let { app.myfinhub.android.core.data.CanonicalFinanceDocument(it) }
+                        },
+                        onConfirmLendingPlan = onConfirmLendingPlan,
+                        onWriteOff = onWriteOffLending,
                         onBack = { activeBackStack.removeLastOrNull() },
                         mutationBlocked = planMutationInFlight || planMutationBlocked,
                         onRecordRepayment = { lending ->
