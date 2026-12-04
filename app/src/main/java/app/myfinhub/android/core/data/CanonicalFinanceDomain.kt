@@ -193,6 +193,19 @@ fun CanonicalFinanceDocument.effectiveLegacyTransactions(): List<CanonicalLegacy
     return (base + custom).sortedBy(CanonicalLegacyTransaction::date)
 }
 
+/** A financial legacy edit must name exactly one effective historical row, never an event. */
+internal fun CanonicalFinanceDocument.uniqueEditableLegacyTransaction(id: String): JsonObject? {
+    if (id.isBlank() || state.array("events").filterIsInstance<JsonObject>().any { it.string("id") == id }) {
+        return null
+    }
+    val overrides = state.obj("overrides")
+    val base = if (id in deletedTransactionIds()) emptyList() else seed.array("transactions")
+        .filterIsInstance<JsonObject>().filter { it.string("id") == id }
+        .map { overrides[id] as? JsonObject ?: it }
+    val custom = state.array("customTransactions").filterIsInstance<JsonObject>().filter { it.string("id") == id }
+    return (base + custom).singleOrNull()?.takeIf { it.string("id") == id }
+}
+
 fun CanonicalFinanceDocument.canonicalEvents(): List<CanonicalEvent> =
     state.array("events").mapNotNull events@{ element ->
         val event = element as? JsonObject ?: return@events null

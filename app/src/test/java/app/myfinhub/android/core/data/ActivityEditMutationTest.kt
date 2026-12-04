@@ -1,11 +1,14 @@
 package app.myfinhub.android.core.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ActivityEditMutationTest {
@@ -25,14 +28,14 @@ class ActivityEditMutationTest {
     )
 
 
-    private fun historicalDocument(): CanonicalFinanceDocument = CanonicalFinanceDocument(
+    private fun historicalDocument(amount: String = "12.5", type: String = "expense"): CanonicalFinanceDocument = CanonicalFinanceDocument(
         Json.parseToJsonElement("""
             {"seed":{"accounts":[
               {"id":"cash","kind":"cash","name":"Μετρητά"},
               {"id":"payroll","kind":"bank","name":"Μισθοδοσία"}
              ],"transactions":[
-              {"id":"seed-old","date":"2026-09-15","type":"expense",
-               "amount":12.5,"accountId":"cash","note":"Αρχικό",
+              {"id":"seed-old","date":"2026-09-15","type":"$type",
+               "amount":$amount,"accountId":"cash","note":"Αρχικό",
                "source":"import","cell":"B3","sheet":"Sep","formula":"=10+2.5"}
              ]},"state":{"events":[
               {"id":"event","kind":"expense","date":"2026-09-14","amount":40,
@@ -111,6 +114,91 @@ class ActivityEditMutationTest {
         assertEquals(-3.21, (negativeAdjustment.state.obj("overrides")["seed-old"]
             as JsonObject).number("amount")!!, 0.001)
         assertEquals(source.seed, negativeAdjustment.seed)
+    }
+
+    @Test
+    fun unchangedImportedPrecisionSurvivesMetadataAndAccountCorrectionWithoutRounding() {
+        for ((type, text) in listOf("expense" to "12.34500", "adjustment" to "-0.00100")) {
+            val source = historicalDocument(text, type)
+            val original = source.seed.array("transactions").single().jsonObject
+            val mutation = EditCanonicalActivity("seed-old", "Νέα σημείωση", "", "2026-09-20T00:00:00Z",
+                legacyType = type, legacyAmount = text.toDouble(), legacyAccountId = "payroll")
+            val intent = PendingCanonicalMutationIntent.fromMutation(mutation, "preserve-$type")
+            val changed = intent.asMutation().apply(source)
+            val override = changed.state.obj("overrides")["seed-old"]!!.jsonObject
+            assertEquals(original["amount"], override["amount"])
+            assertEquals("payroll", override.string("accountId"))
+            assertEquals(source.seed, changed.seed)
+            assertFalse(intent.isSatisfiedBy(source))
+            assertTrue(intent.isSatisfiedBy(changed))
+            assertThrows(IllegalArgumentException::class.java) {
+                mutation.copy(legacyType = if (type == "expense") "income" else "expense").apply(source)
+            }
+        }
+    }
+
+    @Test
+    fun legacyAccountCorrectionDoesNotInventADescription() {
+        val source = historicalDocument("12.345")
+        val edited = EditCanonicalActivity("seed-old", "", "", "2026-09-20T00:00:00Z",
+            legacyType = "expense", legacyAmount = 12.345, legacyAccountId = "payroll").apply(source)
+        val override = edited.state.obj("overrides")["seed-old"]!!.jsonObject
+        assertEquals("", override.string("note"))
+        assertEquals(source.seed.array("transactions").single().jsonObject["amount"], override["amount"])
+    }
+
+    @Test
+    fun newLegacyAmountRejectsSubcentOverflowAndZeroWithoutRounding() {
+        val source = historicalDocument("12.345")
+        val edit = EditCanonicalActivity("seed-old", "Αρχικό", "", "2026-09-20T00:00:00Z",
+            legacyType = "expense", legacyAmount = 12.34, legacyAccountId = "cash")
+        for (invalid in listOf(1.005, 12.346, 0.0001, 0.0, -1.0, Double.POSITIVE_INFINITY, 90_071_992_547_410.0)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                edit.copy(legacyAmount = invalid).apply(source)
+            }
+        }
+        val changed = edit.apply(source)
+        assertEquals(12.34, changed.state.obj("overrides")["seed-old"]!!.jsonObject.number("amount")!!, 0.0)
+        // A stale request carrying an unmodified old subcent value may not reinstate it.
+        assertThrows(IllegalArgumentException::class.java) {
+            edit.copy(legacyAmount = 12.345).apply(changed)
+        }
+    }
+
+    @Test
+    fun explicitLegacyReceiptRequiresExactMoneyTypeAndRouteAndUniqueEffectiveRow() {
+        val source = historicalDocument("12.345")
+        val edit = EditCanonicalActivity("seed-old", "Αρχικό", "", "2026-09-20T00:00:00Z",
+            legacyType = "expense", legacyAmount = 12.35, legacyAccountId = "payroll")
+        val amountOnly = edit.copy(legacyAccountId = "cash")
+        val amountIntent = PendingCanonicalMutationIntent.fromMutation(amountOnly, "amount-only")
+        // The unrounded original and requested amount round to the same cent,
+        // but the old amount must not acknowledge the edit.
+        assertFalse(amountIntent.isSatisfiedBy(source))
+        assertTrue(amountIntent.isSatisfiedBy(amountOnly.apply(source)))
+        val routeOnly = edit.copy(legacyAmount = 12.345)
+        val routeOnlyIntent = PendingCanonicalMutationIntent.fromMutation(routeOnly, "route-only")
+        assertFalse(routeOnlyIntent.isSatisfiedBy(source))
+        assertTrue(routeOnlyIntent.isSatisfiedBy(routeOnly.apply(source)))
+        val intent = PendingCanonicalMutationIntent.fromMutation(edit, "exact-receipt")
+        assertFalse(intent.isSatisfiedBy(source))
+        assertFalse(intent.isSatisfiedBy(edit.copy(legacyAccountId = "cash").apply(source)))
+        assertFalse(intent.isSatisfiedBy(edit.copy(legacyType = "income").apply(source)))
+        assertTrue(intent.isSatisfiedBy(edit.apply(source)))
+        val deleted = source.copy(raw = source.raw.updated("state",
+            source.state.updated("deleted", JsonArray(listOf(JsonPrimitive("seed-old"))))))
+        val collision = source.copy(raw = source.raw.updated("state",
+            source.state.updated("customTransactions", JsonArray(source.seed.array("transactions")))))
+        for (malformed in listOf(deleted, collision)) {
+            assertFalse(intent.isSatisfiedBy(malformed))
+            assertThrows(IllegalArgumentException::class.java) { edit.apply(malformed) }
+        }
+        val transfer = edit.copy(legacyType = "transfer", legacyAccountId = null, legacyAmount = 12.35,
+            legacyFromAccountId = "payroll", legacyToAccountId = "cash")
+        val routeIntent = PendingCanonicalMutationIntent.fromMutation(transfer, "route-receipt")
+        assertFalse(routeIntent.isSatisfiedBy(transfer.copy(legacyFromAccountId = "cash",
+            legacyToAccountId = "payroll").apply(source)))
+        assertTrue(routeIntent.isSatisfiedBy(transfer.apply(source)))
     }
 
     @Test

@@ -7,6 +7,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -38,6 +41,72 @@ class ActivityLegacyPayerEditComposeTest {
         accountId = accountId, fromAccountId = fromId, toAccountId = toId,
         isLegacyTransaction = true,
     )
+
+    @Test fun legacyAmountFieldAcceptsBothDecimalSeparatorsWithoutCoercionOrRounding() {
+        val writes = mutableListOf<ActivityLegacyEdit?>()
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = historical(accountId = "cash"), categoryOptions = emptyList(),
+                accountOptions = accounts, mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, edit -> writes += edit }, onSaved = {},
+            )
+        } }
+        val field = rule.onNodeWithTag("activity_edit_legacy_amount")
+        for (value in listOf("12,34", "12.34")) {
+            field.performScrollTo().performTextReplacement(value)
+            rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        }
+        for (value in listOf("12.345", "1e2", "0x10", "0", "-1", "1.000,00")) {
+            field.performTextReplacement(value)
+            rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        }
+        field.performTextReplacement("12,34")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(12.34, writes.single()?.amount ?: Double.NaN, 0.0) }
+    }
+
+    @Test fun untouchedImportedPrecisionAllowsAccountChangeButRetypingRequiresStrictMoney() {
+        val writes = mutableListOf<ActivityLegacyEdit?>()
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = historical(accountId = "cash").copy(amount = -12.345),
+                categoryOptions = emptyList(), accountOptions = accounts,
+                mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, edit -> writes += edit }, onSaved = {},
+            )
+        } }
+        rule.onNodeWithText("Μετρητά").performClick()
+        rule.onNodeWithText("Αποταμίευση").performClick()
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        val field = rule.onNodeWithTag("activity_edit_legacy_amount")
+        field.performScrollTo().performTextReplacement("12,345")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        field.performTextReplacement("12.345")
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(12.345, writes.single()?.amount ?: Double.NaN, 0.0)
+            assertEquals("savings", writes.single()?.accountId)
+        }
+    }
+
+    @Test fun adjustmentRequiresNonzeroSignedCents() {
+        rule.setContent { MyFinHubTheme {
+            ActivityEditScreen(
+                item = historical(type = "adjustment", accountId = "cash"), categoryOptions = emptyList(),
+                accountOptions = accounts, mutationInFlight = false, mutationBlocked = false,
+                onBack = {}, onSave = { _, _, _, _, _ -> }, onSaved = {},
+            )
+        } }
+        val field = rule.onNodeWithTag("activity_edit_legacy_amount")
+        for (value in listOf("-12,34", "12.34")) {
+            field.performScrollTo().performTextReplacement(value)
+            rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+        }
+        for (value in listOf("0", "-0", "-12.345", "-1e2")) {
+            field.performTextReplacement(value)
+            rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
+        }
+    }
 
     @Test fun missingHistoricalExpensePayerShowsNoFalseDefaultAndBlocksSave() {
         val writes = mutableListOf<ActivityLegacyEdit?>()
