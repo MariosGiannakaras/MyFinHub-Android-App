@@ -104,14 +104,13 @@ class ActivityQuickEntryTest {
             .performScrollToNode(hasText("Σύνθετη αγορά"))
         composeRule.onNodeWithText("Σύνθετη αγορά").performClick()
 
-        // The split total is a labeled editable input, not a navigation heading.
-        // Verify the accessible field label and actual accounting-part editor.
+        // The total is derived and cannot be edited independently.
+        composeRule.onNodeWithTag("quick_entry_amount").assertDoesNotExist()
+        // Verify the accessible total label and actual accounting-part editor.
         composeRule.onNodeWithText("Συνολικό ποσό")
             .performScrollTo().assertIsDisplayed()
-        // The total auto-focuses when changing entry kind. Dismiss its IME
-        // before navigating to the accounting parts: its asynchronous resize
-        // and focus-driven bring-into-view can otherwise undo a test scroll.
-        // Wait for the actual window insets rather than an arbitrary delay.
+        // Dismiss any remaining IME from the previous entry kind before
+        // navigating to the accounting parts; wait for actual window insets.
         composeRule.runOnIdle {
             val window = composeRule.activity.window
             composeRule.activity.currentFocus?.clearFocus()

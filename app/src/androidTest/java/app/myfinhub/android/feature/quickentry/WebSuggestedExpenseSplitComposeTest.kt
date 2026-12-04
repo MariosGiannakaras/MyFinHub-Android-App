@@ -20,7 +20,7 @@ class WebSuggestedExpenseSplitComposeTest {
 
     @Test fun explicitSuggestionCopiesTwoExpensePartsOnlyAfterUserPressesButton() {
         var state by mutableStateOf(QuickEntryUiState(
-            kind=QuickEntryKind.SPLIT,amountText="27.50",
+            kind=QuickEntryKind.SPLIT,
             category="Τρόφιμα",note="Κρέας 12,50 €\nΛαχανικά 15 €",
         ))
         lateinit var focusManager: FocusManager
@@ -33,9 +33,8 @@ class WebSuggestedExpenseSplitComposeTest {
                 onBack={},
             )
         } }
-        // Quick Entry intentionally focuses Amount on entry, bringing up the soft keyboard.
-        // Dismiss it as a user would before scrolling to the lower split suggestion.
-        // Keep the actual visibility/tap assertion: this must be a reachable action.
+        // There is no editable declared total. Keep the actual visibility/tap
+        // assertion for the lower explicit suggestion action.
         rule.waitForIdle()
         rule.onNodeWithTag("quick_entry_split_suggest").assertExists()
         rule.runOnIdle { focusManager.clearFocus(force = true) }
@@ -44,7 +43,7 @@ class WebSuggestedExpenseSplitComposeTest {
             .performScrollTo().assertIsDisplayed().performClick()
         rule.runOnIdle {
             assertEquals(listOf("12.5","15"),state.splitParts.map { it.amountText })
-            assertEquals(27.5,state.splitTotal,0.001)
+            assertEquals(27.5,state.splitTotal ?: Double.NaN,0.001)
         }
         rule.onNodeWithTag("quick_entry_split_suggest").assertDoesNotExist()
     }

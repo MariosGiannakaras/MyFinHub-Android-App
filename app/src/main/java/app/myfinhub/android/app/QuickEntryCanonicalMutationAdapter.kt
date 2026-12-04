@@ -31,6 +31,9 @@ internal fun createQuickEntryCanonicalMutation(
     } else {
         null
     }
+    if (state.kind == QuickEntryKind.SPLIT) {
+        requireNotNull(state.splitTotalCents) { "Κάθε μέρος χρειάζεται έγκυρο θετικό ποσό." }
+    }
     val draft = CanonicalTransactionEntryDraft(
         kind = state.kind.canonicalKind,
         date = state.dateText,

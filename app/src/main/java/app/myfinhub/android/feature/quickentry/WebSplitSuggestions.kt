@@ -47,10 +47,27 @@ fun canonicalWebSplitSuggestions(
 }
 
 /**
+ * Without a separately declared total, reject ambiguous/malformed euro tokens before the
+ * Web-compatible suggestion parser can read a trailing substring (e.g. 345 from 12.345 €).
+ * Non-money prose is harmless; every explicit euro token must be recognized in full.
+ */
+private fun String.hasOnlyUnambiguousEuroTokens(): Boolean = lineSequence().all { line ->
+    val matches = webSplitMoneyTokens.findAll(line).toList()
+    matches.size == line.count { it == '€' } && matches.all { match ->
+        val prefix = line.substring(0, match.range.first)
+        val preceding = prefix.lastOrNull()
+        val previousNonWhitespace = prefix.trimEnd().lastOrNull()
+        (preceding == null || (!preceding.isLetterOrDigit() && preceding !in ".,+-_'’")) &&
+            (previousNonWhitespace == null || (!previousNonWhitespace.isDigit() && previousNonWhitespace != '-')) &&
+            match.groupValues[1].toCurrencyCentsOrNull()?.let { it > 0L } == true
+    }
+}
+
+/**
  * The Android split writer currently represents expense parts only.
  * Web's other predicted semantics MUST NOT be silently downcast to expense.
  * Suggestions are opt-in, cannot replace user-edited parts, and are applied
- * only when all expense lines sum exactly to the declared money amount.
+ * only when all expense lines form an exact, safely representable total.
  */
 fun QuickEntryUiState.safeWebExpenseSplitSuggestions(): List<QuickEntrySplitPartDraft> {
     if (kind != QuickEntryKind.SPLIT ||
@@ -59,12 +76,10 @@ fun QuickEntryUiState.safeWebExpenseSplitSuggestions(): List<QuickEntrySplitPart
                 it.subcategory.isNotBlank() || it.category != category
         }
     ) return emptyList()
-    if (expenseCategories.none { it.name == category }) return emptyList()
+    if (expenseCategories.none { it.name == category } || !note.hasOnlyUnambiguousEuroTokens()) return emptyList()
     val suggestions=canonicalWebSplitSuggestions(note,category)
     if (suggestions.size !in 2..12 || suggestions.any { it.kind != "expense" }) return emptyList()
-    val totalCents=amountText.toCurrencyCentsOrNull() ?: return emptyList()
-    val partsCents=suggestions.map { it.amountText.toCurrencyCentsOrNull() ?: return emptyList() }
-    if (partsCents.any { it <= 0 } || partsCents.sum() != totalCents) return emptyList()
+    if (suggestions.map { it.amountText }.positiveSplitTotalCentsOrNull() == null) return emptyList()
     return suggestions.mapIndexed { index, row ->
         QuickEntrySplitPartDraft(
             id="part-" + (index + 1),

@@ -389,6 +389,52 @@ class ProductionQuickEntryScreenTest {
     }
 
     @Test
+    fun ordinaryAmountFieldRejectsOverprecisionAndNotationWithoutRounding() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        val amount = composeRule.onNodeWithTag("quick_entry_amount")
+        for (valid in listOf("12,34", "12.34")) {
+            amount.performTextReplacement(valid)
+            composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+            composeRule.runOnIdle { assertEquals(12.34, state.amount ?: Double.NaN, 0.0) }
+        }
+        for (invalid in listOf("12.345", "1e2", "0x10", "0", "-1")) {
+            amount.performTextReplacement(invalid)
+            composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun splitShowsReadOnlyTotalAndValidatesEachPartBeforeSaving() {
+        var state by mutableStateOf(validState(QuickEntryKind.SPLIT).copy(
+            amountText = "", splitParts = listOf(
+                QuickEntrySplitPartDraft("p1", category = "Τρόφιμα"),
+                QuickEntrySplitPartDraft("p2", category = "Τρόφιμα"),
+            ),
+        ))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("quick_entry_amount").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_entry_split_total").assertExists()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_split_amount_1").performScrollTo().performTextReplacement("10,10")
+        val second = composeRule.onNodeWithTag("quick_entry_split_amount_2")
+        second.performScrollTo().performTextReplacement("4.90")
+        composeRule.runOnIdle { assertEquals(1500L, state.splitTotalCents) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        second.performTextReplacement("4.901")
+        composeRule.runOnIdle { assertEquals(null, state.splitTotalCents) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
     fun multiFundingEditorRequiresExactAmountsAndDistinctSourcesBeforeSaving() {
         var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = "20"))
         composeRule.setContent {

@@ -479,25 +479,44 @@ class QuickEntryReducerTest {
     }
 
     @Test
-    fun split_requiresDeclaredTotalToMatchPartsInExactCurrencyCents() {
+    fun splitDerivesExactTotalAndRejectsInvalidOrUnrepresentableParts() {
         val base = QuickEntryUiState(
             kind = QuickEntryKind.SPLIT,
-            amountText = "15,00",
             splitParts = listOf(
                 QuickEntrySplitPartDraft("p1", category = "Τρόφιμα", amountText = "10,10"),
-                QuickEntrySplitPartDraft("p2", category = "Μετακίνηση", amountText = "4,90"),
+                QuickEntrySplitPartDraft("p2", category = "Μετακίνηση", amountText = "4.90"),
             ),
         )
+        assertNull(reduceQuickEntry(base, QuickEntryAction.Save).validationMessage)
+        assertEquals(1500L, base.splitTotalCents)
+        assertEquals(base, reduceQuickEntry(base, QuickEntryAction.AmountChanged("15,01")))
+        assertEquals(1500L, base.copy(amountText = "15,01").splitTotalCents)
 
-        val valid = reduceQuickEntry(base, QuickEntryAction.Save)
-        assertNull(valid.validationMessage)
-        assertEquals(0.0, valid.splitRemaining ?: Double.NaN, 0.0)
+        for (invalid in listOf("", "0", "-1", "4,901", "4e1", "0x10", "1.000,00", "90071992547409.92")) {
+            val changed = reduceQuickEntry(base, QuickEntryAction.SplitPartAmountChanged("p2", invalid))
+            assertNull(invalid, changed.splitTotalCents)
+            assertFalse(invalid, changed.canSubmitDraft())
+        }
+        val overflow = base.copy(splitParts = base.splitParts.map { it.copy(amountText = "50000000000000") })
+        assertNull(overflow.splitTotalCents)
+        assertFalse(overflow.canSubmitDraft())
+        val duplicate = base.copy(splitParts = listOf(base.splitParts.first(), base.splitParts.first()))
+        assertFalse(duplicate.canSubmitDraft())
+    }
 
-        val mismatched = reduceQuickEntry(base.copy(amountText = "15,01"), QuickEntryAction.Save)
-        assertEquals("Τα μέρη πρέπει να ισούνται ακριβώς με το συνολικό ποσό.", mismatched.validationMessage)
-
-        val tooPrecise = reduceQuickEntry(base.copy(amountText = "15,001"), QuickEntryAction.Save)
-        assertEquals("Βάλε ποσό μεγαλύτερο από μηδέν.", tooPrecise.validationMessage)
+    @Test
+    fun ordinaryMoneyInputAcceptsDecimalSeparatorsWithoutRoundingOrCoercion() {
+        val base = QuickEntryUiState(category = "Τρόφιμα")
+        for (valid in listOf("12,34", "12.34", " 12.34 ")) {
+            val changed = reduceQuickEntry(base, QuickEntryAction.AmountChanged(valid))
+            assertEquals(12.34, changed.amount ?: Double.NaN, 0.0)
+            assertTrue(changed.canSubmitDraft())
+        }
+        for (invalid in listOf("", "0", "-0", "-1", "12.345", "1e2", "0x10", "+12", "1 000",
+            "1,000.00", "NaN", "Infinity", "90071992547409.92")) {
+            val changed = reduceQuickEntry(base, QuickEntryAction.AmountChanged(invalid))
+            assertFalse(invalid, changed.canSubmitDraft())
+        }
     }
 
     @Test

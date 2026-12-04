@@ -26,7 +26,6 @@ class WebSplitSuggestionsParityTest {
     @Test fun exactExpenseSuggestionAppliesOnlyOnExplicitClickAndCentsMatch() {
         val draft=QuickEntryUiState(
             kind=QuickEntryKind.SPLIT,
-            amountText="27.50",
             note="Κρέας: 12,50 €\nΛαχανικά 15 €",
             category="Τρόφιμα",
         )
@@ -35,25 +34,35 @@ class WebSplitSuggestionsParityTest {
         val accepted=reduceQuickEntry(draft,QuickEntryAction.ApplySuggestedExpenseSplit)
         assertEquals(listOf("12.5","15"),accepted.splitParts.map { it.amountText })
         assertEquals(listOf("Κρέας","Λαχανικά"),accepted.splitParts.map { it.label })
-        assertEquals(27.5,accepted.splitTotal,0.001)
+        assertEquals(27.5,accepted.splitTotal ?: Double.NaN,0.001)
         assertTrue(accepted.dirty)
         assertTrue(draft.splitParts.all { it.amountText.isEmpty() })
     }
 
-    @Test fun neverOverwriteEditedPartsOrDowncastRefundIncomeOrImbalancedNotes() {
+    @Test fun neverOverwriteEditedPartsOrDowncastRefundIncome() {
         val basis=QuickEntryUiState(
-            kind=QuickEntryKind.SPLIT,amountText="20",
+            kind=QuickEntryKind.SPLIT,
             category="Τρόφιμα",note="Μαγαζί 10 €\nΠρομήθεια 10 €",
         )
         val refund=basis.copy(note="Μαγαζί 10 €\nΕΠΙΣΤΡΟΦΗ 10 €")
-        val mismatch=basis.copy(amountText="21")
         val manual=basis.copy(splitParts=basis.splitParts.mapIndexed { i,row ->
             if (i == 0) row.copy(amountText="5") else row
         })
         val wrongKind=basis.copy(kind=QuickEntryKind.INCOME)
-        for (state in listOf(refund,mismatch,manual,wrongKind)) {
+        for (state in listOf(refund,manual,wrongKind)) {
             assertTrue(state.safeWebExpenseSplitSuggestions().isEmpty())
             assertEquals(state,reduceQuickEntry(state,QuickEntryAction.ApplySuggestedExpenseSplit))
+        }
+    }
+
+    @Test fun malformedEuroTokensDoNotBecomeTruncatedSuggestedPayments() {
+        for (text in listOf("12.345", "1e2", "0x10", "123456", "1 234", "1_234", "1'234", "-12", "+12", "0")) {
+            val state = QuickEntryUiState(
+                kind = QuickEntryKind.SPLIT, category = "Τρόφιμα",
+                note = "Καφές 10 €\nΦαγητό 20 €\nΛάθος " + text + " €",
+            )
+            assertTrue(text, state.safeWebExpenseSplitSuggestions().isEmpty())
+            assertEquals(state, reduceQuickEntry(state, QuickEntryAction.ApplySuggestedExpenseSplit))
         }
     }
 
