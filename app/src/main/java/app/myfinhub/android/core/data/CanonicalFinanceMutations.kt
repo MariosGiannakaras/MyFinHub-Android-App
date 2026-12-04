@@ -2,6 +2,7 @@ package app.myfinhub.android.core.data
 
 import kotlin.math.roundToInt
 
+import java.math.BigDecimal
 import java.time.LocalDate
 import kotlin.math.floor
 import kotlinx.serialization.json.JsonArray
@@ -377,7 +378,9 @@ data class EditCanonicalActivity(
             return document.withMutableState(state, nowIso)
         }
         val normalizedNote = note.trim()
-        require(normalizedNote.isNotBlank()) { "Η σημείωση δεν μπορεί να είναι κενή." }
+        // An imported transaction may legitimately have no description. The legacy
+        // editor must not require a fabricated note to correct the payer or amount.
+        require(legacyType != null || normalizedNote.isNotBlank()) { "Η σημείωση δεν μπορεί να είναι κενή." }
         val normalizedCategory = category.trim()
         val categoryValue = normalizedCategory.takeIf(String::isNotBlank)?.let(::JsonPrimitive)
         val normalizedDate = date?.trim()?.also { raw ->
@@ -391,21 +394,39 @@ data class EditCanonicalActivity(
             "Δεν επιτρέπονται μεμονωμένες αλλαγές ιστορικού ποσού/λογαριασμού."
         }
 
+        if (legacyType != null) {
+            requireNotNull(document.uniqueEditableLegacyTransaction(transactionId)) {
+                "Η ιστορική κίνηση δεν είναι πλέον μοναδική ή διαθέσιμη."
+            }
+        }
+
         fun legacyUpdates(current: JsonObject): JsonObject {
             val type = legacyType ?: return current
             require(type in setOf("expense", "income", "transfer", "adjustment")) {
                 "Ο τύπος ιστορικής κίνησης δεν υποστηρίζεται."
             }
-            val cents = moneyToCents(legacyAmount ?: Double.NaN)
-            require(if (type == "adjustment") cents != 0L else cents > 0L) {
+            val amount = requireNotNull(legacyAmount)
+            require(amount.isFinite() && (if (type == "adjustment") amount != 0.0 else amount > 0.0)) {
                 if (type == "adjustment") "Η διόρθωση δεν μπορεί να έχει μηδενικό ποσό."
                 else "Συμπλήρωσε ποσό μεγαλύτερο από μηδέν."
             }
-            val knownAccounts = document.canonicalAccounts()
-                .filter { it.kind != "credit" }.map { it.id }.toSet()
+            // Imported transactions can legitimately have more than two decimals.
+            // Retain the original JSON number only when both amount and type are unchanged.
+            // New or retyped amounts must be exactly representable in integer cents.
+            val original = current["amount"] as? JsonPrimitive
+            val storedAmount = if (type == current.string("type") && original?.isString == false &&
+                current.number("amount") == amount) {
+                original
+            } else {
+                val cents = requireNotNull(exactCanonicalMoneyCentsOrNull(amount)) {
+                    "Το ποσό χρειάζεται έως δύο δεκαδικά χωρίς στρογγυλοποίηση."
+                }
+                JsonPrimitive(centsToMoney(cents))
+            }
+            val knownAccounts = document.canonicalAccounts().filter { it.kind != "credit" }.groupingBy { it.id }.eachCount()
             fun account(raw: String?, label: String): String {
                 val id = raw?.trim().orEmpty()
-                require(id.isNotBlank() && id in knownAccounts) { "$label δεν είναι πλέον διαθέσιμος." }
+                require(id.isNotBlank() && knownAccounts[id] == 1) { "$label δεν είναι πλέον διαθέσιμος." }
                 return id
             }
             val normalizedAccount = if (type == "transfer") null
@@ -419,7 +440,7 @@ data class EditCanonicalActivity(
             }
             return current
                 .updated("type", JsonPrimitive(type))
-                .updated("amount", JsonPrimitive(centsToMoney(cents)))
+                .updated("amount", storedAmount)
                 .updated("accountId", normalizedAccount?.let(::JsonPrimitive))
                 .updated("fromAccountId", fromAccount?.let(::JsonPrimitive))
                 .updated("toAccountId", toAccount?.let(::JsonPrimitive))
@@ -856,6 +877,12 @@ fun moneyToCents(value: Double): Long {
 }
 
 fun centsToMoney(cents: Long): Double = cents / 100.0
+
+/** Strict boundary for new user-entered money; historical ledger rounding remains separate. */
+internal fun exactCanonicalMoneyCentsOrNull(value: Double): Long? = runCatching {
+    val cents = BigDecimal.valueOf(value).movePointRight(2).longValueExact()
+    cents.takeIf { it in -MAX_SAFE_CANONICAL_CENTS..MAX_SAFE_CANONICAL_CENTS && moneyToCents(value) == it }
+}.getOrNull()
 
 fun equalExpenseSplit(
     total: Double,

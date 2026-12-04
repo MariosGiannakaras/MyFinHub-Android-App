@@ -1855,10 +1855,12 @@ fun ActivityEditScreen(
     val eventValid = !(eventFinancialChange || linkedFinancialChange) || (eventDraft != null && eventRouteValid &&
         validPerson && validDue && (!fixedStatement || eventCard == originalEventFields?.cardId) &&
         (!editReconciliation || reconciliationConfirmed))
-    var legacyType by rememberSaveable(item.id) { mutableStateOf(item.canonicalKind) }
-    var legacyAmountText by rememberSaveable(item.id) {
-        mutableStateOf((if (item.canonicalKind == "expense") -item.amount else item.amount).toString())
+    val initialLegacyType = rememberSaveable(item.id) { item.canonicalKind }
+    val initialLegacyAmountText = rememberSaveable(item.id) {
+        (if (item.canonicalKind == "expense") -item.amount else item.amount).toString()
     }
+    var legacyType by rememberSaveable(item.id) { mutableStateOf(initialLegacyType) }
+    var legacyAmountText by rememberSaveable(item.id) { mutableStateOf(initialLegacyAmountText) }
     var legacyAccountId by rememberSaveable(item.id) {
         mutableStateOf(item.accountId.orEmpty())
     }
@@ -1899,16 +1901,26 @@ fun ActivityEditScreen(
     val subcategoryOptions = effectiveCategoryOptions.firstOrNull { it.name == category }?.subcategories.orEmpty()
     val parsedDate = runCatching { LocalDate.parse(date) }.getOrNull()
     val dateError = date.isNotBlank() && parsedDate == null
-    val parsedLegacyAmount = legacyAmountText.trim().replace(',', '.').toDoubleOrNull()
-    val legacyCents = parsedLegacyAmount?.let { runCatching { moneyToCents(it) }.getOrNull() }
-    val legacyAmountValid = legacyCents != null &&
-        (if (legacyType == "adjustment") legacyCents != 0L else legacyCents > 0L)
+    val originalLegacyAmount = if (item.canonicalKind == "expense") -item.amount else item.amount
+    val preserveLegacyAmount = legacyType == initialLegacyType && legacyAmountText == initialLegacyAmountText &&
+        item.canonicalKind == initialLegacyType && originalLegacyAmount.toString() == initialLegacyAmountText
+    val parsedLegacyAmount = if (preserveLegacyAmount) originalLegacyAmount
+        else legacyAmountText.toCurrencyCentsOrNull()?.div(100.0)
+    val legacyAmountProblem = when {
+        parsedLegacyAmount == null || !parsedLegacyAmount.isFinite() ->
+            "Συμπλήρωσε έγκυρο ποσό με έως δύο δεκαδικά ψηφία."
+        legacyType == "adjustment" && parsedLegacyAmount == 0.0 ->
+            "Η διόρθωση δεν μπορεί να έχει μηδενικό ποσό."
+        legacyType != "adjustment" && parsedLegacyAmount <= 0.0 ->
+            "Συμπλήρωσε έγκυρο ποσό μεγαλύτερο από μηδέν."
+        else -> null
+    }
+    val legacyAmountValid = legacyAmountProblem == null
     val legacyAccountValid = if (legacyType == "transfer") {
         legacyFromAccountId != legacyToAccountId &&
             eligibleAccounts.any { it.id == legacyFromAccountId } &&
             eligibleAccounts.any { it.id == legacyToAccountId }
     } else eligibleAccounts.any { it.id == legacyAccountId }
-    val originalLegacyAmount = if (item.canonicalKind == "expense") -item.amount else item.amount
     val legacyDirty = isLegacy && (
         legacyType != item.canonicalKind ||
             parsedLegacyAmount != originalLegacyAmount ||
@@ -1935,7 +1947,7 @@ fun ActivityEditScreen(
         item.pendingSync -> "Περίμενε να ολοκληρωθεί ο συγχρονισμός της κίνησης."
         mutationBlocked -> "Χρειάζεται επίλυση του σφάλματος συγχρονισμού."
         parsedDate == null -> "Συμπλήρωσε έγκυρη ημερομηνία."
-        isLegacy && !legacyAmountValid -> "Συμπλήρωσε έγκυρο ποσό."
+        isLegacy && !legacyAmountValid -> legacyAmountProblem
         isLegacy && !legacyAccountValid -> "Επίλεξε τους κατάλληλους λογαριασμούς."
         groupChanged -> "Η συνδεδεμένη κίνηση άλλαξε. Άνοιξε ξανά την κίνηση."
         expenseVersionChanged -> "Η αγορά άλλαξε. Άνοιξε ξανά την κίνηση."
@@ -1993,10 +2005,9 @@ fun ActivityEditScreen(
                 draftSources != null && item.expenseCorrectionSnapshot != expectedExpense)
         val legacyPersisted = !isLegacy || (
             item.canonicalKind == requestedLegacyType &&
-                runCatching { moneyToCents(
-                    if (item.canonicalKind == "expense") -item.amount else item.amount,
-                ) }.getOrNull() == requestedLegacyAmount.toDoubleOrNull()
-                    ?.let { runCatching { moneyToCents(it) }.getOrNull() } &&
+                requestedLegacyAmount.toDoubleOrNull()?.let {
+                    it == (if (item.canonicalKind == "expense") -item.amount else item.amount)
+                } == true &&
                 (if (requestedLegacyType == "transfer") {
                     item.fromAccountId == requestedLegacyFromAccountId &&
                         item.toAccountId == requestedLegacyToAccountId
@@ -2076,7 +2087,7 @@ fun ActivityEditScreen(
                             requestedCategory = category
                             requestedSubcategory = subcategory
                             requestedLegacyType = legacyType
-                            requestedLegacyAmount = legacyAmountText.trim().replace(',', '.')
+                            requestedLegacyAmount = parsedLegacyAmount?.toString().orEmpty()
                             requestedLegacyAccountId = legacyAccountId
                             requestedLegacyFromAccountId = legacyFromAccountId
                             requestedLegacyToAccountId = legacyToAccountId
@@ -2178,12 +2189,11 @@ fun ActivityEditScreen(
                     value = legacyAmountText,
                     onValueChange = { legacyAmountText = it },
                     label = "Ποσό ιστορικής κίνησης",
+                    modifier = Modifier.testTag("activity_edit_legacy_amount"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     visualTransformation = if (amountsVisible || LocalInspectionMode.current)
                         VisualTransformation.None else PasswordVisualTransformation(),
-                    errorMessage = if (legacyAmountValid) null else if (legacyType == "adjustment")
-                        "Η διόρθωση δεν μπορεί να έχει μηδενικό ποσό."
-                    else "Συμπλήρωσε έγκυρο ποσό μεγαλύτερο από μηδέν.",
+                    errorMessage = legacyAmountProblem,
                     enabled = !mutationInFlight && !saveRequested && !item.pendingSync,
                 )
                 if (legacyType == "transfer") {

@@ -3,7 +3,7 @@ package app.myfinhub.android.feature.quickentry
 import androidx.lifecycle.ViewModel
 import app.myfinhub.android.core.data.CanonicalReconciliationPreview
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
-import app.myfinhub.android.core.data.moneyToCents
+import app.myfinhub.android.core.data.exactCanonicalMoneyCentsOrNull
 import app.myfinhub.android.feature.receipt.ReceiptPrefill
 import app.myfinhub.android.feature.bankalert.BankAlertParser
 import app.myfinhub.android.feature.receipt.receiptReviewedCents
@@ -916,11 +916,7 @@ internal fun String.toCurrencyCentsOrNull(): Long? = runCatching {
 /** Reject a cent value that cannot be represented without drift in the canonical Double writer. */
 private fun Long.isRepresentableCurrencyCents(): Boolean {
     if (this !in -MAX_SAFE_CANONICAL_CENTS..MAX_SAFE_CANONICAL_CENTS) return false
-    val amount = div(100.0)
-    return runCatching {
-        BigDecimal.valueOf(amount).movePointRight(2).longValueExact() == this &&
-            moneyToCents(amount) == this
-    }.getOrDefault(false)
+    return exactCanonicalMoneyCentsOrNull(div(100.0)) == this
 }
 
 /** A partial/invalid allocation has no financial total; guard the sum before adding. */

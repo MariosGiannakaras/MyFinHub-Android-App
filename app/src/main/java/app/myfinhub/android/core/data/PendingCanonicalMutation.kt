@@ -600,6 +600,35 @@ data class PendingCanonicalMutationIntent(
         } else if ("expenseCorrection" in payload) {
             runCatching { (asMutation() as EditCanonicalActivity).expenseCorrectionSatisfiedBy(document) }
                 .getOrDefault(false)
+        } else if (listOf("legacyType", "legacyAmount", "legacyAccountId", "legacyFromAccountId",
+                "legacyToAccountId").any { it in payload }) {
+            // Metadata alone cannot acknowledge an amount/type/account edit.
+            // A missing/deleted or ambiguous historical row is not a successful receipt.
+            val id = payload.string("transactionId").orEmpty()
+            val row = document.uniqueEditableLegacyTransaction(id)
+            val type = payload.string("legacyType")
+            val amount = payload.number("legacyAmount")
+            row != null && type in setOf("expense", "income", "transfer", "adjustment") &&
+                amount != null && amount.isFinite() &&
+                (if (type == "adjustment") amount != 0.0 else amount > 0.0) &&
+                runCatching { document.linkedFeeGroup(id) == null }.getOrDefault(false) &&
+                row.string("type") == type && row.number("amount") == amount &&
+                row.string("note").orEmpty().trim() == payload.string("note").orEmpty().trim() &&
+                row.string("category").orEmpty().trim() == payload.string("category").orEmpty().trim() &&
+                (payload.string("date") == null || row.string("date") == payload.string("date")) &&
+                ("subcategory" !in payload ||
+                    row.string("subcategory").orEmpty().trim() == payload.string("subcategory").orEmpty().trim()) &&
+                if (type == "transfer") {
+                    val from = payload.string("legacyFromAccountId")?.trim().orEmpty()
+                    val to = payload.string("legacyToAccountId")?.trim().orEmpty()
+                    from.isNotBlank() && to.isNotBlank() && from != to &&
+                        row.string("fromAccountId") == from && row.string("toAccountId") == to &&
+                        row.string("accountId") == null
+                } else {
+                    val account = payload.string("legacyAccountId")?.trim().orEmpty()
+                    account.isNotBlank() && row.string("accountId") == account &&
+                        row.string("fromAccountId") == null && row.string("toAccountId") == null
+                }
         } else {
             val id = payload.string("transactionId").orEmpty()
             val expectedNote = payload.string("note").orEmpty().trim()
