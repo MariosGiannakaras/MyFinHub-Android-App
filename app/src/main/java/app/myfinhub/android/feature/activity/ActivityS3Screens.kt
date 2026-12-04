@@ -86,6 +86,11 @@ import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrectionFields
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.CanonicalReconciliationPreview
+import app.myfinhub.android.core.data.manualReconciliationPreview
+import app.myfinhub.android.core.data.reconciliationCorrectionDelta
+import app.myfinhub.android.feature.quickentry.ProductionReconciliationReview
 import app.myfinhub.android.core.data.CanonicalTransactionSplitDraft
 import app.myfinhub.android.core.data.canonicalSplitCorrectionTotal
 import app.myfinhub.android.core.data.canonicalEventCorrectionFields
@@ -1591,6 +1596,7 @@ fun ActivityEditScreen(
     eventPaymentSourceIds: Map<String, Set<String>> = emptyMap(),
     onSaveEvent: ((String, String, String, String, CanonicalEventCorrection) -> Unit)? = null,
     onSaveLinkedFeeFinancial: ((String, String, String, String, CanonicalLinkedFeeGroup, CanonicalLinkedFeeCorrection) -> Unit)? = null,
+    reconciliationDocument: CanonicalFinanceDocument? = null,
 ) {
     if (item == null) {
         Scaffold(
@@ -1695,9 +1701,11 @@ fun ActivityEditScreen(
         else runCatching { Json.parseToJsonElement(expectedEventJson) as JsonObject }.getOrNull()
     }
     val originalEventFields = remember(expectedEvent) { expectedEvent?.let(::canonicalEventCorrectionFields) }
-    val editEvent = editLinkedFinancial ||
-        (!isLegacy && expectedGroup == null && onSaveEvent != null && originalEventFields != null)
     val eventKind = expectedEvent?.string("kind").orEmpty()
+    val editEvent = editLinkedFinancial ||
+        (!isLegacy && expectedGroup == null && onSaveEvent != null && originalEventFields != null &&
+            (eventKind != "reconciliation" || reconciliationDocument != null))
+    val editReconciliation = editEvent && eventKind == "reconciliation"
     val editLoan = editEvent && expectedEvent?.string("loanId") != null
     val editLoanInstallments = editLoan && eventKind != "transfer"
     val expectedScheduledJson = rememberSaveable(item.id) { item.scheduledCorrectionSnapshot?.toString().orEmpty() }
@@ -1708,7 +1716,7 @@ fun ActivityEditScreen(
     val editRecurring = editEvent && expectedEvent?.string("recurringId") != null
     val planDateReadOnly = item.linkedPlanPayment && !editScheduled && !editRecurring
     val loanDateReadOnly = item.linkedLoanPayment && !editLoan
-    val reconciliationDateReadOnly = !isLegacy && item.canonicalKind == "reconciliation"
+    val reconciliationDateReadOnly = !isLegacy && item.canonicalKind == "reconciliation" && !editReconciliation
     val editSingleExpense = editEvent && eventKind == "expense"
     var installmentCountText by rememberSaveable(item.id) {
         mutableStateOf(originalEventFields?.installmentCount?.toString().orEmpty())
@@ -1733,6 +1741,36 @@ fun ActivityEditScreen(
     var eventCard by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.cardId.orEmpty()) }
     var eventPerson by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.person.orEmpty()) }
     var eventDueDate by rememberSaveable(item.id) { mutableStateOf(originalEventFields?.expectedReturnDate.orEmpty()) }
+    // The historical event records a delta, not the bank's actual statement balance.
+    // Require a freshly entered actual balance for financial corrections.
+    var verifiedBalanceText by rememberSaveable(item.id) { mutableStateOf("") }
+    var statementMovementText by rememberSaveable(item.id) { mutableStateOf("") }
+    var reviewedReconciliation by remember(item.id) { mutableStateOf<CanonicalReconciliationPreview?>(null) }
+    val verifiedBalanceCents = verifiedBalanceText.toCurrencyCentsOrNull()
+    val statementMovementCents = statementMovementText.toCurrencyCentsOrNull()
+    val reconciliationPreview = remember(reconciliationDocument, editReconciliation, eventAccount, date,
+        verifiedBalanceCents, statementMovementCents, item.id) {
+        if (editReconciliation) runCatching {
+            requireNotNull(reconciliationDocument).manualReconciliationPreview(eventAccount, date,
+                verifiedBalanceCents, statementMovementCents, editingEventId = item.id)
+        }.getOrNull() else null
+    }
+    val reconciliationOriginalMatches = item.eventCorrectionSnapshot?.let { current ->
+        expectedEvent?.let { sameExpenseSnapshot(current, it) }
+    } == true
+    val reconciliationInputsMatch = reconciliationPreview != null && verifiedBalanceCents != null &&
+        reconciliationOriginalMatches &&
+        (statementMovementText.isBlank() || statementMovementCents?.let { it in 1..MAX_SAFE_CANONICAL_CENTS } == true)
+    val reconciliationConfirmed = reconciliationInputsMatch && reviewedReconciliation == reconciliationPreview &&
+        reconciliationPreview?.problem(true) == null
+    LaunchedEffect(reconciliationPreview, reconciliationInputsMatch) {
+        if (!reconciliationInputsMatch || reviewedReconciliation != reconciliationPreview) reviewedReconciliation = null
+    }
+    val reconciliationFinancialChange = editReconciliation &&
+        (verifiedBalanceText.isNotBlank() || statementMovementText.isNotBlank() ||
+            eventAccount != originalEventFields?.accountId || date != expectedEvent?.string("date"))
+    var requestedReconciliationDelta by rememberSaveable(item.id) { mutableStateOf<Long?>(null) }
+    var requestedReconciliationAccount by rememberSaveable(item.id) { mutableStateOf("") }
     var requestedEventCorrection by rememberSaveable(item.id) { mutableStateOf(false) }
     val originalParts = originalEventFields?.parts.orEmpty()
     val editSplit = editEvent && eventKind == "split"
@@ -1754,12 +1792,17 @@ fun ActivityEditScreen(
                 splitSubcategories[index].trim().takeIf(String::isNotBlank), centsToMoney(cents))
         }.also { canonicalSplitCorrectionTotal(it) }
     }.getOrNull() else null
-    val eventCents = if (editSplit) splitDraft?.let(::canonicalSplitCorrectionTotal)
-        else eventAmountText.toCurrencyCentsOrNull()?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS }
-    val eventDraft = eventCents?.let { cents ->
+    val eventCents = when {
+        editReconciliation && reconciliationFinancialChange -> reconciliationPreview?.differenceCents
+            ?.let { kotlin.math.abs(it) }?.takeIf { it > 0L }
+        editSplit -> splitDraft?.let(::canonicalSplitCorrectionTotal)
+        else -> eventAmountText.toCurrencyCentsOrNull()?.takeIf { it in 1L..MAX_SAFE_CANONICAL_CENTS }
+    }
+    val eventDraft = if (editReconciliation && !reconciliationFinancialChange) originalEventFields
+        else eventCents?.let { cents ->
         CanonicalEventCorrectionFields(
             amount = centsToMoney(cents),
-            accountId = eventAccount.takeIf { eventKind in ordinaryEventAccountKinds || editSingleExpense },
+            accountId = eventAccount.takeIf { eventKind in ordinaryEventAccountKinds || editSingleExpense || editReconciliation },
             fromAccountId = eventFrom.takeIf { eventKind in ordinaryEventTransferKinds || eventKind == "card_payment" },
             toAccountId = eventTo.takeIf { eventKind in ordinaryEventTransferKinds },
             cardId = eventCard.takeIf { !editLoan && eventKind in ordinaryEventCardKinds },
@@ -1769,7 +1812,7 @@ fun ActivityEditScreen(
             installmentCount = loanCount.takeIf { editLoanInstallments },
         )
     }
-    val eventDirty = editEvent && eventDraft != originalEventFields
+    val eventDirty = editEvent && (eventDraft != originalEventFields || reconciliationFinancialChange)
     val scheduledVersionMatches = if (expectedScheduled == null) item.scheduledCorrectionSnapshot == null
         else item.scheduledCorrectionSnapshot?.let { sameExpenseSnapshot(it, expectedScheduled) } == true
     val eventVersionChanged = editEvent && !editLinkedFinancial && (item.eventCorrectionSnapshot?.let { current ->
@@ -1795,7 +1838,7 @@ fun ActivityEditScreen(
     val eventCards = expenseFundingChoices.filter { it.first.startsWith("credit:") }
         .map { it.first.removePrefix("credit:") to it.second }
     val eventRouteValid = when {
-        editSingleExpense -> eventSourceChoices.any { it.first == eventAccount }
+        editReconciliation || editSingleExpense -> eventSourceChoices.any { it.first == eventAccount }
         editLoan && eventKind == "card_payment" -> eventSourceChoices.any { it.first == eventFrom }
         eventKind in ordinaryEventAccountKinds -> eventSourceChoices.any { it.first == eventAccount }
         eventKind in ordinaryEventTransferKinds -> eventSourceChoices.any { it.first == eventFrom } &&
@@ -1810,7 +1853,8 @@ fun ActivityEditScreen(
     val validDue = eventKind != "lending" || eventDueDate.isBlank() ||
         runCatching { LocalDate.parse(eventDueDate.trim()) >= LocalDate.parse(date) }.getOrDefault(false)
     val eventValid = !(eventFinancialChange || linkedFinancialChange) || (eventDraft != null && eventRouteValid &&
-        validPerson && validDue && (!fixedStatement || eventCard == originalEventFields?.cardId))
+        validPerson && validDue && (!fixedStatement || eventCard == originalEventFields?.cardId) &&
+        (!editReconciliation || reconciliationConfirmed))
     var legacyType by rememberSaveable(item.id) { mutableStateOf(item.canonicalKind) }
     var legacyAmountText by rememberSaveable(item.id) {
         mutableStateOf((if (item.canonicalKind == "expense") -item.amount else item.amount).toString())
@@ -1899,6 +1943,9 @@ fun ActivityEditScreen(
         linkedFinancialChange && linkedDraft == null -> "Έλεγξε τα δύο θετικά ακριβή ποσά και το σύνολο της χρέωσης."
         !loanCountValid -> "Συμπλήρωσε θετικό ακέραιο πλήθος δόσεων."
         !loanNoteValid -> "Η περιγραφή πρέπει να διατηρεί την αναγνώριση επιστροφής δανείου."
+        editReconciliation && reconciliationFinancialChange && !eventValid ->
+            if (!reconciliationInputsMatch) "Συμπλήρωσε έγκυρο πραγματικό υπόλοιπο και προαιρετικό ποσό αναζήτησης."
+            else reconciliationPreview?.problem(reconciliationConfirmed) ?: "Έλεγξε ξανά τη συμφωνία."
         editSplit && !eventValid -> "Έλεγξε τον λογαριασμό και τουλάχιστον δύο μέρη με θετικά ακριβή ποσά."
         !eventValid -> "Έλεγξε το θετικό ακριβές ποσό, τους διαθέσιμους λογαριασμούς και τα στοιχεία κίνησης."
         needsExpenseCorrection && correctedSources == null -> "Επίλεξε διαφορετικές διαθέσιμες πηγές με θετικά ακριβή ποσά (έως μία πιστωτική)."
@@ -1962,8 +2009,11 @@ fun ActivityEditScreen(
                 (!requestedLinkedFinancial || actual.financialCorrectionFields() == linkedDraft)
         } == true
         val eventPersisted = !requestedEventCorrection ||
-            (item.eventCorrectionSnapshot?.let(::canonicalEventCorrectionFields) == eventDraft &&
-                eventDraft != null && item.eventCorrectionSnapshot != expectedEvent && scheduledVersionMatches)
+            (item.eventCorrectionSnapshot != null && item.eventCorrectionSnapshot != expectedEvent &&
+                scheduledVersionMatches && if (editReconciliation) {
+                    reconciliationCorrectionDelta(item.eventCorrectionSnapshot) == requestedReconciliationDelta &&
+                        item.eventCorrectionSnapshot.string("accountId") == requestedReconciliationAccount
+                } else item.eventCorrectionSnapshot.let(::canonicalEventCorrectionFields) == eventDraft && eventDraft != null)
         val financialRequest = requestedExpenseCorrection || requestedLinkedFee || requestedEventCorrection
         val expenseAttemptFinished = !financialRequest ||
             (!mutationInFlight && expenseCorrectionCompletion != requestedExpenseCompletion)
@@ -2033,6 +2083,11 @@ fun ActivityEditScreen(
                             requestedExpenseCorrection = needsExpenseCorrection
                             requestedLinkedFee = expectedGroup != null
                             requestedEventCorrection = editEvent && !editLinkedFinancial
+                            if (editReconciliation) {
+                                requestedReconciliationDelta = if (reconciliationFinancialChange)
+                                    reconciliationPreview?.differenceCents else expectedEvent?.let(::reconciliationCorrectionDelta)
+                                requestedReconciliationAccount = eventAccount
+                            }
                             requestedLinkedFinancial = linkedFinancialChange
                             requestedExpenseCompletion = expenseCorrectionCompletion
                             saveRequested = true
@@ -2042,7 +2097,8 @@ fun ActivityEditScreen(
                                 date, note.trim(), category, subcategory, expectedGroup,
                             ) else if (editEvent) requireNotNull(onSaveEvent)(
                                 date,note.trim(),category,subcategory,
-                                CanonicalEventCorrection(requireNotNull(expectedEvent),requireNotNull(eventDraft),expectedScheduled),
+                                CanonicalEventCorrection(requireNotNull(expectedEvent),requireNotNull(eventDraft),expectedScheduled,
+                                    if (reconciliationFinancialChange) requireNotNull(reviewedReconciliation).toJson() else null),
                             ) else if (needsExpenseCorrection) requireNotNull(onSaveExpense)(
                                 date, note.trim(), category, subcategory,
                                 CanonicalExpenseCorrection(requireNotNull(expectedExpense), requireNotNull(correctedSources)),
@@ -2227,6 +2283,31 @@ fun ActivityEditScreen(
                     amountVisibilityText(String.format(Locale.forLanguageTag("el-GR"), "%.2f €", total),
                         amountsVisible || LocalInspectionMode.current)
                 } ?: "—")
+            } else if (editReconciliation) {
+                val fieldsEnabled = !mutationInFlight && !saveRequested && !item.pendingSync
+                ActivityReadField("Τύπος", item.typeLabel)
+                ActivityReadField("Προηγούμενη διαφορά", amountVisibilityText(
+                    expectedEvent?.let(::reconciliationCorrectionDelta)?.let { formatSignedEuro(centsToMoney(it)) } ?: "—",
+                    amountsVisible || LocalInspectionMode.current))
+                Text("Η προηγούμενη διόρθωση εξαιρείται από τον νέο υπολογισμό. " +
+                    "Για οικονομική αλλαγή, καταχώρισε το πραγματικό υπόλοιπο της ημέρας.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MyFinHubOutlinedField(
+                    value = verifiedBalanceText,
+                    onValueChange = { verifiedBalanceText = it; reviewedReconciliation = null },
+                    label = "Πραγματικό υπόλοιπο",
+                    suffix = { Text("€") },
+                    modifier = Modifier.testTag("activity_reconciliation_balance"),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = if (amountsVisible || LocalInspectionMode.current)
+                        VisualTransformation.None else PasswordVisualTransformation(),
+                    errorMessage = if (verifiedBalanceText.isNotBlank() && verifiedBalanceCents?.let {
+                            it in -MAX_SAFE_CANONICAL_CENTS..MAX_SAFE_CANONICAL_CENTS
+                        } != true) "Συμπλήρωσε υπόλοιπο με έως δύο δεκαδικά." else null,
+                    enabled = fieldsEnabled,
+                )
+                S3ChoiceField("Λογαριασμός διόρθωσης", eventAccount, eventSourceChoices, enabled = fieldsEnabled,
+                    onSelected = { eventAccount = it; reviewedReconciliation = null })
             } else if (editEvent) {
                 val fieldsEnabled = !mutationInFlight && !saveRequested && !item.pendingSync
                 ActivityReadField(if (editLinkedFinancial) "Τύπος κύριας κίνησης" else "Τύπος",
@@ -2404,9 +2485,25 @@ fun ActivityEditScreen(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else DateEntryField(
                 value = date,
-                onValueChange = { if (!mutationInFlight && !saveRequested && !item.pendingSync) date = it },
+                onValueChange = { if (!mutationInFlight && !saveRequested && !item.pendingSync) {
+                    date = it
+                    reviewedReconciliation = null
+                } },
                 label = "Ημερομηνία",
                 errorMessage = if (dateError) "Η ημερομηνία δεν είναι έγκυρη." else null,
+            )
+            if (editReconciliation) ProductionReconciliationReview(
+                preview = reconciliationPreview,
+                statementMovementText = statementMovementText,
+                checked = reconciliationConfirmed,
+                inputsMatch = reconciliationInputsMatch && !eventVersionChanged,
+                enabled = !mutationInFlight && !saveRequested && !item.pendingSync,
+                amountsVisible = amountsVisible || LocalInspectionMode.current,
+                onStatementMovementChanged = { statementMovementText = it; reviewedReconciliation = null },
+                onConfirm = { reviewedReconciliation = reconciliationPreview?.takeIf { preview ->
+                    it && reconciliationInputsMatch && !eventVersionChanged && preview.problem(true) == null
+                } },
+                maskStatementAmount = true,
             )
             if (item.supportsCategoryEdit() && effectiveCategoryOptions.isNotEmpty()) {
                 val categoryIconKind = if ((if (isLegacy) legacyType else item.canonicalKind) == "income") {

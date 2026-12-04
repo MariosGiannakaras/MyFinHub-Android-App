@@ -49,17 +49,20 @@ data class CanonicalEventCorrection(
     val expected: JsonObject,
     val fields: CanonicalEventCorrectionFields,
     val expectedScheduled: JsonObject? = null,
+    val reconciliationReview: JsonObject? = null,
 ) {
     internal fun toJson() = JsonObject(buildMap {
         put("expected", expected)
         put("fields", fields.toJson())
         expectedScheduled?.let { put("expectedScheduled", it) }
+        reconciliationReview?.let { put("reconciliationReview", it) }
     })
     companion object {
         internal fun fromJson(raw: JsonObject) = CanonicalEventCorrection(
             requireNotNull(raw["expected"] as? JsonObject),
             CanonicalEventCorrectionFields.fromJson(requireNotNull(raw["fields"] as? JsonObject)),
             raw["expectedScheduled"]?.let { it as JsonObject },
+            raw["reconciliationReview"]?.let { it as JsonObject },
         )
     }
 }
@@ -79,6 +82,7 @@ internal fun canonicalEventCorrectionFields(raw: JsonObject): CanonicalEventCorr
     when {
         "loanId" in raw -> loanPaymentCorrectionFields(raw)
         raw.string("kind") == "expense" -> planExpenseCorrectionFields(raw)
+        raw.string("kind") == "reconciliation" -> reconciliationCorrectionFields(raw)
         else -> ordinaryEventCorrectionFields(raw)
     }
 

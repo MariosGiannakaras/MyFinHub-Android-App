@@ -121,27 +121,97 @@ internal fun CanonicalFinanceDocument.reconciliationAppendSatisfied(event: JsonO
         sameExpenseSnapshot(current, event)
 }
 
-internal fun CanonicalFinanceDocument.validateReconciliationReplay(event: JsonObject, review: JsonObject?) {
+private val reconciliationEventKeys = setOf("id", "kind", "date", "amount", "note", "accountId", "legs",
+    "savingAmount", "receivableDelta", "creditDelta", "source", "createdAt", "updatedAt")
+
+private fun reconciliationLeg(accountId: String, delta: Long) =
+    JsonArray(listOf(JsonObject(mapOf("accountId" to JsonPrimitive(accountId),
+        "amount" to JsonPrimitive(centsToMoney(delta))))))
+
+/** Recognize only the canonical single signed ledger leg, not arbitrary historical adjustments. */
+internal fun reconciliationCorrectionDelta(raw: JsonObject): Long? = runCatching {
+    require(raw.string("kind") == "reconciliation")
+    require(raw.keys.all { it in reconciliationEventKeys || it in setOf("category", "subcategory") })
+    require(raw.string("id")?.let { it.isNotBlank() && it == it.trim() } == true)
+    val date = requireNotNull(raw.string("date"))
+    require(LocalDate.parse(date).toString() == date && date.matches(Regex("""\d{4}-\d{2}-\d{2}""")))
+    val account = requireNotNull(raw.string("accountId"))
+    require(account.isNotBlank() && account == account.trim() && account != CREDIT_ACCOUNT_ID)
+    val leg = (raw["legs"] as JsonArray).single() as JsonObject
+    val delta = moneyToCents(requireNotNull(leg.number("amount")))
+    require(delta != 0L && sameExpenseSnapshot(requireNotNull(raw["amount"]), JsonPrimitive(centsToMoney(abs(delta)))))
+    require(sameExpenseSnapshot(requireNotNull(raw["legs"]), reconciliationLeg(account, delta)))
+    require(listOf("savingAmount", "receivableDelta", "creditDelta").all { key ->
+        raw[key]?.let { sameExpenseSnapshot(it, JsonPrimitive(0.0)) } ?: true
+    })
+    delta
+}.getOrNull()
+
+internal fun reconciliationCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? =
+    reconciliationCorrectionDelta(raw)?.let {
+        CanonicalEventCorrectionFields(centsToMoney(abs(it)), accountId = raw.string("accountId"))
+    }
+
+private fun reviewedReconciliationDelta(review: JsonObject, accountId: String, date: String): Long {
+    require(review.string("accountId") == accountId && review.string("date") == date)
+    fun cents(key: String) = requireNotNull((review[key] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull)
+        .also { require(it in -MAX_SAFE_CANONICAL_CENTS..MAX_SAFE_CANONICAL_CENTS) }
+    val delta = cents("differenceCents")
+    require(delta != 0L && delta == cents("verifiedBalanceCents") - cents("expectedBalanceCents") &&
+        review["duplicateOnDate"] == JsonPrimitive(false))
+    review["statementMovementCents"]?.let { require(cents("statementMovementCents") > 0) }
+    return delta
+}
+
+internal fun CanonicalFinanceDocument.validateReconciliationReplay(
+    event: JsonObject, review: JsonObject?, editingEventId: String? = null,
+) {
     requireNotNull(review) { "Η διόρθωση απαιτεί νέο έλεγχο υπολοίπου." }
     val id = requireNotNull(event.string("id"))
     require(effectiveLegacyTransactions().none { it.id == id })
+    require(editingEventId == null || editingEventId == id)
     val accountId = requireNotNull(event.string("accountId"))
     val date = requireNotNull(event.string("date"))
+    val delta = reviewedReconciliationDelta(review, accountId, date)
     val verified = requireNotNull((review["verifiedBalanceCents"] as? JsonPrimitive)?.longOrNull)
     val movement = review["statementMovementCents"]?.let { requireNotNull((it as? JsonPrimitive)?.longOrNull) }
-    val fresh = manualReconciliationPreview(accountId, date, verified, movement)
+    val fresh = manualReconciliationPreview(accountId, date, verified, movement, editingEventId)
     require(fresh.problem(true) == null && sameExpenseSnapshot(fresh.toJson(), review)) {
         "Τα στοιχεία συμφωνίας έχουν αλλάξει. Έλεγξε ξανά το υπόλοιπο."
     }
-    val delta = requireNotNull(fresh.differenceCents)
-    val legs = JsonArray(listOf(JsonObject(mapOf("accountId" to JsonPrimitive(accountId),
-        "amount" to JsonPrimitive(centsToMoney(delta))))))
-    require(event.string("kind") == "reconciliation" &&
-        event.keys.all { it in setOf("id", "kind", "date", "amount", "note", "accountId", "legs",
-            "savingAmount", "receivableDelta", "creditDelta", "source", "createdAt", "updatedAt") } &&
-        event.number("amount") == centsToMoney(abs(delta)) &&
-        sameExpenseSnapshot(requireNotNull(event["legs"]), legs) &&
-        listOf("savingAmount", "receivableDelta", "creditDelta").all { event[it] == null || event.number(it) == 0.0 }) {
+    require(reconciliationCorrectionDelta(event) == delta &&
+        (editingEventId != null || event.keys.all { it in reconciliationEventKeys })) {
         "Μη έγκυρη οικονομική διόρθωση."
     }
+}
+
+/** Build the exact replacement/receipt from local reviewed evidence, not the current ledger. */
+internal fun CanonicalFinanceDocument.correctedReconciliation(
+    correction: CanonicalEventCorrection, metadata: JsonObject, nowIso: String, validateReview: Boolean,
+): PreparedCanonicalCreditStatementEvent {
+    val original = requireNotNull(reconciliationCorrectionFields(correction.expected))
+    require(correction.expectedScheduled == null)
+    val review = correction.reconciliationReview
+    val candidate = if (review == null) {
+        // Old/metadata-only edits cannot relocate the previous signed difference.
+        require(correction.fields == original && metadata.string("date") == correction.expected.string("date")) {
+            "Η οικονομική διόρθωση απαιτεί νέο έλεγχο υπολοίπου."
+        }
+        metadata
+    } else {
+        val date = requireNotNull(metadata.string("date"))
+        val account = requireNotNull(correction.fields.accountId)
+        val delta = reviewedReconciliationDelta(review, account, date)
+        require(correction.fields == CanonicalEventCorrectionFields(centsToMoney(abs(delta)), accountId = account))
+        metadata.updated("accountId", JsonPrimitive(account))
+            .updated("amount", JsonPrimitive(centsToMoney(abs(delta))))
+            .updated("legs", reconciliationLeg(account, delta))
+    }.updated("updatedAt", JsonPrimitive(nowIso))
+    require(reconciliationCorrectionFields(candidate) == correction.fields)
+    // An exact already-committed receipt is independent of later ledger changes.
+    // A write, however, always recalculates the entire reviewed preview.
+    if (validateReview && review != null) {
+        validateReconciliationReplay(candidate, review, requireNotNull(correction.expected.string("id")))
+    }
+    return PreparedCanonicalCreditStatementEvent(candidate, state.array("creditStatements"))
 }

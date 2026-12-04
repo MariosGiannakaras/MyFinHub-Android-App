@@ -623,8 +623,13 @@ fun ProductionQuickEntryScreen(
 
             if (state.kind == QuickEntryKind.RECONCILIATION) {
                 ProductionReconciliationReview(
-                    state = state, enabled = editorEnabled, amountsVisible = amountsVisible,
-                    onAction = onAction,
+                    preview = state.reconciliationPreview,
+                    statementMovementText = state.statementMovementText,
+                    checked = state.reviewedReconciliation == state.reconciliationPreview,
+                    inputsMatch = state.reconciliationPreview?.let { state.reconciliationInputsMatch(it) } == true,
+                    enabled = editorEnabled, amountsVisible = amountsVisible,
+                    onStatementMovementChanged = { onAction(QuickEntryAction.StatementMovementChanged(it)) },
+                    onConfirm = { onAction(QuickEntryAction.ConfirmReconciliation(it)) },
                 )
             }
 
@@ -1219,13 +1224,17 @@ private fun formatProductionMoney(value: Double): String = if (value % 1.0 == 0.
 }
 
 @Composable
-private fun ProductionReconciliationReview(
-    state: QuickEntryUiState,
+internal fun ProductionReconciliationReview(
+    preview: app.myfinhub.android.core.data.CanonicalReconciliationPreview?,
+    statementMovementText: String,
+    checked: Boolean,
+    inputsMatch: Boolean,
     enabled: Boolean,
     amountsVisible: Boolean,
-    onAction: (QuickEntryAction) -> Unit,
+    onStatementMovementChanged: (String) -> Unit,
+    onConfirm: (Boolean) -> Unit,
+    maskStatementAmount: Boolean = false,
 ) {
-    val preview = state.reconciliationPreview
     fun money(cents: Long) = amountVisibilityText(
         String.format(java.util.Locale.forLanguageTag("el-GR"), "%.2f €", cents / 100.0), amountsVisible)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1244,8 +1253,10 @@ private fun ProductionReconciliationReview(
             "Δεν υπάρχει διαφορά υπολοίπου.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     MyFinHubOutlinedField(
-        enabled = enabled, value = state.statementMovementText,
-        onValueChange = { onAction(QuickEntryAction.StatementMovementChanged(it)) },
+        enabled = enabled, value = statementMovementText,
+        onValueChange = onStatementMovementChanged,
+        visualTransformation = if (maskStatementAmount && !amountsVisible) PasswordVisualTransformation()
+            else VisualTransformation.None,
         label = "Ποσό αναζήτησης κίνησης (προαιρετικό)", suffix = { Text("€") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
         modifier = Modifier.testTag("reconciliation_statement_amount"),
@@ -1265,19 +1276,18 @@ private fun ProductionReconciliationReview(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        val checked = state.reviewedReconciliation == preview
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                 .testTag("reconciliation_confirm").toggleable(
                     value = checked, enabled = enabled && preview.problem(true) == null &&
-                        state.reconciliationInputsMatch(preview),
+                        inputsMatch,
                     role = Role.Checkbox,
-                    onValueChange = { onAction(QuickEntryAction.ConfirmReconciliation(it)) },
+                    onValueChange = onConfirm,
                 ), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Checkbox(checked = checked, onCheckedChange = null,
-                enabled = enabled && preview.problem(true) == null && state.reconciliationInputsMatch(preview))
+                enabled = enabled && preview.problem(true) == null && inputsMatch)
             Text("Έλεγξα το πραγματικό υπόλοιπο και τις υπάρχουσες κινήσεις.",
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         }

@@ -625,6 +625,9 @@ internal fun MyFinHubAppContent(
                         onSaved = { activeBackStack.removeLastOrNull() },
                         expenseFundingChoices = quickEntryState.fundingChoices(),
                         eventAccountOptions = quickEntryState.accounts,
+                        reconciliationDocument = remember(backupFinanceDocument) {
+                            backupFinanceDocument?.let { app.myfinhub.android.core.data.CanonicalFinanceDocument(it) }
+                        },
                         eventPaymentSourceIds = activityState.eventPaymentSourceIds,
                         expenseCorrectionCompletion = expenseCorrectionCompletion,
                         onSaveExpense = { date, note, category, subcategory, correction ->
