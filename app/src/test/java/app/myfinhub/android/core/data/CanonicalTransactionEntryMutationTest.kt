@@ -299,6 +299,25 @@ class CanonicalTransactionEntryMutationTest {
     }
 
     @Test
+    fun mixedFundingReceiptCannotAcknowledgeDifferentAllocationWithSameTotalAndId() {
+        val requested = createCanonicalTransactionEntryMutation(document, mixedDraft(), "mixed", now)
+        val pending = PendingCanonicalMutationIntent.fromMutation(
+            requested, "mixed-conflict", PendingMutationSyncState.NEEDS_REVIEW)
+        val committed = requested.apply(document)
+        assertTrue(pending.isSatisfiedBy(committed))
+        assertEquals(committed.raw, pending.asMutation().apply(committed).raw)
+
+        val changed = mixedDraft().copy(funding = listOf(
+            CanonicalPurchaseFundingDraft("account", "acc-cash", 12.36),
+            CanonicalPurchaseFundingDraft("credit", "card-credit", 7.64),
+        ))
+        val conflicting = createCanonicalTransactionEntryMutation(document, changed, "mixed", now).apply(document)
+        assertTrue(!pending.isSatisfiedBy(conflicting))
+        assertEquals(listOf(pending), reconcileSatisfiedPendingMutations(conflicting, listOf(pending)))
+        assertTrue(runCatching { pending.asMutation().apply(conflicting) }.isFailure)
+    }
+
+    @Test
     fun mixedFundingRejectsDuplicateUnknownCardOrFractionalAmountsAndStaleReplay() {
         val valid = mixedDraft()
         listOf(

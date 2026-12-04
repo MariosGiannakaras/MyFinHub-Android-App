@@ -596,10 +596,7 @@ data class PendingCanonicalMutationIntent(
         } else if (payload.obj("event").string("loanId") != null) {
             runCatching { document.loanPaymentAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         } else {
-            val eventId = appendedEventId.orEmpty()
-            eventId.isNotBlank() && document.state.array("events").any {
-                (it as? JsonObject)?.string("id") == eventId
-            }
+            runCatching { document.canonicalAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         }
         PendingMutationKind.CONFIRM_LENDING_PLAN ->
             runCatching { (asMutation() as ConfirmCanonicalLendingPlan).satisfiedBy(document) }.getOrDefault(false)
@@ -1420,6 +1417,29 @@ fun reconcileSatisfiedPendingMutations(
     serverDocument: CanonicalFinanceDocument,
     pending: List<PendingCanonicalMutationIntent>,
 ): List<PendingCanonicalMutationIntent> = pending.dropWhile { it.isSatisfiedBy(serverDocument) }
+
+/**
+ * Presentation only: keep the valid causal prefix visible when an unresolved
+ * mutation cannot be applied to a fresh server document. Never skip a failed
+ * intent and apply its successors, and never use this projection as a save payload.
+ */
+internal data class PendingMutationProjection(
+    val document: CanonicalFinanceDocument,
+    val blockedIntentId: String? = null,
+)
+
+internal fun projectPendingMutationPrefix(
+    serverDocument: CanonicalFinanceDocument,
+    pending: List<PendingCanonicalMutationIntent>,
+): PendingMutationProjection {
+    var document = serverDocument
+    for (intent in pending) {
+        document = runCatching { intent.asMutation().apply(document) }.getOrElse {
+            return PendingMutationProjection(document, intent.intentId)
+        }
+    }
+    return PendingMutationProjection(document)
+}
 
 private fun effectiveTransaction(document: CanonicalFinanceDocument, transactionId: String): JsonObject? {
     if (transactionId.isBlank()) return null

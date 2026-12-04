@@ -1,6 +1,7 @@
 package app.myfinhub.android.core.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -85,6 +86,69 @@ class OfflinePendingMutationSemanticsTest {
             1,
             twice.state.array("events").count { (it as? JsonObject)?.string("id") == "evt-stable" },
         )
+    }
+
+    @Test
+    fun appendReceiptRejectsConflictingOrDuplicateIdsWithoutDroppingUncertainWork() {
+        val mutation = AppendCanonicalEvent(event("evt-stable", "Offline"), NOW)
+        val pending = PendingCanonicalMutationIntent.fromMutation(
+            mutation, "append-conflict", PendingMutationSyncState.NEEDS_REVIEW,
+        )
+        val committed = mutation.apply(document())
+        val original = committed.state.array("events").last() as JsonObject
+        fun replace(vararg rows: JsonObject) = committed.withMutableState(
+            committed.state.updated("events", JsonArray(committed.state.array("events").dropLast(1) + rows)), NOW)
+        val normalized = replace(original.updated("amount", JsonPrimitive(5)))
+        assertTrue(pending.isSatisfiedBy(normalized))
+        assertEquals(normalized.raw, pending.asMutation().apply(normalized).raw)
+        assertTrue(reconcileSatisfiedPendingMutations(normalized, listOf(pending)).isEmpty())
+
+        val legacy = Json.parseToJsonElement(
+            """{"id":"evt-stable","date":"2026-09-04","type":"expense","amount":5,"accountId":"cash"}"""
+        ).jsonObject
+        val collision = committed.withMutableState(
+            committed.state.updated("customTransactions", JsonArray(listOf(legacy))), NOW)
+        listOf(
+            replace(original.updated("note", JsonPrimitive("Different"))),
+            replace(original.updated("amount", JsonPrimitive(6))),
+            replace(original, original),
+            collision,
+        ).forEach { conflicting ->
+            assertFalse(pending.isSatisfiedBy(conflicting))
+            assertEquals(listOf(pending), reconcileSatisfiedPendingMutations(conflicting, listOf(pending)))
+            assertTrue(runCatching { pending.asMutation().apply(conflicting) }.isFailure)
+        }
+
+        val legacyOnly = document().withMutableState(
+            document().state.updated("customTransactions", JsonArray(listOf(legacy))), NOW)
+        assertFalse(pending.isSatisfiedBy(legacyOnly))
+        assertTrue(runCatching { mutation.apply(legacyOnly) }.isFailure)
+    }
+
+    @Test
+    fun conflictProjectionKeepsServerAndValidPrefixWithoutApplyingDependentTail() {
+        val first = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-prefix", "Valid"), NOW), "prefix")
+        val conflicting = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-existing", "Different"), NOW),
+            "conflict", PendingMutationSyncState.NEEDS_REVIEW)
+        val tail = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("evt-existing", NOW), "tail")
+        val server = document()
+        val queue = listOf(first, conflicting, tail)
+        val projection = projectPendingMutationPrefix(server, queue)
+        assertEquals("conflict", projection.blockedIntentId)
+        assertEquals(first.asMutation().apply(server).raw, projection.document.raw)
+        assertTrue(projection.document.state.array("events").any {
+            (it as? JsonObject)?.string("id") == "evt-existing"
+        })
+        assertEquals(queue, reconcileSatisfiedPendingMutations(server, queue))
+        assertTrue(runCatching {
+            queue.fold(server) { current, intent -> intent.asMutation().apply(current) }
+        }.isFailure)
+        val healthy = projectPendingMutationPrefix(server, listOf(first))
+        assertEquals(null, healthy.blockedIntentId)
+        assertEquals(first.asMutation().apply(server).raw, healthy.document.raw)
     }
 
     @Test

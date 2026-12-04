@@ -136,7 +136,18 @@ data class AppendCanonicalEvent(
                 "Η πληρωμή δανείου υπάρχει ήδη με διαφορετικά στοιχεία."
             }
             document.validateLoanPaymentReplay(event, nowIso)
-        } else if (events.any { (it as? JsonObject)?.string("id") == id }) return document
+        } else {
+            require(id.isNotBlank() && id == id.trim() &&
+                document.effectiveLegacyTransactions().none { it.id == id }) {
+                "Η κίνηση έχει μη έγκυρο ή αμφίσημο αναγνωριστικό."
+            }
+            if (events.any { (it as? JsonObject)?.string("id") == id }) {
+                require(document.canonicalAppendSatisfied(event)) {
+                    "Η κίνηση υπάρχει ήδη με διαφορετικά ή αμφίσημα στοιχεία."
+                }
+                return document
+            }
+        }
         if (event.string("kind") == "repayment") document.validateLendingRepaymentReplay(event)
         document.validateCanonicalPurchaseFundingReplay(event)
         // The immutable queued event may be replayed on a newer server source.
@@ -165,7 +176,16 @@ data class AppendCanonicalEvent(
         if (prepared.statements != document.state.array("creditStatements")) {
             nextState = nextState.updated("creditStatements", JsonArray(prepared.statements))
         }
-        return document.withMutableState(nextState, nowIso)
+        val appended = document.withMutableState(nextState, nowIso)
+        // Do not write an automatically linked purchase whose derived receipt
+        // cannot be proven from the statement record (e.g. ambiguous imported cycles).
+        if (event.string("statementId").isNullOrEmpty() &&
+            !prepared.event.string("statementId").isNullOrEmpty()) {
+            require(appended.canonicalAppendSatisfied(event)) {
+                "Η αυτόματη σύνδεση με κατάσταση πιστωτικής είναι αμφίσημη."
+            }
+        }
+        return appended
     }
 }
 
