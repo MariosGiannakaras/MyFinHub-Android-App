@@ -163,7 +163,9 @@ fun ProductionQuickEntryScreen(
     }
 
     LaunchedEffect(state.kind) {
-        if (editorEnabled && state.kind != QuickEntryKind.RECONCILIATION) amountFocus.requestFocus()
+        if (editorEnabled && state.kind !in setOf(QuickEntryKind.RECONCILIATION, QuickEntryKind.SPLIT)) {
+            amountFocus.requestFocus()
+        }
     }
     // Connected saves close only after server acknowledgement. Offline saves close after the durable
     // encrypted local enqueue; only that offline path owns pending-sync/Undo semantics.
@@ -325,7 +327,7 @@ fun ProductionQuickEntryScreen(
 
             if (state.kind == QuickEntryKind.SPLIT) {
                 Text(
-                    "Δήλωσε το σύνολο και μοίρασέ το ακριβώς στα επιμέρους μέρη.",
+                    "Το συνολικό ποσό υπολογίζεται αυτόματα από τα μέρη.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -346,8 +348,18 @@ fun ProductionQuickEntryScreen(
                         imeAction = ImeAction.Next,
                     ),
                 )
+            } else if (state.kind == QuickEntryKind.SPLIT) {
+                Text("Συνολικό ποσό", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = state.splitTotal?.let {
+                        amountVisibilityText("${formatProductionMoney(it)} €", amountsVisible || LocalInspectionMode.current)
+                    } ?: "—",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.testTag("quick_entry_split_total"),
+                )
             } else {
                 MyFinHubOutlinedField(
+                    modifier = Modifier.testTag("quick_entry_amount"),
                     enabled = editorEnabled,
                     value = state.amountText,
                     textStyle = MaterialTheme.typography.headlineSmall,
@@ -701,7 +713,7 @@ fun ProductionQuickEntryScreen(
                 }
                 ProductionSplitEditor(
                     state = state, onAction = onAction, categoryGlyphOverrides = categoryGlyphOverrides,
-                    enabled = editorEnabled,
+                    enabled = editorEnabled, amountsVisible = amountsVisible,
                 )
             }
 
@@ -1019,6 +1031,7 @@ private fun ProductionSplitEditor(
     onAction: (QuickEntryAction) -> Unit,
     categoryGlyphOverrides: Map<String, String>,
     enabled: Boolean,
+    amountsVisible: Boolean,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1061,6 +1074,7 @@ private fun ProductionSplitEditor(
                 MyFinHubOutlinedField(
                     enabled = enabled,
                     value = part.amountText,
+                    modifier = Modifier.testTag("quick_entry_split_amount_${index + 1}"),
                     onValueChange = {
                         onAction(QuickEntryAction.SplitPartAmountChanged(part.id, it))
                     },
@@ -1130,26 +1144,11 @@ private fun ProductionSplitEditor(
             onClick = { onAction(QuickEntryAction.AddSplitPart) },
             modifier = Modifier.fillMaxWidth(),
         )
-        val remaining = state.splitRemaining
         Text(
-            "Κατανομή: ${formatProductionMoney(state.splitTotal)} €",
+            text = state.splitTotal?.let {
+                "Σύνολο: " + amountVisibilityText("${formatProductionMoney(it)} €", amountsVisible || LocalInspectionMode.current)
+            } ?: "Συμπλήρωσε όλα τα μέρη με έγκυρα θετικά ποσά.",
             style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            text = when {
-                remaining == null -> "Συμπλήρωσε το συνολικό ποσό."
-                remaining == 0.0 -> "Η κατανομή είναι πλήρης."
-                remaining > 0.0 -> "Απομένουν ${formatProductionMoney(remaining)} €."
-                else -> "Υπέρβαση κατά ${formatProductionMoney(-remaining)} €."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = if (remaining == 0.0) {
-                MaterialTheme.colorScheme.primary
-            } else if (remaining == null || remaining > 0) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.error
-            },
         )
     }
 }

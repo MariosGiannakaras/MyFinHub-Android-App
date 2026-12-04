@@ -136,6 +136,8 @@ class ReceiptParserTest {
         ))
         val splitDraft = reduceQuickEntry(initial, QuickEntryAction.ReceiptPrefilled(split))
         assertEquals(QuickEntryKind.SPLIT, splitDraft.kind)
+        assertEquals("", splitDraft.amountText)
+        assertEquals(400L, splitDraft.splitTotalCents)
         assertEquals(listOf("", ""), splitDraft.splitParts.map { it.category })
         assertFalse(splitDraft.canSubmitDraft())
         assertEquals(initial, reduceQuickEntry(initial, QuickEntryAction.ReceiptPrefilled(split.copy(amountText = "4.01"))))

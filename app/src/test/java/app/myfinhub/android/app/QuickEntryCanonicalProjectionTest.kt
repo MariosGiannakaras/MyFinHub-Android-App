@@ -11,6 +11,8 @@ import app.myfinhub.android.feature.quickentry.QuickEntryKind
 import app.myfinhub.android.feature.quickentry.canSubmitDraft
 import app.myfinhub.android.feature.quickentry.reduceQuickEntry
 import app.myfinhub.android.feature.quickentry.QuickEntryUiState
+import app.myfinhub.android.feature.quickentry.QuickEntrySplitPartDraft
+import app.myfinhub.android.core.data.number
 import app.myfinhub.android.feature.bankalert.BankAlertParser
 import app.myfinhub.android.feature.receipt.ReceiptPrefill
 import java.time.LocalDate
@@ -22,6 +24,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuickEntryCanonicalProjectionTest {
+    @Test
+    fun splitMutationUsesExactPartsWithoutDeclaredTotalAndRejectsBadParts() {
+        val document = projectionFixture()
+        val date = LocalDate.parse("2026-09-02")
+        val state = projectQuickEntryState(document, date, QuickEntryUiState(
+            kind = QuickEntryKind.SPLIT, dateText = date.toString(), accountId = "bank-main",
+            splitParts = listOf(
+                QuickEntrySplitPartDraft("p1", category = "Τρόφιμα", amountText = "10,10"),
+                QuickEntrySplitPartDraft("p2", category = "Μετακίνηση", amountText = "4.90"),
+            ), dirty = true,
+        ))
+        assertTrue(state.canSubmitDraft())
+        assertEquals("", state.amountText)
+        val invalid = state.copy(splitParts = state.splitParts.map { it.copy(amountText = "1.005") })
+        assertTrue(runCatching {
+            createQuickEntryCanonicalMutation(document, invalid, "invalid", "2026-09-02T10:00:00Z")
+        }.isFailure)
+        val result = createQuickEntryCanonicalMutation(document, state, "split", "2026-09-02T10:00:00Z").apply(document)
+        val event = result.state.array("events").last().jsonObject
+        assertEquals("split", event.string("kind"))
+        assertEquals(15.0, event.number("amount") ?: Double.NaN, 0.0)
+        assertEquals(listOf(10.10, 4.90), event.array("parts").map { it.jsonObject.number("amount") })
+        assertEquals(listOf("Τρόφιμα", "Μετακίνηση"), event.array("parts").map { it.jsonObject.string("category") })
+    }
+
     @Test
     fun reconciliationReviewIsInvalidatedByFreshLedgerOrAccountSelection() {
         val document = projectionFixture()

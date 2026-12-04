@@ -3,6 +3,7 @@ package app.myfinhub.android.feature.quickentry
 import androidx.lifecycle.ViewModel
 import app.myfinhub.android.core.data.CanonicalReconciliationPreview
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
+import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.feature.receipt.ReceiptPrefill
 import app.myfinhub.android.feature.bankalert.BankAlertParser
 import app.myfinhub.android.feature.receipt.receiptReviewedCents
@@ -182,7 +183,7 @@ data class QuickEntryUiState(
         get() = bankSmsInboxId?.takeIf { dirty && !persisted && !pendingSync }
 
     val amount: Double?
-        get() = amountText.toCurrencyCentsOrNull()?.div(100.0)
+        get() = if (kind == QuickEntryKind.SPLIT) splitTotal else amountText.toCurrencyCentsOrNull()?.div(100.0)
 
     val activeCategoryOptions: List<QuickEntryCategoryOption>
         get() = if (kind == QuickEntryKind.INCOME) incomeCategories else expenseCategories
@@ -190,14 +191,13 @@ data class QuickEntryUiState(
     val activeSubcategoryOptions: List<String>
         get() = activeCategoryOptions.firstOrNull { it.name == category }?.subcategories.orEmpty()
 
-    val splitTotal: Double
-        get() = splitAllocatedCents.div(100.0)
+    val splitTotalCents: Long?
+        get() = splitParts.takeIf { parts ->
+            parts.all { it.id.isNotBlank() } && parts.map { it.id }.distinct().size == parts.size
+        }?.map { it.amountText }?.positiveSplitTotalCentsOrNull()
 
-    val splitRemaining: Double?
-        get() = amountText.toCurrencyCentsOrNull()?.let { total -> (total - splitAllocatedCents).div(100.0) }
-
-    private val splitAllocatedCents: Long
-        get() = splitParts.mapNotNull { it.amountText.toCurrencyCentsOrNull() }.sum()
+    val splitTotal: Double?
+        get() = splitTotalCents?.div(100.0)
 }
 
 /** Restrict SMS credit purchases to active cards matching the observed bank and last four. */
@@ -293,7 +293,8 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
         resetDraft(state), QuickEntryKind.EXPENSE,
     ).copy(accountId = "", debitExpenseRequiresAccountChoice = true, dirty = false)
     is QuickEntryAction.SelectKind -> selectKind(state, action.kind)
-    is QuickEntryAction.AmountChanged -> state.changed(amountText = action.value)
+    is QuickEntryAction.AmountChanged -> if (state.kind == QuickEntryKind.SPLIT) state
+    else state.changed(amountText = action.value)
     is QuickEntryAction.DateChanged -> state.changed(dateText = action.value, statementId = "")
     is QuickEntryAction.NoteChanged -> state.changed(note = action.value)
     is QuickEntryAction.CategoryChanged -> state.changed(category = action.value, subcategory = "")
@@ -625,7 +626,7 @@ private fun prefillReceipt(state: QuickEntryUiState, value: ReceiptPrefill): Qui
     val parts = value.splitLines
     if (parts.isNotEmpty() && (parts.size !in 2..12 ||
         parts.any { it.label.isBlank() || it.label.length > 90 || receiptReviewedCents(it.amountText) == null } ||
-        parts.sumOf { receiptReviewedCents(it.amountText) ?: 0L } != cents)) return state
+        parts.map { it.amountText }.positiveSplitTotalCentsOrNull() != cents)) return state
     if (value.bankAlertKind != null && parts.isNotEmpty()) return state
     val kind = when {
         value.bankAlertKind == BankAlertParser.Kind.WITHDRAWAL -> QuickEntryKind.WITHDRAWAL
@@ -642,7 +643,7 @@ private fun prefillReceipt(state: QuickEntryUiState, value: ReceiptPrefill): Qui
             ?.let { proposed.subcategory.isEmpty() || proposed.subcategory in it.subcategories } == true
     }
     return clean.copy(
-        amountText = value.amountText,
+        amountText = if (kind == QuickEntryKind.SPLIT) "" else value.amountText,
         dateText = date.toString(),
         note = value.merchant,
         category = suggestion?.category.orEmpty(),
@@ -724,7 +725,7 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
         }
     }
 
-    if (state.kind != QuickEntryKind.RECONCILIATION) {
+    if (state.kind != QuickEntryKind.RECONCILIATION && state.kind != QuickEntryKind.SPLIT) {
         val amount = state.amount
         if (amount == null || amount <= 0.0 || !amount.isFinite()) {
             return state.invalid("Βάλε ποσό μεγαλύτερο από μηδέν.")
@@ -853,7 +854,11 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
     }
 
     if (state.kind == QuickEntryKind.SPLIT) {
-        if (state.splitParts.size < 2) return state.invalid("Η σύνθετη αγορά χρειάζεται τουλάχιστον δύο μέρη.")
+        if (state.splitParts.size !in 2..12 ||
+            state.splitParts.any { it.id.isBlank() } ||
+            state.splitParts.map { it.id }.distinct().size != state.splitParts.size) {
+            return state.invalid("Η σύνθετη αγορά χρειάζεται 2 έως 12 διαφορετικά μέρη.")
+        }
         state.splitParts.forEachIndexed { index, part ->
             val amount = part.amount
             if (amount == null || amount <= 0.0 || !amount.isFinite()) {
@@ -865,18 +870,15 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
                 return state.invalid("Διάλεξε διαθέσιμη υποκατηγορία για το μέρος ${index + 1}.")
             }
         }
-        val declaredCents = state.amountText.toCurrencyCentsOrNull()
-            ?: return state.invalid("Βάλε ποσό μεγαλύτερο από μηδέν.")
-        val allocatedCents = state.splitParts.sumOf { it.amountText.toCurrencyCentsOrNull() ?: 0L }
-        if (declaredCents != allocatedCents) {
-            return state.invalid("Τα μέρη πρέπει να ισούνται ακριβώς με το συνολικό ποσό.")
+        if (state.splitTotalCents == null) {
+            return state.invalid("Το σύνολο των μερών είναι εκτός επιτρεπτού εύρους.")
         }
     }
 
     state.linkedFeeProblem()?.let { return state.invalid(it) }
     val summary = when (state.kind) {
         QuickEntryKind.RECONCILIATION -> "${state.kind.label} · πραγματικό υπόλοιπο ${state.actualBalanceText} €"
-        QuickEntryKind.SPLIT -> "${state.kind.label} · ${formatMoney(state.splitTotal)} € · ${state.splitParts.size} μέρη"
+        QuickEntryKind.SPLIT -> "${state.kind.label} · ${formatMoney(requireNotNull(state.splitTotal))} € · ${state.splitParts.size} μέρη"
         else -> "${state.kind.label} · ${formatMoney(state.amount ?: 0.0)} € · ${state.note.trim().ifBlank { state.kind.label }}"
     }
     return state.copy(
@@ -908,7 +910,30 @@ internal fun String.toCurrencyCentsOrNull(): Long? = runCatching {
         .setScale(2, RoundingMode.UNNECESSARY)
         .movePointRight(2)
         .longValueExact()
+        .takeIf { it.isRepresentableCurrencyCents() }
 }.getOrNull()
+
+/** Reject a cent value that cannot be represented without drift in the canonical Double writer. */
+private fun Long.isRepresentableCurrencyCents(): Boolean {
+    if (this !in -MAX_SAFE_CANONICAL_CENTS..MAX_SAFE_CANONICAL_CENTS) return false
+    val amount = div(100.0)
+    return runCatching {
+        BigDecimal.valueOf(amount).movePointRight(2).longValueExact() == this &&
+            moneyToCents(amount) == this
+    }.getOrDefault(false)
+}
+
+/** A partial/invalid allocation has no financial total; guard the sum before adding. */
+internal fun List<String>.positiveSplitTotalCentsOrNull(): Long? {
+    if (size !in 2..12) return null
+    var total = 0L
+    for (text in this) {
+        val cents = text.toCurrencyCentsOrNull()?.takeIf { it > 0L } ?: return null
+        if (total > MAX_SAFE_CANONICAL_CENTS - cents) return null
+        total += cents
+    }
+    return total.takeIf { it.isRepresentableCurrencyCents() }
+}
 
 private fun formatMoney(value: Double): String = if (value % 1.0 == 0.0) {
     value.toLong().toString()

@@ -143,7 +143,7 @@ private fun ProductionQuickEntryFixture(
         ProductionQuickEntryScreen(
             state = QuickEntryUiState(
                 kind = kind,
-                amountText = if (missingAmount || kind == QuickEntryKind.RECONCILIATION) "" else "42.60",
+                amountText = if (missingAmount || kind in setOf(QuickEntryKind.RECONCILIATION, QuickEntryKind.SPLIT)) "" else "42.60",
                 actualBalanceText = if (kind == QuickEntryKind.RECONCILIATION) "1240.50" else "",
                 reconciliationPreview = if (kind == QuickEntryKind.RECONCILIATION) CanonicalReconciliationPreview(
                     "acc-main", "2026-09-04", 125000, 124050, differenceCents = -950,
