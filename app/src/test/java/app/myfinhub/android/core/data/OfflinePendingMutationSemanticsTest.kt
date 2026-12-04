@@ -138,6 +138,7 @@ class OfflinePendingMutationSemanticsTest {
         val queue = listOf(first, conflicting, tail)
         val projection = projectPendingMutationPrefix(server, queue)
         assertEquals("conflict", projection.blockedIntentId)
+        assertEquals(1, projection.appliedCount)
         assertEquals(first.asMutation().apply(server).raw, projection.document.raw)
         assertTrue(projection.document.state.array("events").any {
             (it as? JsonObject)?.string("id") == "evt-existing"
@@ -148,6 +149,7 @@ class OfflinePendingMutationSemanticsTest {
         }.isFailure)
         val healthy = projectPendingMutationPrefix(server, listOf(first))
         assertEquals(null, healthy.blockedIntentId)
+        assertEquals(1, healthy.appliedCount)
         assertEquals(first.asMutation().apply(server).raw, healthy.document.raw)
     }
 

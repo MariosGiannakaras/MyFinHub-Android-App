@@ -14,17 +14,22 @@ import java.time.LocalDate
  *
  * The canonical document remains the accounting source of truth. This layer only restores
  * destructive tombstones that the optimistic mutation necessarily removes and annotates
- * canonical write targets until a fresh server document confirms them.
+ * canonical write targets until a fresh server document confirms them. With a blocked replay, only
+ * the applied causal prefix can annotate the accounting projection. The full queue
+ * remains available to the caller for conflict notices, counts and backup safety.
  */
 internal fun projectPendingUi(
     projection: CanonicalProductProjection,
     serverDocument: CanonicalFinanceDocument?,
     pending: List<PendingCanonicalMutationIntent>,
     today: LocalDate,
+    appliedPendingCount: Int = pending.size,
 ): CanonicalProductProjection {
+    require(appliedPendingCount in 0..pending.size)
+    val applied = pending.take(appliedPendingCount)
     val retainedPlanMessage = projection.planState.message
         ?.takeUnless { it.startsWith("Αλλαγή budget ·") }
-    if (pending.isEmpty()) {
+    if (applied.isEmpty()) {
         return if (retainedPlanMessage == projection.planState.message) {
             projection
         } else {
@@ -32,7 +37,7 @@ internal fun projectPendingUi(
         }
     }
 
-    val pendingByTransactionId = pending.flatMap { intent ->
+    val pendingByTransactionId = applied.flatMap { intent ->
         intent.affectedTransactionIds.filter(String::isNotBlank).map { it to intent }
     }.toMap()
     val markedActivity = projection.activityState.items.map { item ->
@@ -45,15 +50,15 @@ internal fun projectPendingUi(
         } ?: item
     }
     val tombstones = serverDocument
-        ?.let { pendingDeletionTombstones(it, pending, today) }
+        ?.let { pendingDeletionTombstones(it, applied, today) }
         .orEmpty()
     val visibleIds = markedActivity.map(ActivityItem::id).toSet()
     val activityItems = tombstones.asReversed().filterNot { it.id in visibleIds } + markedActivity
 
     val cardMessage = serverDocument?.let {
-        pendingCardChangeMessage(it, projection.moneyState.cards, pending, today)
+        pendingCardChangeMessage(it, projection.moneyState.cards, applied, today)
     }
-    val budgetMessage = pending.lastOrNull { it.kind == PendingMutationKind.UPSERT_OVERALL_BUDGET }
+    val budgetMessage = applied.lastOrNull { it.kind == PendingMutationKind.UPSERT_OVERALL_BUDGET }
         ?.let { intent -> "Αλλαγή budget · ${intent.syncState.pendingStatusLabel()}" }
 
     return projection.copy(

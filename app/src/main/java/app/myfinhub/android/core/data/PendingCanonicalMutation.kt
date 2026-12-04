@@ -1425,6 +1425,7 @@ fun reconcileSatisfiedPendingMutations(
  */
 internal data class PendingMutationProjection(
     val document: CanonicalFinanceDocument,
+    val appliedCount: Int,
     val blockedIntentId: String? = null,
 )
 
@@ -1433,12 +1434,12 @@ internal fun projectPendingMutationPrefix(
     pending: List<PendingCanonicalMutationIntent>,
 ): PendingMutationProjection {
     var document = serverDocument
-    for (intent in pending) {
+    for ((index, intent) in pending.withIndex()) {
         document = runCatching { intent.asMutation().apply(document) }.getOrElse {
-            return PendingMutationProjection(document, intent.intentId)
+            return PendingMutationProjection(document, index, intent.intentId)
         }
     }
-    return PendingMutationProjection(document)
+    return PendingMutationProjection(document, pending.size)
 }
 
 private fun effectiveTransaction(document: CanonicalFinanceDocument, transactionId: String): JsonObject? {
