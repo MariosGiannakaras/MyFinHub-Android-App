@@ -51,7 +51,7 @@ internal fun BankMerchantAliasesDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Τοπικά ονόματα εμπόρων") },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Οι αντιστοιχίσεις μένουν κρυπτογραφημένες μόνο σε αυτή τη συσκευή. Δεν συγχρονίζονται με το Web.")

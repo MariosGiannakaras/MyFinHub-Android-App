@@ -179,7 +179,7 @@ internal fun BankSmsInboxDialog(
     Dialog(
         onDismissRequest = { if (!discarding) onDismiss() },
         properties = DialogProperties(
-            securePolicy = SecureFlagPolicy.SecureOn,
+            securePolicy = SecureFlagPolicy.Inherit,
             usePlatformDefaultWidth = false,
         ),
     ) {
@@ -333,7 +333,7 @@ internal fun BankSmsInboxDialog(
             onDismissRequest = { discard = null },
             title = { Text("Απόρριψη εκκρεμούς SMS;") },
             text = { Text("Δεν θα καταχωριστεί συναλλαγή.") },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
             confirmButton = {
                 TextButton(onClick = {
                     discard = null

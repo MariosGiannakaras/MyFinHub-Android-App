@@ -86,6 +86,40 @@ class BankAlertParserTest {
         assertNull(BankAlertParser.parseIncomingPiraeus(realShapeDebit + "\n" + realShapeCredit))
     }
 
+    @Test fun manualPasteAcceptsCollapsedAndWrappedVerifiedLayoutsWithoutChangingAutomaticCapture() {
+        val debit = realShapeDebit.replace("\n", " ").replace("ΛΟΓ/ΜΟΣ:", "ΛΟΓ / ΜΟΣ : ")
+            .replace("ΠΟΣΟ=", "ΠΟΣΟ = ").replace("SAMPLE OWNER", "SAMPLE\nOWNER")
+        val credit = realShapeCredit.replace("\n", "\u00A0").replace("ΚΑΡΤΑ:", "Κάρτα : ")
+            .replace("SAMPLE_TEST SHOP", "SAMPLE_TEST\tSHOP")
+        val parsedDebit = requireNotNull(BankAlertParser.parse(debit))
+        assertEquals(1300L, parsedDebit.cents)
+        assertEquals("TEST ACCOUNT", parsedDebit.accountHint)
+        assertEquals("SAMPLE OWNER SHOP CITY", parsedDebit.merchant)
+        val parsedCredit = requireNotNull(BankAlertParser.parse(credit))
+        assertEquals(1743L, parsedCredit.cents)
+        assertEquals("9876", parsedCredit.lastFour)
+        assertEquals("SAMPLE_TEST SHOP STREET", parsedCredit.merchant)
+        assertEquals("GR", parsedCredit.country)
+        assertNull(BankAlertParser.parseIncomingPiraeus(debit))
+        assertNull(BankAlertParser.parseIncomingPiraeus(credit))
+        assertNull(BankAlertParser.parseIncomingPiraeus(realShapeDebit.replace("SAMPLE OWNER", "SAMPLE\nOWNER")))
+    }
+
+    @Test fun copiedLayoutsStillRejectUnsafeAmbiguousOrIncompleteMessages() {
+        val debit = realShapeDebit.replace("\n", " ")
+        val credit = realShapeCredit.replace("\n", " ")
+        listOf(debit + " OTP 123456", debit + " 10,00 EUR", debit + " " + debit,
+            debit.replace("-13 EUR", "13 EUR"), debit.replace("111.22", "invalid"),
+            debit.replace("TEST ACCOUNT", "1234567890123456"),
+            debit.replace("SAMPLE OWNER SHOP CITY", "SAMPLE ΠΟΣΟ=13"),
+            credit.replace("17.43 EUR", "17.43 USD"), credit.replace("1234***9876", "1234567890123456"),
+            credit.replace("18/10/2026", "31/02/2026"), credit + " " + credit,
+            credit.replace("SAMPLE_TEST SHOP STREET", "SAMPLE 9 EUR"), credit + " https://example.invalid",
+            credit + "\u202e").forEachIndexed { index, message ->
+            assertNull("invalid copied layout $index", BankAlertParser.parse(message))
+        }
+    }
+
     @Test fun rejectsModifiedObservedShapesRatherThanGuessing() {
         listOf(realShapeDebit.replace("-13 EUR", "13 EUR"), realShapeDebit.replace("(ΧΡ)", "(ΠΡ)"),
             realShapeDebit + "\nOTP 123456", realShapeDebit + "\n" + realShapeDebit,

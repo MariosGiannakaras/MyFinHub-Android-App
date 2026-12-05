@@ -64,6 +64,49 @@ public final class BankAlertParser {
     private static final Pattern BALANCE = Pattern.compile("-?[0-9]{1,9}(?:[.,][0-9]{2})?");
     private static final Pattern EXACT_DATETIME = Pattern.compile("[0-9]{1,2}/[0-9]{1,2}/(?:20[0-9]{2}|[0-9]{2})\\s+[0-9]{1,2}:[0-9]{2}");
 
+    // Copy/share may collapse the verified line boundaries. Only manual paste
+    // accepts these anchored equivalents; automatic SMS remains line-strict.
+    private static final String MANUAL_DATE_TIME = "([0-9]{1,2}/[0-9]{1,2}/(?:20[0-9]{2}|[0-9]{2})\\s+[0-9]{1,2}:[0-9]{2})";
+    private static final Pattern MANUAL_CREDIT = Pattern.compile(
+            "(?iu)ALERT\\s*-\\s*ΠΙΣΤΩΤΙΚ[ΗΉ]\\s+Κ[ΑΆ]ΡΤΑ\\s+ΑΓΟΡ[ΑΆ]\\s+" + MANUAL_DATE_TIME
+            + "\\s+Κ[ΑΆ]ΡΤΑ\\s*:\\s*([0-9]{4,6}[*]{3,}[0-9]{4})"
+            + "\\s+ΠΟΣ[ΟΌ]\\s*=\\s*(" + EXACT_AMOUNT + ")\\s+EUR"
+            + "\\s+ΑΠ[ΟΌ]\\s*:\\s*(.{1,90}?)\\s+Χ[ΩΏ]ΡΑ\\s*:\\s*(.{1,32})");
+    private static final Pattern MANUAL_DEBIT = Pattern.compile(
+            "(?iu)ALERT\\s*-\\s*ΑΓΟΡ[ΑΆ]\\s+ΜΕ\\s+Κ[ΑΆ]ΡΤΑ\\s+" + MANUAL_DATE_TIME
+            + "\\s+ΛΟΓ\\s*/\\s*ΜΟΣ\\s*:\\s*(.{1,60}?)"
+            + "\\s+ΠΟΣ[ΟΌ]\\s*=\\s*[-−](" + EXACT_AMOUNT + ")\\s+EUR\\s*\\([ΧX][ΡP]\\)"
+            + "\\s+ΛΟΓ\\.\\s*ΥΠΟΛ\\s*=\\s*(-?[0-9]{1,9}(?:[.,][0-9]{2})?)"
+            + "\\s+ΔΙΑΘ\\.\\s*ΥΠΟΛ\\s*=\\s*(-?[0-9]{1,9}(?:[.,][0-9]{2})?)\\s+(.{1,90})");
+    private static final Pattern MANUAL_FIELD = Pattern.compile(
+            "(?iu)ALERT\\s*-|Κ[ΑΆ]ΡΤΑ\\s*:|ΠΟΣ[ΟΌ]\\s*=|ΑΠ[ΟΌ]\\s*:|Χ[ΩΏ]ΡΑ\\s*:|ΛΟΓ\\s*/\\s*ΜΟΣ\\s*:|(?:ΛΟΓ|ΔΙΑΘ)\\.\\s*ΥΠΟΛ\\s*=");
+
+    private static boolean ambiguousCopiedValue(String value) {
+        String folded = fold(value);
+        return MANUAL_FIELD.matcher(value).find() || EURO_MARKER.matcher(folded).find()
+                || DATE.matcher(folded).find() || TIME.matcher(folded).find();
+    }
+
+    private static Alert manualStructured(String text) {
+        String flat = text.replaceAll("(?U)\\s+", " ").trim();
+        Matcher credit = MANUAL_CREDIT.matcher(flat);
+        if (credit.matches()) {
+            if (ambiguousCopiedValue(credit.group(4)) || ambiguousCopiedValue(credit.group(5))) return null;
+            return structured("ALERT-ΠΙΣΤΩΤΙΚΗ ΚΑΡΤΑ\nΑΓΟΡΑ " + credit.group(1)
+                    + "\nΚΑΡΤΑ: " + credit.group(2) + "\nΠΟΣΟ=" + credit.group(3)
+                    + " EUR\nΑΠΟ: " + credit.group(4) + "\nΧΩΡΑ: " + credit.group(5), true);
+        }
+        Matcher debit = MANUAL_DEBIT.matcher(flat);
+        if (debit.matches()) {
+            if (ambiguousCopiedValue(debit.group(2)) || ambiguousCopiedValue(debit.group(6))) return null;
+            return structured("ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ\n" + debit.group(1)
+                    + "\nΛΟΓ/ΜΟΣ: " + debit.group(2) + "\nΠΟΣΟ=-" + debit.group(3)
+                    + " EUR (ΧΡ)\nΛΟΓ.ΥΠΟΛ=" + debit.group(4) + "\nΔΙΑΘ.ΥΠΟΛ=" + debit.group(5)
+                    + "\n" + debit.group(6), false);
+        }
+        return null;
+    }
+
     private static String fold(String value) {
         return Normalizer.normalize(value, Normalizer.Form.NFD).replaceAll("\\p{M}+", "").toUpperCase(Locale.ROOT);
     }
@@ -134,7 +177,7 @@ public final class BankAlertParser {
         // full-width punctuation/nonbreaking spaces reach manual parsing but never automatic pickup.
         String header = fold(Normalizer.normalize(raw, Normalizer.Form.NFKC).trim().split("\\R", 2)[0].trim());
         if (!header.equals("ALERT-ΠΙΣΤΩΤΙΚΗ ΚΑΡΤΑ") && !header.equals("ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ")) return null;
-        return parse(raw);
+        return parse(raw, false);
     }
 
     private static boolean adjacentNumericFragment(String text, int index, int step) {
@@ -151,6 +194,10 @@ public final class BankAlertParser {
     }
 
     public static Alert parse(String raw) {
+        return parse(raw, true);
+    }
+
+    private static Alert parse(String raw, boolean allowManualLayout) {
         if (raw == null || raw.trim().isEmpty() || raw.length() > 1500) return null;
         String text = Normalizer.normalize(raw, Normalizer.Form.NFKC);
         if (text.codePoints().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'
@@ -159,8 +206,13 @@ public final class BankAlertParser {
         if (UNSAFE.matcher(folded).find() || FOREIGN.matcher(folded).find()) return null;
         String header = fold(text.trim().split("\\R", 2)[0].trim());
         try {
-            if (header.equals("ALERT-ΠΙΣΤΩΤΙΚΗ ΚΑΡΤΑ")) return structured(text, true);
-            if (header.equals("ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ")) return structured(text, false);
+            if (header.equals("ALERT-ΠΙΣΤΩΤΙΚΗ ΚΑΡΤΑ") || header.equals("ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ")) {
+                Alert exact = structured(text, header.equals("ALERT-ΠΙΣΤΩΤΙΚΗ ΚΑΡΤΑ"));
+                return exact != null || !allowManualLayout ? exact : manualStructured(text);
+            }
+            if (!allowManualLayout) return null;
+            Alert copied = manualStructured(text);
+            if (copied != null) return copied;
         } catch (RuntimeException malformed) { return null; }
         if (!BRAND.matcher(folded).find() || CREDIT_WORD.matcher(folded).find()) return null;
         boolean purchase = PURCHASE.matcher(folded).find();
