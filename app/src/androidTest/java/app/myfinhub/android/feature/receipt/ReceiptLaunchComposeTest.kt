@@ -705,7 +705,7 @@ class ReceiptLaunchComposeTest {
         composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().performTextReplacement("19.45")
         composeRule.onNodeWithTag("receipt_review_merchant").performScrollTo().performTextReplacement("Synthetic shop")
         composeRule.onNodeWithTag("receipt_review_date").performScrollTo().performTextReplacement("2026-11-25")
-        composeRule.runOnIdle { auth.value = AuthShellUiState.SharedLocked(owner) }
+        composeRule.runOnIdle { auth.value = AuthShellUiState.NativeUnavailable(owner, "Synthetic local authorization unavailable") }
         composeRule.onNodeWithTag("receipt_review_amount").assertDoesNotExist()
         composeRule.runOnIdle { auth.value = AuthShellUiState.Loading }
         composeRule.onNodeWithTag("receipt_review_amount").assertDoesNotExist()
@@ -741,3 +741,4 @@ class ReceiptLaunchComposeTest {
     }
 
 }
+

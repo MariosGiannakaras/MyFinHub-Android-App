@@ -147,6 +147,23 @@ internal fun strongBiometricEnrollmentIntent(): Intent =
     } else Intent(Settings.ACTION_SECURITY_SETTINGS)
 
 @Composable
+private fun LoadingScreen() {
+    AuthSurface {
+        Text("MyFinHub", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+        Text("Έλεγχος ασφαλούς συνεδρίας…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun AuthMessageScreen(title: String, message: String) {
+    AuthSurface {
+        Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun LoginScreen(
     message: String?,
     onSignIn: (String, CharArray) -> Unit,

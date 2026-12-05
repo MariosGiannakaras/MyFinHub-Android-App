@@ -27,15 +27,15 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
         self.assertEqual(local_status(json.dumps({"nested": config})), ("p" * 30, "s" * 30))
 
     def test_failure_diagnostic_restricts_stage_and_never_emits_raw_payload(self):
-        name = "nativeBearerLockAndRecoveryAgainstRealLocalStack"
+        name = "nativeIndependentLockAgainstRealLocalStack"
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "test.xml"
             report.write_text(
                 f'<testsuite><testcase name="{name}"><failure message="java.lang.IllegalStateException: '
-                'other device disabled status: lock request failed (AUTH_REQUIRED, HTTP 401)">'
-                'private_fixture_material\nSharedAppLockRealStackTest.kt:274</failure></testcase></testsuite>')
+                'native challenge: lock request failed (AUTH_REQUIRED, HTTP 401)">'
+                'private_fixture_material\nNativeAppLockRealStackTest.kt:274</failure></testcase></testsuite>')
             self.assertEqual(safe_test_failure(report),
-                             'Isolated native test stage: other device disabled status; lock request failed: AUTH_REQUIRED; HTTP 401; source lines 274')
+                             'Isolated native test stage: native challenge; lock request failed: AUTH_REQUIRED; HTTP 401; source lines 274')
             report.write_text(f'<testsuite><testcase name="{name}"><failure message="private_fixture_material">'
                               'private_fixture_material</failure></testcase></testsuite>')
             self.assertEqual(safe_test_failure(report), 'Isolated native test failed; source lines unknown')
@@ -52,7 +52,7 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
             self.assertEqual(safe_transport_diagnostics(report), ["EOF", "TIMEOUT"])
 
     def test_report_must_prove_execution_not_skip_or_empty_suite(self):
-        name = "nativeBearerLockAndRecoveryAgainstRealLocalStack"
+        name = "nativeIndependentLockAgainstRealLocalStack"
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "test.xml"
             for body in ("", f'<testcase name="{name}"><skipped/></testcase>',
@@ -66,3 +66,4 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

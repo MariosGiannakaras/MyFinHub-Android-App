@@ -1,4 +1,6 @@
 name: Android Shared PIN Real Stack
+# Legacy workflow/check identifier is retained for branch protection; the proof
+# now validates Android-independent local PIN and unchanged Web PIN.
 
 on:
   pull_request:
@@ -7,8 +9,10 @@ on:
       - '.github/workflows/android-shared-pin-real-stack.yml'
       - 'scripts/run_shared_pin_real_stack.py'
       - 'scripts/test_shared_pin_real_stack_runner.py'
-      - 'app/src/test/java/app/myfinhub/android/core/network/SharedAppLockRealStackTest.kt'
-      - 'app/src/main/java/app/myfinhub/android/core/network/SharedAppLock*.kt'
+      - 'scripts/isolated_native_attestation.ts'
+      - 'scripts/isolated_attestation_status.mjs'
+      - 'app/src/test/java/app/myfinhub/android/core/network/NativeAppLockRealStackTest.kt'
+      - 'app/src/main/java/app/myfinhub/android/core/network/NativeAppLock*.kt'
       - 'app/src/main/java/app/myfinhub/android/core/network/OkHttpMyFinHubApi.kt'
       - 'app/src/main/java/app/myfinhub/android/core/auth/SupabaseAuthGateway.kt'
       - 'app/src/main/java/app/myfinhub/android/core/auth/JwtClaimsParser.kt'
@@ -33,12 +37,12 @@ jobs:
           persist-credentials: false
       - name: Check runner safety contract
         run: python3 -m unittest discover -s scripts -p test_shared_pin_real_stack_runner.py
-      # Web #668 accepted develop commit; loopback proof is NOT production deployment.
-      - name: Checkout immutable integrated Web develop SHA (read only)
+      # Web PR #699 isolated candidate; not merged or deployed. Read-only checkout.
+      - name: Checkout immutable Android-owned Web candidate SHA (read only)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: MariosGiannakaras/MyFinHub
-          ref: 05395ed3a0d4b119619d7f0672c508a0e6ec6cb8
+          ref: 315095e5d4bc34f788fcb71cbe7a1b4d74b94abc
           path: isolated-web
           persist-credentials: false
       - name: Set up Node
@@ -74,3 +78,4 @@ jobs:
         if: always() && steps.local-stack.outcome != 'skipped'
         working-directory: isolated-web
         run: npx --yes supabase@2.119.0 stop --no-backup >/dev/null 2>&1
+

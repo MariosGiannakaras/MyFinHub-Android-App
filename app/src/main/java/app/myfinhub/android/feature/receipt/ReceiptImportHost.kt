@@ -98,7 +98,7 @@ private data class ReceiptRequest(
 internal fun receiptOwner(auth: AuthShellUiState): String? = when (auth) {
     is AuthShellUiState.Ready -> auth.session.userId
     is AuthShellUiState.Locked -> auth.session.userId
-    is AuthShellUiState.SharedLocked -> auth.session.userId
+    is AuthShellUiState.NativeUnavailable -> auth.session.userId
     else -> null
 }
 
@@ -287,7 +287,7 @@ internal fun ReceiptImportHost(
         val owner = when (auth) {
             is AuthShellUiState.Ready -> auth.session.userId
             is AuthShellUiState.Locked -> auth.session.userId
-            is AuthShellUiState.SharedLocked -> auth.session.userId
+            is AuthShellUiState.NativeUnavailable -> auth.session.userId
             is AuthShellUiState.PinEnrollment -> auth.session.userId
             is AuthShellUiState.Mfa -> auth.session.userId
             AuthShellUiState.Loading -> return@LaunchedEffect
@@ -969,3 +969,4 @@ internal fun ReceiptReviewDialog(
         dismissButton = { TextButton(onClick = onDismiss, enabled = !inboxBusy, modifier = Modifier.testTag("receipt_review_cancel")) { Text("Ακύρωση") } },
     )
 }
+
