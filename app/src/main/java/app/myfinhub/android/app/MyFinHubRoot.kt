@@ -56,7 +56,7 @@ import app.myfinhub.android.core.config.AppConfiguration
 import app.myfinhub.android.core.network.NetworkStatus
 import app.myfinhub.android.core.network.NetworkClientFactory
 import app.myfinhub.android.core.network.OkHttpMyFinHubApi
-import app.myfinhub.android.core.network.productionSharedAppLockAuthority
+import app.myfinhub.android.core.network.productionNativeAppLockAuthority
 import app.myfinhub.android.core.network.AccountMetadataRecord
 import app.myfinhub.android.core.network.ApiResult
 import app.myfinhub.android.core.network.WebAccountSecurityChange
@@ -176,7 +176,7 @@ fun MyFinHubRoot(
     var accountMetadataWriteJob by remember { mutableStateOf<Job?>(null) }
     var accountMetadataSaving by remember { mutableStateOf(false) }
     val accountMetadataApi = remember {
-        OkHttpMyFinHubApi(AppConfiguration.fromBuildConfig(), NetworkClientFactory.create(), productionSharedAppLockAuthority)
+        OkHttpMyFinHubApi(AppConfiguration.fromBuildConfig(), NetworkClientFactory.create(), productionNativeAppLockAuthority)
     }
     var accountMetadata by remember { mutableStateOf<Map<String, AccountMetadataRecord>>(emptyMap()) }
     var accountMetadataLoaded by remember { mutableStateOf(false) }
@@ -192,13 +192,13 @@ fun MyFinHubRoot(
     var securityFeedback by remember { mutableStateOf<String?>(null) }
 
     val observedAuthState by authViewModel.state.collectAsStateWithLifecycle()
-    val sharedLockRevision by authViewModel.sharedLockRevision.collectAsStateWithLifecycle()
+    val nativeLockRevision by authViewModel.nativeLockRevision.collectAsStateWithLifecycle()
     // Observe the request authority independently of the asynchronous auth ViewModel
     // transition so revoked credentials cannot paint another finance frame.
-    val authState = remember(observedAuthState, sharedLockRevision) {
+    val authState = remember(observedAuthState, nativeLockRevision) {
         val ready = observedAuthState as? AuthShellUiState.Ready
-        if (ready != null && !authViewModel.canPresentSharedLock(ready.session)) {
-            AuthShellUiState.SharedLocked(ready.session, message = "Απαιτείται νέος έλεγχος του κοινού PIN.")
+        if (ready != null && !authViewModel.canPresentNativeLock(ready.session)) {
+            AuthShellUiState.NativeUnavailable(ready.session, message = "Απαιτείται νέο τοπικό ξεκλείδωμα.")
         } else observedAuthState
     }
     val continuationOwner = authViewModel.productContinuationOwner(authState)
@@ -268,7 +268,7 @@ fun MyFinHubRoot(
         if (ready != null && !ready.offline) {
             when (val result = accountMetadataApi.loadAccountMetadata(ready.session)) {
                 is ApiResult.Success -> {
-                    if (authViewModel.canPresentSharedLock(ready.session) &&
+                    if (authViewModel.canPresentNativeLock(ready.session) &&
                         mayPublishRootServerSnapshot(ready.session, authViewModel.state.value)) {
                         accountMetadata = result.value
                         metadataSessionKey = ready.session
@@ -290,7 +290,7 @@ fun MyFinHubRoot(
         if (ready != null && !ready.offline) {
             when (val result = accountMetadataApi.loadServerFinanceHistory(ready.session)) {
                 is ApiResult.Success -> {
-                    if (authViewModel.canPresentSharedLock(ready.session) &&
+                    if (authViewModel.canPresentNativeLock(ready.session) &&
                         mayPublishRootServerSnapshot(ready.session, authViewModel.state.value)) {
                         serverHistory = result.value
                         serverHistorySessionKey = ready.session
@@ -409,7 +409,7 @@ fun MyFinHubRoot(
         lastSuccessfulSync = if (financeSessionAuthorized) lastSuccessfulSync else null,
         lastDiagnosticCode = lastDiagnosticCode,
     )
-    fun currentUpdateSession() = authViewModel.currentSharedReady()
+    fun currentUpdateSession() = authViewModel.currentNativeReady()
         ?.takeUnless { it.offline }?.session
     fun updateActionAuthorized() = currentUpdateSession()?.let(updateViewModel::matchesSession) == true
     val updateController = UpdateController(
@@ -483,7 +483,7 @@ fun MyFinHubRoot(
                         app.myfinhub.android.feature.receipt.receiptAssociationMatches(anchor, finance.projection.activityState.items)
                 },
                 currentOwnerMayEdit = { owner ->
-                    val current = authViewModel.currentSharedReady()
+                    val current = authViewModel.currentNativeReady()
                     val finance = financeViewModel.state.value as? FinanceProductState.Ready
                     current != null && current.session.userId == owner &&
                         finance != null && !finance.saving && finance.issue == null &&
@@ -501,7 +501,6 @@ fun MyFinHubRoot(
                     // Capture the rendered challenge, never the current VM state
                     // at the later time when a platform callback arrives.
                     val localLockChallenge = (authState as? AuthShellUiState.Locked)?.challengeId
-                    val sharedLockChallenge = (authState as? AuthShellUiState.SharedLocked)?.challengeId
                     AuthShellScreen(
                         state = authState,
                         onSignIn = authViewModel::signIn,
@@ -517,30 +516,9 @@ fun MyFinHubRoot(
                         onPinFallbackRequested = {
                             localLockChallenge?.let(authViewModel::requestPinFallback)
                         },
-                        onRetrySharedLock = { sharedLockChallenge?.let(authViewModel::retrySharedStatus) },
-                        onVerifySharedPin = { pin ->
-                            if (sharedLockChallenge != null) authViewModel.verifySharedPin(sharedLockChallenge, pin)
-                            else pin.fill('\u0000')
-                        },
-                        onConfigureSharedPin = { pin, confirmation ->
-                            if (sharedLockChallenge != null) authViewModel.configureSharedPin(sharedLockChallenge, pin, confirmation)
-                            else { pin.fill('\u0000'); confirmation.fill('\u0000') }
-                        },
-                        onConfigurePinAndBiometrics = { pin, confirmation ->
-                            if (sharedLockChallenge != null) authViewModel.configureSharedPin(sharedLockChallenge, pin, confirmation, enrollBiometric = true)
-                            else { pin.fill('\u0000'); confirmation.fill('\u0000') }
-                        },
-                        onEnrollSharedBiometric = { pin ->
-                            if (sharedLockChallenge != null) authViewModel.verifySharedPin(sharedLockChallenge, pin, enrollBiometric = true)
-                            else pin.fill('\u0000')
-                        },
-                        onBeginSharedBiometric = { sharedLockChallenge?.let(authViewModel::beginSharedBiometric) },
-                        onFinishSharedBiometric = authViewModel::finishSharedBiometric,
-                        onRecoverSharedPin = { email, password, code, pin ->
-                            if (sharedLockChallenge != null) authViewModel.recoverSharedPin(sharedLockChallenge, email, password, code, pin)
-                            else { password.fill('\u0000'); code.fill('\u0000'); pin.fill('\u0000') }
-                        },
-                        onSharedLogout = authViewModel::logout,
+                        onRetryLocalUnlock = authViewModel::retryLocalUnlock,
+                        onLogout = authViewModel::logout,
+                        onResetLocalPin = authViewModel::resetLocalPin,
                         readyContent = {
                             FinanceProductSurface(
                                 state = financeState,
@@ -563,7 +541,7 @@ fun MyFinHubRoot(
                                 accountSecuritySaving = securitySaving,
                                 accountSecurityFeedback = securityFeedback,
                                 onChangeAccountSecurity = { change ->
-                                    val authorized = authViewModel.currentSharedReady()
+                                    val authorized = authViewModel.currentNativeReady()
                                     if (!securitySaving && authorized != null && !authorized.offline &&
                                         authorized.session.assuranceLevel ==
                                             app.myfinhub.android.core.auth.AssuranceLevel.AAL2) {
@@ -572,7 +550,7 @@ fun MyFinHubRoot(
                                         securityFeedback = null
                                         securityWriteJob = accountMetadataScope.launch {
                                             val reply = accountMetadataApi.changeAccountSecurity(original, change)
-                                            val active = authViewModel.currentSharedReady()
+                                            val active = authViewModel.currentNativeReady()
                                                 ?: return@launch
                                             if (active.offline || active.session.userId != original.userId ||
                                                 active.session.accessToken != original.accessToken) return@launch
@@ -642,7 +620,7 @@ fun MyFinHubRoot(
                                 onSaveSavingsGoal = financeViewModel::saveSavingsGoal,
                                 onDeleteSavingsGoal = financeViewModel::deleteSavingsGoal,
                                 onSaveAccountIban = { id, rawIban, reviewedRevision ->
-                                    val sessionReady = authViewModel.currentSharedReady()
+                                    val sessionReady = authViewModel.currentNativeReady()
                                     val ready = financeViewModel.state.value as? FinanceProductState.Ready
                                     val account = ready?.projection?.moneyState?.accounts?.singleOrNull { it.id == id }
                                     val sessionAuthorized = sessionReady != null && !sessionReady.offline &&
@@ -661,7 +639,7 @@ fun MyFinHubRoot(
                                             val response = accountMetadataApi.updateAccountIban(
                                                 session, id, rawIban, reviewedRevision,
                                             )
-                                            val fresh = authViewModel.currentSharedReady()
+                                            val fresh = authViewModel.currentNativeReady()
                                                 ?: return@launch
                                             if (!mayPublishRootServerSnapshot(session, fresh) ||
                                                 metadataSessionKey?.let {
@@ -678,7 +656,7 @@ fun MyFinHubRoot(
                                                     accountMetadataLoaded = false
                                                     accountMetadata = emptyMap()
                                                     val reload = accountMetadataApi.loadAccountMetadata(session)
-                                                    val check = authViewModel.currentSharedReady()
+                                                    val check = authViewModel.currentNativeReady()
                                                     if (check != null &&
                                                         mayPublishRootServerSnapshot(session, check)) {
                                                         if (reload is ApiResult.Success) {
@@ -1112,7 +1090,7 @@ private fun authDiagnosticStatus(state: AuthShellUiState): String = when (state)
     is AuthShellUiState.Mfa -> "Απαιτεί επαλήθευση λογαριασμού"
     is AuthShellUiState.PinEnrollment -> "Ρύθμιση τοπικού PIN"
     is AuthShellUiState.Locked -> "Η εφαρμογή είναι κλειδωμένη"
-    is AuthShellUiState.SharedLocked -> "Απαιτείται έλεγχος κοινού PIN"
+    is AuthShellUiState.NativeUnavailable -> "Απαιτείται ασφαλής πρόσβαση Android"
     is AuthShellUiState.Ready -> if (state.offline) {
         "Τοπικά διαθέσιμη · αναμονή επαλήθευσης σύνδεσης"
     } else {

@@ -8,9 +8,7 @@ This document defines the Android-only authentication, secure-session and local 
 - Project configuration is supplied at build/deployment time.
 - The user performs normal account authentication when no valid server session exists.
 - After a valid account session is established, session material is persisted encrypted at rest.
-- Owner direction 2026-12-02: one canonical four-digit MyFinHub PIN, created in Android if absent; normal unlock uses that PIN or a server-verified biometric proof enrolled for the same protection.
-- Do not ask for a different local PIN before the shared PIN. Legacy local verification may prove authorization once for first-time shared setup; it never becomes a server credential. A stored session without a legacy verifier or fresh account authentication must sign in again before setup.
-- Biometric integration is a separate, required backend/client checkpoint; until it is safely implemented and validated, the unified PIN source checkpoint is not a distributable product acceptance.
+- Owner direction 2026-12-05 supersedes the shared PIN requirement for Android: restore independent local PIN (4–12 digits), native strong biometrics and PIN fallback. Web and Windows keep their shared PIN. An existing local verifier survives the upgrade; a stored session without a local PIN must sign in again with password + TOTP before setting one. No shared PIN is requested, uploaded, changed or recovered by Android.
 - A revoked, expired or otherwise invalid server session returns the user to normal account authentication.
 
 ## Security boundaries
@@ -20,12 +18,12 @@ This document defines the Android-only authentication, secure-session and local 
 - A non-exportable Android Keystore AES key protects persisted session payloads.
 - Ciphertext/IV metadata may live in app-private DataStore; the encryption key remains in Android Keystore.
 - Authentication tokens, passwords, TOTP values, PIN values and finance payloads must not be logged.
-- Backend authorization always requires a valid owner session, AAL2, active device and server-issued shared unlock ticket. A local biometric result alone is never authorization.
+- Backend authorization always requires a valid owner session, AAL2, active device and server-issued independent native lease. A local biometric result alone is never authorization.
 - Bearer requests fail closed; an invalid bearer token must never fall back to browser cookies.
 
 ## Session state machine
 
-`NoSession -> AccountAuthentication -> AAL2 -> SessionStored -> Locked -> LocalUnlock -> SessionValidation -> App`
+`NoSession -> AccountAuthentication -> AAL2 -> SessionStored -> Locked -> LocalUnlock -> SessionValidation -> NativeAppProof -> App`
 
 Failure transitions:
 
@@ -51,81 +49,23 @@ No service-role key, card-vault key, GitHub credential or signing password may b
 
 The final session store should persist only an encrypted envelope (IV + ciphertext + non-secret metadata) in app-private storage. Encryption/decryption is delegated to `SecureValueCipher` / Android Keystore. This avoids making DataStore itself a trust boundary and avoids deprecated `EncryptedSharedPreferences`.
 
-The legacy local PIN verifier remains protected for one-time shared PIN migration only. It must not be recoverable as plaintext. All new setup and recovery use the canonical server PIN contract below.
+The local PIN verifier uses the existing Android Keystore HMAC key and durable local attempt limiter; no plaintext PIN or server verifier. Reset after an explicit forgotten-PIN action clears the stored account session first and requires fresh account authentication for enrollment. Autofill excludes the PIN/TOTP host hierarchy and restores account-login autofill afterward.
 
-## Shared server app-lock compatibility (issue #345)
+## Independent Android app-lock contract (issue #345)
 
-The 2026-12-02 owner decision supersedes the earlier optional two-gate Android flow.
-Before prompting for local authentication or rendering finance, the auth shell validates the
-stored owner session and reads authoritative `GET /api/auth/app-lock` status. Enabled status
-routes directly to the shared PIN. Disabled status requires first-time shared PIN setup via
-the existing owner+AAL2/active-device `configure` action, after fresh account authentication
-or one-time legacy local proof. Setup never overwrites an existing PIN, and never grants finance
-access: a successful setup can immediately verify the just-entered PIN in memory to obtain
-the existing server-issued lease. A concurrent setup, rejected or unknown result does not unlock.
-Recovery is a separate explicit password + fresh TOTP operation; its success never unlocks
-finance, and the new PIN must be verified.
+Owner-approved Android-only direction (2026-12-05). Backend handoff [MyFinHub PR #699](https://github.com/MariosGiannakaras/MyFinHub/pull/699) replaces the dependency on the shared PIN with a distinct native lease and identity proof. This is a source candidate; do not distribute before backend and Android exact-head gates, provisioning and signed-device proof. The previous rc33 common-PIN flow is historical, not a fallback.
 
-- All protected native finance, history, account/device metadata and card-vault requests share
-  one process-memory authorization boundary. The unlock header is bound to the exact authenticated
-  owner/bearer/AAL2 and publication generation; no cookie fallback or redirects. The same grant
-  is required across the history precondition and finance PUT. HTTP 423 and explicit server
-  app-lock-unavailability responses revoke current access without clearing encrypted auth
-  credentials or automatically reissuing a financial write. Old responses cannot reopen finance
-  or revoke a newer grant.
-- Foreground user interaction may renew a live lease with the server `touch` action. The app
-  independently enforces a conservative monotonic idle deadline; no background heartbeat.
-  Background, session replacement, failed touch, logout, or loss of network with a live ticket
-  removes local presentation/network authority. Background/logout attempt best-effort server
-  lock; server expiry and existing device/session checks remain authoritative.
-- Offline policy for mandatory shared protection: unknown, disabled or enabled-but-unverified
-  state cannot establish finance authority without the server. Preserve encrypted cache and
-  pending queue; never expose or synchronize them using a fabricated offline grant. Reconnect
-  revalidates the session and prompts for the shared unlock. Any future offline biometric policy
-  needs a separately reviewed server/device revocation contract.
-- PIN, recovery credentials and bearer tickets never enter persistence, telemetry, diagnostics,
-  or navigation arguments. UI uses transient, masked inputs. No live PIN activation, backend
-  migration or production financial test is authorized by this implementation.
+- Account login/MFA and Supabase owner, AAL2, active device and canonical RLS remain mandatory. Local PIN/strong-biometric proof alone never authorizes online reads/writes. Android does not send any PIN, biometric data or assertion of a successful PIN to the backend.
+- Only after a local unlock/enrollment and stored-session revalidation, request POST `/api/auth/app-lock-native` with `{"action":"begin"}`; the server creates a short-lived single-use nonce and returns mode enroll/unlock. A separate non-exportable hardware P-256 key is created with the raw nonce when enrolling; subsequent unlock signs with the existing key bound to exact owner/Auth session ID. Sign `myfinhub-android-native-lock/v1\n<mode>\n<nonce>` in UTF-8. Send `complete` with nonce, signature and leaf-first DER base64url chain only during enrollment. The server verifies official trust root, locked verified boot, approved package and signer, no-auth-required hardware signing, certificate revocation and signature; private HMAC binds the authority to the database-created nonce, owner/session, mode and credential. The key authenticates app identity, not a fingerprint or PIN.
+- Only a successful completion returns the independent native five-minute lease. Memory-only ticket is bound to the exact bearer/AAL2/owner and process generation. All protected finance, history, device/account metadata and vault requests use `X-MyFinHub-Android-Unlock`; no ordinary shared unlock header, cookie or redirect fallback. HTTP 423 and explicit lock-unavailability invalidate only the matching generation. Old results cannot publish or revoke newer authority. Web PIN change/recovery/disable remains independent.
+- Background/loss of online access, lease expiry, logout and failed touch synchronously stop presentation and requests. Actual foreground interaction alone renews the lease. Revoke the exact old token best effort; server expiry/revocation remains authoritative. Ignore stale local biometric callbacks and local PIN checks; a stale server completion is revoked best effort before returning. Recents privacy and foreground screenshots remain unchanged.
+- Offline after existing local PIN or strong biometric success may present encrypted owner-scoped cached data and the existing durable offline queue; no protected API access (no fabricated ticket), no vault server reads, no automatic sync until online session and native lease verification. Missing local verifier, invalid/revoked online session, proof rejection and unavailable online authority fail closed; connection loss is not evidence that the Web PIN is disabled.
+- A missing/rejected native key or enrollment without trust does not prompt for the common PIN. Retry local proof or sign out and re-authenticate when the key is lost. After successful native proof, retire obsolete shared-biometric aliases and their pointer only; preserve independent local PIN, encrypted session/cache, pending mutations and other data. Android strong biometrics rely only on the device enrollment state, with a direct public Settings action if not enrolled; normal PIN fallback is always available.
+- Exact-head Android unit, Compose and screenshot/instrumentation gates and Web CI/CodeQL/isolated PostgreSQL must pass. Test existing verifier migration, fresh local PIN setup, PIN fallback/lockout/reset, native biometrics without server biometric enrollment, account validation, native proof/no key failure, offline cache-only, background/Recents, stale callback/lease, session revocation and no shared header/PIN. Existing local enrollment and locked screenshot cases are retained; retired shared-screen goldens remain historical evidence pending accepted replacement review. Verify approved release signer/roots/bridge provisioning and actual signed S24 attestation, key lifecycle and device behavior in an isolated stack; no production secret, migration, finance change or physical acceptance inferred.
 
-### Server-backed biometric integration (source candidate, not released)
+## Historical rc32/rc33 diagnosis (superseded by the owner direction above)
 
-Android-originated Web draft [PR #688](https://github.com/MariosGiannakaras/MyFinHub/pull/688)
-head `49662a24a6e0eecc1781032353ea291dfb5c5efd` adds the isolated
-`/api/auth/app-lock-biometric` contract. Android only offers server-backed biometrics
-when the server advertises availability and API 30+ strong biometric hardware is available.
-When the common PIN is unset, setup permits opting into biometrics using the same just-entered
-PIN; with an existing PIN, an explicit enrollment action verifies that PIN once. A successful
-PIN verification issues the normal server lease and a two-minute, session-bound enrollment nonce.
-The Keystore generates a non-exportable, hardware-enforced P-256 key for each enrollment,
-authorized only by a strong biometric per operation and invalidated by biometric enrollment changes.
-The platform prompt returns the exact initialized signing CryptoObject; the app signs the
-server nonce and mode, sending the public certificate chain only at enrollment. The server
-validates attestation, package/signing identity, revocation and signature; the DB consumes a
-one-use challenge and enforces a server-only HMAC tied to the owner/session/current PIN generation.
-Enrollment adds no new lease. Cancellation/failure can use the already verified live PIN lease;
-a failed or cancelled biometric-only unlock never mints authority. Subsequent enrolled unlocks
-start the biometric prompt automatically once per visible challenge and keep the same PIN fallback.
-The local alias pointer is non-secret, stored only after server acceptance; no PIN, private key
-bytes or unlock tokens are persisted. Loss of key, session change or PIN-generation change requires
-PIN re-enrollment. Local legacy proof is migration-only, never shared-finance authorization.
-Background/logout invalidates the prompt generation and rejects stale responses; any returned
-stale ticket is revoked best effort under the mutation mutex. No offline unlock. Independently
-review the proposed backend, run real-stack gates and validate signed physical S24 key
-attestation, enrollment, unlock, invalidation, cancellation and session revocation before release.
-The Web workstream owns backend integration and production provisioning; neither occurred here.
-
-### Acceptance gates before shared PIN activation or release
-
-The Android JVM and hosted phone tests exercise the real client against MockWebServer and the
-native lock/recovery presentation. These are not a substitute for isolated Web+Supabase
-integration. In a disposable owner test environment, verify mandatory owner+AAL2 and active-device
-policy; disabled, enabled, correct/wrong/rate-limited PIN; exact bearer header, expired/missing/
-forged ticket (423), failed touch, lock, fresh password+TOTP recovery, direct JWT RLS denial
-when locked, and relock on background/session change/network loss. Verify Android's cold
-offline behavior and existing encrypted offline queue on the physical S24 before release.
-Do not test with the owner's actual finance data or enable the production global PIN.
-
-### rc32 biometric readiness and owner-observed password-save prompt (2026-12-05)
+### rc32 biometric readiness and owner-observed password-save prompt (historical) (2026-12-05)
 
 The signed rc32/10031 owner observation showed PIN-only unlock and an unrelated password-save prompt. Android already implements native cryptographic enrollment and unlock, and Web #688 is merged into Web develop at `801f5f0ddb4943c7506e387ac2b70ac94d3892f2` (exact-head Web CI, CodeQL, disposable real-stack and postmerge CI #47411857184 passed). Web main `d71e13dbaf5be2ad72bfef2cc850880f5d7d87f6` does not contain the Android biometric handler. This explains the release mismatch, not a measured physical endpoint or handset capability. The disposable real-stack tests use synthetic evidence, not signed physical Samsung key attestation.
 

@@ -15,12 +15,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-# Exact accepted Web develop #668 merge; do not treat isolated proof as deployment.
-WEB_SHA = "05395ed3a0d4b119619d7f0672c508a0e6ec6cb8"
+# Exact Android-owned Web PR #699 isolated candidate (not merged); do not treat isolated proof as deployment.
+WEB_SHA = "315095e5d4bc34f788fcb71cbe7a1b4d74b94abc"
 CLI = ["npx", "--yes", "supabase@2.119.0"]
 SUPABASE = "http://127.0.0.1:54321"
 WEB = "http://127.0.0.1:4317"
-TEST = "app.myfinhub.android.core.network.SharedAppLockRealStackTest"
+TEST = "app.myfinhub.android.core.network.NativeAppLockRealStackTest"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -85,7 +85,7 @@ def require_test_executed(report: Path) -> None:
     cases = root.findall("testcase")
     if len(cases) != 1 or any(c.find(tag) is not None for c in cases for tag in ("skipped", "failure", "error")):
         raise RuntimeError("The isolated native test did not execute successfully")
-    if cases[0].get("name") != "nativeBearerLockAndRecoveryAgainstRealLocalStack":
+    if cases[0].get("name") != "nativeIndependentLockAgainstRealLocalStack":
         raise RuntimeError("Unexpected isolated test case")
 
 
@@ -106,7 +106,7 @@ def safe_test_failure(report: Path) -> str | None:
     """
     try:
         cases = ET.parse(report).getroot().findall("testcase")
-        if len(cases) != 1 or cases[0].get("name") != "nativeBearerLockAndRecoveryAgainstRealLocalStack":
+        if len(cases) != 1 or cases[0].get("name") != "nativeIndependentLockAgainstRealLocalStack":
             return None
         fail = cases[0].find("failure")
         if fail is None:
@@ -118,9 +118,9 @@ def safe_test_failure(report: Path) -> str | None:
             r"\(([A-Z_]+|null)(?:, HTTP ([1-5][0-9]{2}|null))?(?:, ([A-Z_]+|null))?\)", msg)
         # All stage strings passed to these helpers are literals in the checked-in test.
         test_source = (Path(__file__).resolve().parent.parent /
-                       "app/src/test/java/app/myfinhub/android/core/network/SharedAppLockRealStackTest.kt").read_text()
+                       "app/src/test/java/app/myfinhub/android/core/network/NativeAppLockRealStackTest.kt").read_text()
         labels = set(re.findall(r'(?:authSuccess|lockSuccess|apiSuccess)\("([A-Za-z0-9 -]{1,80})"', test_source))
-        lines = re.findall(r"SharedAppLockRealStackTest\.kt:([0-9]{1,4})", fail.text or "")[:5]
+        lines = re.findall(r"NativeAppLockRealStackTest\.kt:([0-9]{1,4})", fail.text or "")[:5]
         where = ", ".join(lines) or "unknown"
         if match and match.group(1) in labels:
             stage, kind, reason, status, _ = match.groups()
@@ -157,18 +157,31 @@ def main(web: Path) -> None:
         raise RuntimeError("Disposable owner creation did not return an identity")
     fixture_request("/rest/v1/rheomiq_owner", service, {"singleton": True, "user_id": owner["id"]})
 
-    with tempfile.TemporaryDirectory(prefix="android-shared-pin-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="android-native-pin-") as tmp:
         fixture = Path(tmp) / "finance.json"
         fixture.write_bytes(subprocess.check_output([
             str(web / "node_modules/.bin/tsx"), "-e",
             "import { realStackFinanceData } from './scripts/real-stack-fixture.ts'; process.stdout.write(JSON.stringify(realStackFinanceData()))",
         ], cwd=web, stderr=subprocess.DEVNULL))
+        # Ephemeral test-only key and synthetic hardware chain. The actual HTTP,
+        # cryptographic verification, PostgreSQL and Kotlin bearer client execute.
+        bridge = secrets.token_hex(32)
+        subprocess.run(["docker", "exec", "-i", "supabase_db_rheomiq", "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"],
+                       input="insert into private.myfinhub_android_biometric_verifier(singleton,secret) values(true,decode('" + bridge + "','hex'));",
+                       text=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        signer = android / "scripts/isolated_native_attestation.ts"
+        tsx = web / "node_modules/.bin/tsx"
+        root = subprocess.check_output([str(tsx), str(signer), "init", tmp], cwd=web, text=True, stderr=subprocess.DEVNULL).strip()
         # Explicit environment; no incidental production DB or Vercel credentials.
         server_env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
         server_env.update({
             "RHEOMIQ_PORT": "4317", "RHEOMIQ_HOST": "127.0.0.1", "SUPABASE_URL": SUPABASE,
             "SUPABASE_PUBLISHABLE_KEY": publishable, "CARD_VAULT_KEY": secrets.token_hex(32),
             "CARD_VAULT_KEY_VERSION": "1", "MYFINHUB_APP_VERSION": "android-isolated-qa",
+            "MYFINHUB_ANDROID_BIOMETRIC_BRIDGE_KEY_HEX": bridge,
+            "MYFINHUB_ANDROID_APK_SIGNER_SHA256": "aa" * 32,
+            "MYFINHUB_ANDROID_ATTESTATION_ROOTS_JSON": json.dumps([root]),
+            "NODE_OPTIONS": "--import=" + str(android / "scripts/isolated_attestation_status.mjs"),
         })
         child = subprocess.Popen([str(web / "node_modules/.bin/tsx"), "server/index.ts", "--serve-dist"],
                                  cwd=web, env=server_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -193,6 +206,9 @@ def main(web: Path) -> None:
                 "MYFINHUB_ISOLATED_OUTSIDER_EMAIL": outsider_email,
                 "MYFINHUB_ISOLATED_PASSWORD": password,
                 "MYFINHUB_ISOLATED_FIXTURE": str(fixture),
+                "MYFINHUB_ISOLATED_SIGNER": str(signer),
+                "MYFINHUB_ISOLATED_TSX": str(tsx),
+                "MYFINHUB_ISOLATED_KEY_DIR": tmp,
             })
             # Do not leak an ambient local/production service key to the JVM.
             for var in ("SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY", "CARD_VAULT_KEY"):
@@ -217,7 +233,7 @@ def main(web: Path) -> None:
             kinds = safe_transport_diagnostics(report)
             if kinds:
                 print("Isolated transport categories: " + ", ".join(kinds))
-            print("PASS: executed native shared-PIN, device and account loopback proof against integrated Web develop #668 merge")
+            print("PASS: executed native independent-lock, device and account loopback proof against isolated Web PR #699 candidate")
         finally:
             child.terminate()
             try:
@@ -237,3 +253,4 @@ if __name__ == "__main__":
         # RuntimeError messages are created above and contain only fixed stage labels.
         print(f"Isolated proof failed: {exc if isinstance(exc, RuntimeError) else type(exc).__name__}", file=sys.stderr)
         sys.exit(1)
+

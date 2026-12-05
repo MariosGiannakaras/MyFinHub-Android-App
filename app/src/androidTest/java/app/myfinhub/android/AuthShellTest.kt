@@ -31,7 +31,6 @@ import app.myfinhub.android.core.security.PinAttemptStatus
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.auth.AuthShellScreen
 import app.myfinhub.android.feature.auth.AuthShellUiState
-import app.myfinhub.android.feature.auth.SharedBiometricUnavailable
 import app.myfinhub.android.feature.auth.strongBiometricEnrollmentIntent
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -42,34 +41,19 @@ class AuthShellTest {
     val composeRule = createAndroidComposeRule<AuthTestActivity>()
 
     @Test
-    fun sharedBiometricAvailabilityExplainsServerOrDeviceWithoutGrantingAccess() {
-        var state by mutableStateOf<AuthShellUiState>(AuthShellUiState.SharedLocked(
-            aal2Session(), requiresPin = true,
-            biometricUnavailable = SharedBiometricUnavailable.SERVER_UNAVAILABLE,
-        ))
+    fun localBiometricSettingsAreAvailableWithoutAnyServerEnrollment() {
+        val gateway = FakeBiometricGateway(BiometricCapability.NOT_ENROLLED)
         composeRule.setContent {
             AuthShellTestContent(
-                state = state, biometricGateway = FakeBiometricGateway(BiometricCapability.AVAILABLE),
+                state = AuthShellUiState.Locked(aal2Session(), true, PinAttemptStatus(true, 5)),
+                biometricGateway = gateway, readyContent = { Text("Private finance") },
             )
         }
-        composeRule.onNodeWithTag("shared_biometric_unavailable").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Ξεκλείδωμα με βιομετρικά").assertDoesNotExist()
-        composeRule.onNodeWithTag("shared_biometric_settings").assertDoesNotExist()
-        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertExists()
-        composeRule.runOnIdle {
-            state = (state as AuthShellUiState.SharedLocked).copy(
-                biometricUnavailable = SharedBiometricUnavailable.DEVICE_NOT_ENROLLED,
-            )
-        }
-        composeRule.onNodeWithTag("shared_biometric_settings").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Ξεκλείδωμα και ενεργοποίηση βιομετρικών").assertDoesNotExist()
-        composeRule.runOnIdle {
-            state = (state as AuthShellUiState.SharedLocked).copy(
-                biometricUnavailable = null, canEnrollBiometric = true,
-            )
-        }
-        composeRule.onNodeWithTag("shared_biometric_settings").assertDoesNotExist()
-        composeRule.onNodeWithText("Ξεκλείδωμα και ενεργοποίηση βιομετρικών").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("local_biometric_settings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("PIN εφαρμογής").assertExists()
+        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertDoesNotExist()
+        composeRule.onNodeWithText("Private finance").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, gateway.authenticateCalls) }
     }
 
     @Test
@@ -96,7 +80,7 @@ class AuthShellTest {
         }
         val original = composeRule.runOnIdle { requireNotNull(host).importantForAutofill }
         composeRule.runOnIdle {
-            state = AuthShellUiState.SharedLocked(aal2Session(), requiresPin = true)
+            state = AuthShellUiState.Locked(aal2Session(), true, PinAttemptStatus(true, 5))
         }
         composeRule.runOnIdle {
             assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
@@ -325,12 +309,40 @@ class AuthShellTest {
     }
 
     @Test
-    fun firstSharedPinSetupRequiresMatchingValuesAndNeverLaunchesLocalBiometrics() {
-        val gateway = FakeBiometricGateway(BiometricCapability.AVAILABLE)
-        var state by mutableStateOf<AuthShellUiState>(AuthShellUiState.SharedLocked(
-            aal2Session(), requiresSetup = true, setupAuthorized = true, challengeId = 1,
+    fun localPinEnrollmentCollectsConfirmedIndependentPinWithoutMountingFinance() {
+        var received: Pair<String, String>? = null
+        composeRule.setContent {
+            MyFinHubTheme {
+                AuthShellScreen(
+                    state = AuthShellUiState.PinEnrollment(aal2Session()),
+                    onSignIn = { _, password -> password.fill('\u0000') },
+                    onSubmitTotp = { it.fill('\u0000') },
+                    onEnrollPin = { pin, confirmation ->
+                        received = pin.concatToString() to confirmation.concatToString()
+                        pin.fill('\u0000'); confirmation.fill('\u0000')
+                    },
+                    onVerifyPin = { it.fill('\u0000') }, onBiometricSuccess = {},
+                    onPinFallbackRequested = {}, readyContent = { Text("Private finance") },
+                )
+            }
+        }
+        composeRule.onNodeWithText("Τοπικό PIN").assertExists()
+        composeRule.onNodeWithText("Αποθήκευση PIN").assertIsNotEnabled()
+        composeRule.onNodeWithText("PIN", substring = false).performTextInput("123456")
+        composeRule.onNodeWithText("Επιβεβαίωση PIN").performTextInput("123456")
+        composeRule.onNodeWithText("Αποθήκευση PIN").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals("123456" to "123456", received) }
+        composeRule.onNodeWithText("Private finance").assertDoesNotExist()
+        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertDoesNotExist()
+    }
+
+    @Test
+    fun backendUnavailableNeverAsksForSharedPinOrMountsFinance() {
+        var state by mutableStateOf<AuthShellUiState>(AuthShellUiState.NativeUnavailable(
+            aal2Session(), "Η ασφαλής πρόσβαση του Android δεν είναι διαθέσιμη.",
         ))
-        var submissions = 0
+        var retry = 0
+        var logout = 0
         composeRule.setContent {
             MyFinHubTheme {
                 AuthShellScreen(
@@ -338,135 +350,22 @@ class AuthShellTest {
                     onSubmitTotp = { it.fill('\u0000') },
                     onEnrollPin = { pin, confirmation -> pin.fill('\u0000'); confirmation.fill('\u0000') },
                     onVerifyPin = { it.fill('\u0000') }, onBiometricSuccess = {},
-                    onPinFallbackRequested = {}, biometricGateway = gateway,
-                    readyContent = { Text("Private finance") },
-                    onConfigureSharedPin = { pin, confirmation ->
-                        assertEquals("1234", pin.concatToString())
-                        assertEquals("1234", confirmation.concatToString())
-                        pin.fill('\u0000'); confirmation.fill('\u0000')
-                        submissions++
-                    },
+                    onPinFallbackRequested = {}, readyContent = { Text("Private finance") },
+                    onRetryLocalUnlock = { retry++ }, onLogout = { logout++ },
                 )
             }
         }
-        composeRule.onNodeWithText("Ορισμός κοινού PIN").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithText("Νέο κοινό PIN").performScrollTo().performTextInput("1234")
-        composeRule.onNodeWithText("Επιβεβαίωση νέου PIN").performScrollTo().performTextInput("1234")
-        composeRule.onNodeWithText("Ορισμός κοινού PIN").performScrollTo().assertIsEnabled().performClick()
-        composeRule.runOnIdle {
-            assertEquals(1, submissions)
-            assertEquals(0, gateway.authenticateCalls)
-            state = AuthShellUiState.SharedLocked(aal2Session(), requiresPin = true, challengeId = 2)
-        }
-        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertIsDisplayed()
-        composeRule.onNodeWithText("Ορισμός κοινού PIN").assertDoesNotExist()
+        composeRule.onNodeWithText("Δοκίμασε ξανά").performClick()
+        composeRule.runOnIdle { assertEquals(1, retry) }
         composeRule.onNodeWithText("Private finance").assertDoesNotExist()
-        composeRule.runOnIdle { assertEquals(0, gateway.authenticateCalls) }
-    }
-
-    @Test
-    fun sharedBiometricEnrollmentSubmitsOnlyTheCommonPinAndDoesNotMountFinance() {
-        var submissions = 0
-        val gateway = FakeBiometricGateway(BiometricCapability.AVAILABLE)
-        composeRule.setContent {
-            MyFinHubTheme {
-                AuthShellScreen(
-                    state = AuthShellUiState.SharedLocked(aal2Session(), requiresPin = true, canEnrollBiometric = true),
-                    onSignIn = { _, password -> password.fill('\u0000') },
-                    onSubmitTotp = { it.fill('\u0000') },
-                    onEnrollPin = { p, c -> p.fill('\u0000'); c.fill('\u0000') },
-                    onVerifyPin = { it.fill('\u0000') }, onBiometricSuccess = {},
-                    onPinFallbackRequested = {}, biometricGateway = gateway,
-                    readyContent = { Text("Private finance") },
-                    onEnrollSharedBiometric = {
-                        assertEquals("1234", it.concatToString())
-                        it.fill('\u0000')
-                        submissions++
-                    },
-                )
-            }
-        }
-        composeRule.onNodeWithText("Ξεκλείδωμα και ενεργοποίηση βιομετρικών").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").performScrollTo().performTextInput("1234")
-        composeRule.onNodeWithText("Ξεκλείδωμα και ενεργοποίηση βιομετρικών").performScrollTo().assertIsEnabled().performClick()
-        composeRule.onNodeWithText("Private finance").assertDoesNotExist()
-        composeRule.runOnIdle {
-            assertEquals(1, submissions)
-            assertEquals(0, gateway.authenticateCalls)
-        }
-    }
-
-    @Test
-    fun sharedBiometricAutoPromptStartsOnceButNeverUsesLocalBooleanResult() {
-        var starts = 0
-        val gateway = FakeBiometricGateway(BiometricCapability.AVAILABLE)
-        composeRule.setContent {
-            MyFinHubTheme {
-                AuthShellScreen(
-                    state = AuthShellUiState.SharedLocked(aal2Session(), requiresPin = true,
-                        canUnlockBiometric = true, canEnrollBiometric = true),
-                    onSignIn = { _, password -> password.fill('\u0000') },
-                    onSubmitTotp = { it.fill('\u0000') },
-                    onEnrollPin = { p, c -> p.fill('\u0000'); c.fill('\u0000') },
-                    onVerifyPin = { it.fill('\u0000') }, onBiometricSuccess = {},
-                    onPinFallbackRequested = {}, biometricGateway = gateway,
-                    readyContent = { Text("Private finance") },
-                    onBeginSharedBiometric = { starts++ },
-                )
-            }
-        }
-        composeRule.runOnIdle { assertEquals(1, starts); assertEquals(0, gateway.authenticateCalls) }
-        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertExists()
-        composeRule.onNodeWithText("Private finance").assertDoesNotExist()
-        composeRule.onNodeWithText("Ξεκλείδωμα με βιομετρικά").performScrollTo().performClick()
-        composeRule.runOnIdle { assertEquals(2, starts); assertEquals(0, gateway.authenticateCalls) }
-    }
-
-    @Test
-    fun sharedLockAndRecoveryNeverMountPrivateFinanceUntilExplicitReady() {
-        var currentState by mutableStateOf<AuthShellUiState>(
-            AuthShellUiState.SharedLocked(aal2Session()),
-        )
-        var retryRequests = 0
-        composeRule.setContent {
-            MyFinHubTheme {
-                AuthShellScreen(
-                    state = currentState,
-                    onSignIn = { _, password -> password.fill('\u0000') },
-                    onSubmitTotp = { it.fill('\u0000') },
-                    onEnrollPin = { pin, confirmation -> pin.fill('\u0000'); confirmation.fill('\u0000') },
-                    onVerifyPin = { it.fill('\u0000') },
-                    onBiometricSuccess = {},
-                    onPinFallbackRequested = {},
-                    readyContent = { Text("Private finance after shared unlock") },
-                    biometricGateway = FakeBiometricGateway(BiometricCapability.UNAVAILABLE),
-                    onRetrySharedLock = { retryRequests++ },
-                )
-            }
-        }
-        composeRule.onNodeWithText("Κοινό PIN MyFinHub").assertIsDisplayed()
-        composeRule.onNodeWithText("Private finance after shared unlock").assertDoesNotExist()
         composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertDoesNotExist()
-        composeRule.onNodeWithText("Νέος έλεγχος προστασίας").performScrollTo().performClick()
         composeRule.runOnIdle {
-            assertEquals(1, retryRequests)
-            currentState = AuthShellUiState.SharedLocked(aal2Session(), requiresPin = true)
+            state = AuthShellUiState.NativeUnavailable(aal2Session(), "Ορισμός τοπικού PIN μετά από νέα σύνδεση.", requiresSignIn = true)
         }
-        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertIsDisplayed()
-        composeRule.onNodeWithText("Ξέχασα το κοινό PIN").performScrollTo().performClick()
-        composeRule.onNodeWithText("Αλλαγή κοινού PIN").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Κωδικός TOTP").assertExists()
-        composeRule.onNodeWithText("Private finance after shared unlock").assertDoesNotExist()
-        composeRule.onNodeWithText("Επιστροφή στο PIN").performScrollTo().performClick()
-        composeRule.runOnIdle {
-            currentState = AuthShellUiState.SharedLocked(aal2Session(), requiresPin = true,
-                message = "Το κοινό PIN άλλαξε. Ξεκλείδωσε με το νέο PIN.")
-        }
-        composeRule.onNodeWithText("Private finance after shared unlock").assertDoesNotExist()
-        composeRule.runOnIdle { currentState = AuthShellUiState.Ready(aal2Session()) }
-        composeRule.onNodeWithText("Private finance after shared unlock").assertIsDisplayed()
-        composeRule.runOnIdle { currentState = AuthShellUiState.SharedLocked(aal2Session()) }
-        composeRule.onNodeWithText("Private finance after shared unlock").assertDoesNotExist()
+        composeRule.onNodeWithText("Δοκίμασε ξανά").assertDoesNotExist()
+        composeRule.onNodeWithText("Σύνδεση ξανά").performClick()
+        composeRule.runOnIdle { assertEquals(1, logout) }
+        composeRule.onNodeWithText("Private finance").assertDoesNotExist()
     }
 
     private fun aal1Session() = AuthSession(

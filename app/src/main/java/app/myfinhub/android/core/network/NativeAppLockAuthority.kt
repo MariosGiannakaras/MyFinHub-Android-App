@@ -8,13 +8,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Process-memory authority. No PIN, ticket, proof or status may be persisted. */
-internal class SharedAppLockAuthority(
+internal class NativeAppLockAuthority(
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     // Stable identity of a single publication generation. Never include a bearer or ticket in logs.
     internal class Grant(
         private val session: AuthSession,
-        val ticket: SharedAppUnlockTicket?,
+        val ticket: NativeAppUnlockTicket?,
         val idleMillis: Long?,
         val online: Boolean,
         var expiresAt: Long?,
@@ -22,47 +22,28 @@ internal class SharedAppLockAuthority(
     ) {
         fun matches(candidate: AuthSession) = matchesSensitiveUiSession(session, candidate)
         fun headerValue(): String? = ticket?.valueFor(session)
-        override fun toString() = "SharedAppLockGrant(<redacted>)"
+        override fun toString() = "NativeAppLockGrant(<redacted>)"
     }
 
     private val mutableRevision = MutableStateFlow(0L)
     val revision: StateFlow<Long> = mutableRevision.asStateFlow()
     private var active: Grant? = null
-    // A disabled proof is deliberately process-local and bound to the exact bearer.
-    // It permits local-only offline operation after an earlier authoritative disabled
-    // response; a cold start/changed bearer/lock rejection never assumes disabled.
-    private var disabledProof: AuthSession? = null
-
+    /** Only the auth shell calls this after a valid local PIN/biometric proof.
+     * Offline grants are local presentation only, never request authority. */
     @Synchronized
-    fun publishDisabled(session: AuthSession) {
-        clear()
-        require(session.assuranceLevel == AssuranceLevel.AAL2 && session.accessToken.isNotBlank())
-        disabledProof = session
-        active = Grant(session, null, null, true, null, nowMillis())
-        changed()
-    }
-
-    @Synchronized
-    fun publishOfflineDisabled(session: AuthSession): Boolean {
-        if (!matchesSensitiveUiSession(disabledProof, session)) return false
+    fun publishOffline(session: AuthSession): Boolean {
+        if (session.assuranceLevel != AssuranceLevel.AAL2 || session.accessToken.isBlank()) return false
         active = Grant(session, null, null, false, null, nowMillis())
         changed()
         return true
     }
 
     @Synchronized
-    fun publishVerified(
-        session: AuthSession,
-        verified: SharedAppLockVerification.Verified,
-        verificationStartedAt: Long,
-    ): Boolean {
-        clear()
-        val idle = verified.status.idleMinutes.toLong() * 60_000L
+    fun publishVerified(session: AuthSession, ticket: NativeAppUnlockTicket, verificationStartedAt: Long): Boolean {
+        val idle = 5 * 60_000L
         val deadline = verificationStartedAt + idle
-        if (!verified.status.enabled || verified.status.retryAfterMs != 0L ||
-            verified.status.idleMinutes !in setOf(1, 5, 15, 30, 60) ||
-            verified.ticket.valueFor(session) == null || nowMillis() >= deadline) return false
-        active = Grant(session, verified.ticket, idle, true, deadline, verificationStartedAt)
+        if (ticket.valueFor(session) == null || nowMillis() >= deadline) return false
+        active = Grant(session, ticket, idle, true, deadline, verificationStartedAt)
         changed()
         return true
     }
@@ -113,10 +94,9 @@ internal class SharedAppLockAuthority(
     }
 
     @Synchronized
-    fun clear(rememberDisabled: Boolean = false): SharedAppUnlockTicket? {
+    fun clear(): NativeAppUnlockTicket? {
         val ticket = active?.ticket
         active = null
-        if (!rememberDisabled) disabledProof = null
         changed()
         return ticket
     }
@@ -129,4 +109,4 @@ internal class SharedAppLockAuthority(
 }
 
 /** All production MyFinHub finance/device/account/vault clients use this same authority. */
-internal val productionSharedAppLockAuthority = SharedAppLockAuthority()
+internal val productionNativeAppLockAuthority = NativeAppLockAuthority()
