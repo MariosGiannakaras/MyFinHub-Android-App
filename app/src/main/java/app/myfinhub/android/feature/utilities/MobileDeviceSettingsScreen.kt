@@ -74,6 +74,7 @@ fun MobileDeviceSettingsScreen(
     onOpenBankSms: (() -> Unit)? = null,
     pendingBankSmsCount: Int = 0,
     onRevokeDeviceSession: ((String) -> Unit)? = null,
+    bankSmsSupported: Boolean = onOpenBankSms != null,
 ) {
     val context = LocalContext.current
     val updater = LocalUpdateController.current
@@ -181,13 +182,17 @@ fun MobileDeviceSettingsScreen(
                         }
                     },
                 )
-                onOpenBankSms?.let { openInbox ->
+                if (bankSmsSupported) {
                     MyFinHubSettingsLinkRow(
                         label = "Τραπεζικά SMS",
                         leadingIcon = MyFinHubIcons.Message,
-                        supporting = if (pendingBankSmsCount > 0) "Εκκρεμείς κινήσεις: $pendingBankSmsCount"
-                            else "Αυτόματη λήψη, ανάκτηση και άδειες",
-                        onClick = openInbox,
+                        supporting = when {
+                            onOpenBankSms == null -> "Προσωρινά μη διαθέσιμα · έλεγχος συνεδρίας"
+                            pendingBankSmsCount > 0 -> "Εκκρεμείς κινήσεις: $pendingBankSmsCount"
+                            else -> "Αυτόματη λήψη, ανάκτηση και άδειες"
+                        },
+                        onClick = { onOpenBankSms?.invoke() },
+                        enabled = onOpenBankSms != null,
                         modifier = Modifier.testTag("mobile_settings_bank_sms"),
                     )
                 }

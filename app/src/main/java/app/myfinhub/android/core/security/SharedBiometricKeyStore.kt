@@ -43,10 +43,18 @@ private fun encodeBiometricBytes(bytes: ByteArray) = Base64.encodeToString(bytes
 internal class SharedBiometricKeyStore(private val context: Context) {
     private val preferences = context.getSharedPreferences("shared_biometric_key_aliases", Context.MODE_PRIVATE)
 
-    fun capable() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && try {
-        BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
-            BiometricManager.BIOMETRIC_SUCCESS
-    } catch (_: Exception) { false }
+    fun capability(): BiometricCapability {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return BiometricCapability.UNAVAILABLE
+        return try {
+            when (BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
+                BiometricManager.BIOMETRIC_SUCCESS -> BiometricCapability.AVAILABLE
+                BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricCapability.NOT_ENROLLED
+                else -> BiometricCapability.UNAVAILABLE
+            }
+        } catch (_: Exception) { BiometricCapability.UNAVAILABLE }
+    }
+
+    fun capable() = capability() == BiometricCapability.AVAILABLE
 
     private fun ownerKey(owner: String) = encodeBiometricBytes(
         MessageDigest.getInstance("SHA-256").digest(owner.toByteArray(Charsets.UTF_8)),

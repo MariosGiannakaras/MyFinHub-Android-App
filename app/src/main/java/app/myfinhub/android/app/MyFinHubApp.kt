@@ -483,6 +483,7 @@ internal fun MyFinHubAppContent(
                         noticeHistoryCount = noticeHistory.size,
                         onOpenBankSms = receiptImport?.openBankInbox?.takeIf { app.myfinhub.android.BuildConfig.BANK_SMS_CAPTURE_ENABLED },
                         pendingBankSmsCount = receiptImport?.pendingBankSmsCount ?: 0,
+                        bankSmsSupported = app.myfinhub.android.BuildConfig.BANK_SMS_CAPTURE_ENABLED,
                         onOpenNoticeHistory = {
                             homeBackStack.pushIfNew(AppRoute.NoticeHistory)
                         },

@@ -1,6 +1,11 @@
 package app.myfinhub.android
 
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
+import android.view.View
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +16,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -25,6 +31,8 @@ import app.myfinhub.android.core.security.PinAttemptStatus
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.auth.AuthShellScreen
 import app.myfinhub.android.feature.auth.AuthShellUiState
+import app.myfinhub.android.feature.auth.SharedBiometricUnavailable
+import app.myfinhub.android.feature.auth.strongBiometricEnrollmentIntent
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +40,74 @@ import org.junit.Test
 class AuthShellTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<AuthTestActivity>()
+
+    @Test
+    fun sharedBiometricAvailabilityExplainsServerOrDeviceWithoutGrantingAccess() {
+        var state by mutableStateOf<AuthShellUiState>(AuthShellUiState.SharedLocked(
+            aal2Session(), requiresPin = true,
+            biometricUnavailable = SharedBiometricUnavailable.SERVER_UNAVAILABLE,
+        ))
+        composeRule.setContent {
+            AuthShellTestContent(
+                state = state, biometricGateway = FakeBiometricGateway(BiometricCapability.AVAILABLE),
+            )
+        }
+        composeRule.onNodeWithTag("shared_biometric_unavailable").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Ξεκλείδωμα με βιομετρικά").assertDoesNotExist()
+        composeRule.onNodeWithTag("shared_biometric_settings").assertDoesNotExist()
+        composeRule.onNodeWithText("Κοινό PIN (4 ψηφία)").assertExists()
+        composeRule.runOnIdle {
+            state = (state as AuthShellUiState.SharedLocked).copy(
+                biometricUnavailable = SharedBiometricUnavailable.DEVICE_NOT_ENROLLED,
+            )
+        }
+        composeRule.onNodeWithTag("shared_biometric_settings").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Ξεκλείδωμα και ενεργοποίηση βιομετρικών").assertDoesNotExist()
+        composeRule.runOnIdle {
+            state = (state as AuthShellUiState.SharedLocked).copy(
+                biometricUnavailable = null, canEnrollBiometric = true,
+            )
+        }
+        composeRule.onNodeWithTag("shared_biometric_settings").assertDoesNotExist()
+        composeRule.onNodeWithText("Ξεκλείδωμα και ενεργοποίηση βιομετρικών").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun strongBiometricSettingsNeverRequestsDeviceCredentialAsBiometric() {
+        val intent = strongBiometricEnrollmentIntent()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            assertEquals(Settings.ACTION_BIOMETRIC_ENROLL, intent.action)
+            assertEquals(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG,
+                intent.getIntExtra(Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED, 0))
+        } else assertEquals(Settings.ACTION_SECURITY_SETTINGS, intent.action)
+    }
+
+    @Test
+    fun appPinAndTotpExcludeAutofillAndRestoreAccountLoginPolicy() {
+        var state by mutableStateOf<AuthShellUiState>(AuthShellUiState.Login())
+        var host: View? = null
+        composeRule.setContent {
+            val view = LocalView.current
+            SideEffect { host = view }
+            AuthShellTestContent(state = state,
+                biometricGateway = FakeBiometricGateway(BiometricCapability.UNAVAILABLE))
+        }
+        val original = composeRule.runOnIdle { requireNotNull(host).importantForAutofill }
+        composeRule.runOnIdle {
+            state = AuthShellUiState.SharedLocked(aal2Session(), requiresPin = true)
+        }
+        composeRule.runOnIdle {
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                requireNotNull(host).importantForAutofill)
+            state = AuthShellUiState.Mfa(aal1Session(), AuthFactor("synthetic", "totp", "verified", "Authenticator"))
+        }
+        composeRule.runOnIdle {
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                requireNotNull(host).importantForAutofill)
+            state = AuthShellUiState.Login()
+        }
+        composeRule.runOnIdle { assertEquals(original, requireNotNull(host).importantForAutofill) }
+    }
 
     @Test
     fun loginExposesOnlyAccountAuthenticationInputs() {
