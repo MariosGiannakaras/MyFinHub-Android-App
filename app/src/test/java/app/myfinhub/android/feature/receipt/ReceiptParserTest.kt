@@ -29,7 +29,10 @@ class ReceiptParserTest {
             session, false, PinAttemptStatus(true, 5),
         )))
         assertTrue(mayKeepReceiptRequest("owner-a", AuthShellUiState.Ready(session)))
-        assertTrue(mayKeepReceiptRequest("owner-a", AuthShellUiState.SharedLocked(session)))
+        assertTrue(mayKeepReceiptRequest("owner-a", AuthShellUiState.NativeUnavailable(session, "synthetic unavailable")))
+        assertFalse(mayKeepReceiptRequest("owner-a", AuthShellUiState.NativeUnavailable(
+            session.copy(userId = "owner-b"), "synthetic unavailable",
+        )))
         assertTrue(mayKeepReceiptRequest("owner-a", AuthShellUiState.Loading, "owner-a"))
         assertFalse(mayKeepReceiptRequest("owner-a", AuthShellUiState.Loading))
         assertFalse(mayKeepReceiptRequest("owner-a", AuthShellUiState.Loading, "owner-b"))

@@ -57,6 +57,7 @@ class NativeAppLockRealStackTest {
     @Test
     fun nativeIndependentLockAgainstRealLocalStack() {
         assumeTrue("Opt-in isolated stack only", System.getenv("MYFINHUB_RUN_ISOLATED_LOCK_TEST") == "1")
+        check(System.getenv("RUNNER_ENVIRONMENT") == "github-hosted" && System.getenv("GITHUB_ACTIONS") == "true")
         runBlocking {
             key = input("MYFINHUB_ISOLATED_PUBLISHABLE_KEY")
             val ownerEmail = input("MYFINHUB_ISOLATED_OWNER_EMAIL")
@@ -286,7 +287,7 @@ class NativeAppLockRealStackTest {
         // attested key executes the real HTTP verifier/DB path, not physical hardware.
         val process = ProcessBuilder(input("MYFINHUB_ISOLATED_TSX"), input("MYFINHUB_ISOLATED_SIGNER"),
             expectedMode, input("MYFINHUB_ISOLATED_KEY_DIR"), slot, challenge.nonce)
-            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            .redirectError(File("/dev/null")).start()
         val proof = Json.parseToJsonElement(process.inputStream.bufferedReader().use { it.readText() }).jsonObject
         check(process.waitFor() == 0) { "Synthetic attestation generation failed" }
         val signature = proof.getValue("signature").jsonPrimitive.content
@@ -305,7 +306,7 @@ class NativeAppLockRealStackTest {
         check(Regex("^[0-9a-fA-F-]{36}$").matches(session))
         val process = ProcessBuilder("docker", "exec", "-i", "supabase_db_rheomiq", "psql",
             "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1")
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            .redirectOutput(File("/dev/null")).redirectError(File("/dev/null")).start()
         process.outputStream.bufferedWriter().use {
             it.write("update private.myfinhub_android_local_sessions set expires_at=clock_timestamp()-interval '1 second' where session_id='$session' and token_hash is not null;")
         }

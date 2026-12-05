@@ -5,8 +5,8 @@ Active tracker: issue #345 — **Restore independent Android local PIN and nativ
 
 ## Open
 
-- [ ] Complete Android independent PIN PR from android/restore-independent-local-pin-20261205: exact-head Project Tracking, Android CI, screenshot and both API35 shards plus aggregate; repair any evidenced failures. Keep source-only until validated.
-- [ ] Coordinate isolated Android-owned Web #699 integration: exact corrected CI/CodeQL and local real-stack gates, Web-owned decision; match official attestation roots/release signer and securely provision bridge only in authorized isolated environment; signed S24 native attestation and local PIN/biometric/key-loss/background/offline evidence. No production activation or nonfunctional APK.
+- [ ] Complete Android #631 corrected exact-head Project Tracking, Android CI, screenshot and both API35 shards plus aggregate and actual disposable Kotlin native real-stack; repair evidenced failures without weakening checks.
+- [ ] Coordinate isolated Android-owned Web #699 integration (exact CI, CodeQL and Real Stack E2E passed; Web-owned integration separate); match official attestation roots/release signer and securely provision bridge only in authorized isolated environment; signed S24 native attestation and local PIN/biometric/key-loss/background/offline evidence. No production activation or nonfunctional APK.
 - [ ] Retain #146 real SMS delivery/manual paste/grants and #594 in-place installer/Play Protect and physical continuity checks. Latest actual signed rc33 remains unchanged. No stable promotion.
 
 ## Completed foundations
