@@ -17,8 +17,8 @@ sealed interface AuthAppState {
 /**
  * Coordinates server authentication separately from local app unlock.
  *
- * Stored-session validation can precede shared PIN unlock selection. It does not publish
- * finance authority; the auth shell must still acquire the canonical server unlock ticket.
+ * Stored-session validation follows local unlock. It does not publish finance
+ * authority; the auth shell must acquire the independent native app lease.
  */
 class AuthSessionCoordinator(
     private val configuration: AppConfiguration,

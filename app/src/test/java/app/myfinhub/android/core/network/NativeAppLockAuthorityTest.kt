@@ -18,16 +18,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class SharedAppLockAuthorityTest {
+class NativeAppLockAuthorityTest {
     private val session = AuthSession("synthetic-bearer", "synthetic-refresh", 99999, "owner", AssuranceLevel.AAL2)
     private val token = "a".repeat(43)
     private var now = 1000L
-    private val authority = SharedAppLockAuthority { now }
+    private val authority = NativeAppLockAuthority { now }
 
-    private fun verified(value: String = token) = SharedAppLockVerification.Verified(
-        SharedAppLockStatus(true, 1, 0),
-        requireNotNull(SharedAppUnlockTicket.fromVerifiedResponse(value, session)),
-    )
+    private fun verified(value: String = token) =
+        requireNotNull(NativeAppUnlockTicket.fromVerifiedResponse(value, session))
 
     private fun api(server: MockWebServer) = OkHttpMyFinHubApi(
         AppConfiguration(server.url("/").toString().removeSuffix("/"),
@@ -43,7 +41,7 @@ class SharedAppLockAuthorityTest {
             server.start()
             val api = api(server)
             assertFalse(authority.canPresent(session))
-            assertFalse(authority.publishOfflineDisabled(session))
+            assertNull(authority.requestGrant(session))
             assertEquals(ApiFailureKind.APP_LOCK_REQUIRED,
                 (api.loadFinanceData(session) as ApiResult.Failure).kind)
             assertEquals(0, server.requestCount)
@@ -57,24 +55,19 @@ class SharedAppLockAuthorityTest {
         }
     }
 
-    @Test fun previouslyConfirmedDisabledOnlyPermitsExactProcessLocalOfflineAccess() = runBlocking {
+    @Test fun localOfflineProofNeverPermitsAnyNetworkRequest() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            authority.publishDisabled(session)
-            server.enqueue(response(data))
-            assertTrue(api(server).loadFinanceData(session) is ApiResult.Success)
-            assertNull(server.takeRequest().headers["X-MyFinHub-App-Unlock"])
-            authority.clear(rememberDisabled = true)
-            assertFalse(authority.canPresent(session))
-            assertFalse(authority.publishOfflineDisabled(session.copy(accessToken = "rotated")))
-            assertTrue(authority.publishOfflineDisabled(session))
+            assertFalse(authority.publishOffline(session.copy(assuranceLevel = AssuranceLevel.AAL1)))
+            assertTrue(authority.publishOffline(session))
             assertTrue(authority.canPresent(session))
+            assertFalse(authority.canPresent(session.copy(accessToken = "rotated")))
             assertNull(authority.requestGrant(session))
             assertEquals(ApiFailureKind.APP_LOCK_REQUIRED,
                 (api(server).loadFinanceData(session) as ApiResult.Failure).kind)
-            assertEquals(1, server.requestCount)
+            assertEquals(0, server.requestCount)
             authority.clear()
-            assertFalse(authority.publishOfflineDisabled(session))
+            assertFalse(authority.canPresent(session))
         }
     }
 
@@ -98,11 +91,12 @@ class SharedAppLockAuthorityTest {
             assertFalse(denied.retryable)
             assertFalse(denied.toString().contains("private-body"))
             assertFalse(authority.canPresent(session))
-            assertFalse(authority.publishOfflineDisabled(session))
+            assertNull(authority.requestGrant(session))
             for (path in listOf("/api/data","/api/account-metadata","/api/auth/devices","/api/card-secrets","/api/data")) {
                 val request = server.takeRequest()
                 assertEquals(path, request.url.encodedPath)
-                assertEquals(token, request.headers["X-MyFinHub-App-Unlock"])
+                assertEquals(token, request.headers["X-MyFinHub-Android-Unlock"])
+                assertNull(request.headers["X-MyFinHub-App-Unlock"])
                 assertEquals("Bearer synthetic-bearer", request.headers["Authorization"])
                 assertNull(request.headers["Cookie"])
             }
@@ -159,7 +153,7 @@ class SharedAppLockAuthorityTest {
         now += 15_000
         assertEquals(first, authority.beginTouch(session))
         assertTrue(authority.renew(first, now))
-        now += 59_999
+        now += 299_999
         assertTrue(authority.canPresent(session))
         now += 1
         assertTrue(authority.expireIfNeeded(session))
@@ -170,53 +164,55 @@ class SharedAppLockAuthorityTest {
         assertTrue(authority.canPresent(session))
     }
 
-    @Test fun bearerStatusVerifyFinanceTouchAndRevokeUseTheSameMockStack() = runBlocking {
+    @Test fun bearerChallengeFinanceTouchAndRevokeUseSameMockStack() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            val lockApi = SharedAppLockApi(
+            val lockApi = NativeAppLockApi(
                 AppConfiguration(server.url("/").toString().removeSuffix("/"),
                     "https://project.supabase.test", "synthetic-key"), OkHttpClient(),
             )
-            server.enqueue(response("""{"ok":true,"enabled":true,"idleMinutes":1,"retryAfterMs":0}"""))
-            server.enqueue(response("""{"ok":true,"enabled":true,"idleMinutes":1,"retryAfterMs":0,"unlockToken":"$token"}"""))
+            server.enqueue(response("""{"ok":true,"mode":"unlock","nonce":"$token"}"""))
+            server.enqueue(response("""{"ok":true,"idleMinutes":5,"unlockToken":"$token"}"""))
             server.enqueue(response(data))
             server.enqueue(response("""{"ok":true}"""))
             server.enqueue(response("""{"ok":true}"""))
-            assertEquals(SharedAppLockResult.Success(SharedAppLockStatus(true, 1, 0)), lockApi.status(session))
+            val challenge = (lockApi.begin(session) as NativeAppLockResult.Success<NativeLockChallenge>).value
             assertFalse(authority.canPresent(session))
-            val verifiedResult = lockApi.verify(session, "1234".toCharArray())
-            val result = (verifiedResult as SharedAppLockResult.Success<SharedAppLockVerification>).value
-                as SharedAppLockVerification.Verified
-            assertTrue(authority.publishVerified(session, result, now))
+            val ticket = (lockApi.complete(session, challenge, "a".repeat(12), null) as NativeAppLockResult.Success<NativeAppUnlockTicket>).value
+            assertTrue(authority.publishVerified(session, ticket, now))
             assertTrue(api(server).loadFinanceData(session) is ApiResult.Success)
             now += 15000
             val grant = requireNotNull(authority.beginTouch(session))
-            assertEquals(SharedAppLockResult.Success(Unit), lockApi.touch(session, result.ticket))
+            assertEquals(NativeAppLockResult.Success(Unit), lockApi.touch(session, ticket))
             assertTrue(authority.renew(grant, now))
             val revoked = requireNotNull(authority.clear())
             assertFalse(authority.canPresent(session))
-            assertEquals(SharedAppLockResult.Success(Unit), lockApi.lock(session, revoked))
+            assertEquals(NativeAppLockResult.Success(Unit), lockApi.revoke(session, revoked))
             assertEquals(ApiFailureKind.APP_LOCK_REQUIRED, (api(server).loadFinanceData(session) as ApiResult.Failure).kind)
             assertEquals(5, server.requestCount)
-            assertEquals("/api/auth/app-lock", server.takeRequest().url.encodedPath)
-            assertEquals("/api/auth/app-lock", server.takeRequest().url.encodedPath)
-            assertEquals(token, server.takeRequest().headers["X-MyFinHub-App-Unlock"])
+            val begin = server.takeRequest()
+            assertEquals("/api/auth/app-lock-native", begin.url.encodedPath)
+            assertEquals("""{"action":"begin"}""", begin.body!!.utf8())
+            val complete = server.takeRequest()
+            assertEquals("/api/auth/app-lock-native", complete.url.encodedPath)
+            assertFalse(complete.body!!.utf8().contains("pin", ignoreCase = true))
+            assertEquals(token, server.takeRequest().headers["X-MyFinHub-Android-Unlock"])
             assertEquals("""{"action":"touch","unlockToken":"$token"}""", server.takeRequest().body!!.utf8())
-            assertEquals("""{"action":"lock","unlockToken":"$token"}""", server.takeRequest().body!!.utf8())
+            assertEquals("""{"action":"revoke","unlockToken":"$token"}""", server.takeRequest().body!!.utf8())
         }
     }
 
     @Test fun unavailableLockEnforcementFailsClosedWithoutClassifyingAsAuthLogout() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            authority.publishDisabled(session)
+            assertTrue(authority.publishVerified(session, verified(), now))
             server.enqueue(response("""{"code":"APP_LOCK_UNAVAILABLE"}""", 503))
             val failure = api(server).loadFinanceData(session) as ApiResult.Failure
             assertEquals(ApiFailureKind.APP_LOCK_REQUIRED, failure.kind)
             assertEquals("APP_LOCK_UNAVAILABLE", failure.serverCode)
             assertFalse(failure.retryable)
             assertFalse(authority.canPresent(session))
-            assertFalse(authority.publishOfflineDisabled(session))
+            assertNull(authority.requestGrant(session))
         }
     }
 }

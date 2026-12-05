@@ -31,7 +31,7 @@ class OkHttpMyFinHubApi internal constructor(
     private val configuration: AppConfiguration,
     client: OkHttpClient,
     private val json: Json,
-    private val appLockAuthority: SharedAppLockAuthority?,
+    private val appLockAuthority: NativeAppLockAuthority?,
 ) : MyFinHubApi {
     constructor(
         configuration: AppConfiguration,
@@ -42,7 +42,7 @@ class OkHttpMyFinHubApi internal constructor(
     internal constructor(
         configuration: AppConfiguration,
         client: OkHttpClient,
-        appLockAuthority: SharedAppLockAuthority,
+        appLockAuthority: NativeAppLockAuthority,
     ) : this(configuration, client, Json { ignoreUnknownKeys = true }, appLockAuthority)
 
     // Unlock tickets must not follow redirects or leave the configured API origin.
@@ -435,7 +435,7 @@ class OkHttpMyFinHubApi internal constructor(
     private suspend fun loadHistoryGeneration(
         session: AuthSession,
         expectedRevision: String,
-        grant: SharedAppLockAuthority.Grant?,
+        grant: NativeAppLockAuthority.Grant?,
     ): ApiResult<String> {
         val request = authenticatedRequest(session, "/api/history", grant)
             .get()
@@ -471,13 +471,13 @@ class OkHttpMyFinHubApi internal constructor(
     private fun authenticatedRequest(
         session: AuthSession,
         path: String,
-        grant: SharedAppLockAuthority.Grant? = appLockAuthority?.requestGrant(session),
+        grant: NativeAppLockAuthority.Grant? = appLockAuthority?.requestGrant(session),
     ): Request.Builder = Request.Builder()
         .url("${configuration.myFinHubApiBaseUrl}$path")
         .header("Authorization", "Bearer ${session.accessToken}")
         .header("Accept", "application/json")
         .apply {
-            grant?.let { tag(SharedAppLockAuthority.Grant::class.java, it) }
+            grant?.let { tag(NativeAppLockAuthority.Grant::class.java, it) }
         }
 
     private fun appLockRequired(status: Int? = null, code: String = "APP_LOCK_REQUIRED") =
@@ -505,13 +505,13 @@ class OkHttpMyFinHubApi internal constructor(
         notFoundKind: ApiFailureKind? = null,
         parse: (String) -> ApiResult<T>,
     ): ApiResult<T> {
-        val grant = request.tag(SharedAppLockAuthority.Grant::class.java)
+        val grant = request.tag(NativeAppLockAuthority.Grant::class.java)
         val result: ApiResult<T> = withContext(Dispatchers.IO) {
             try {
                 val outbound = if (appLockAuthority != null) {
                     if (grant == null || !appLockAuthority.isCurrent(grant)) return@withContext appLockRequired()
                     request.newBuilder().apply {
-                        grant.headerValue()?.let { header("X-MyFinHub-App-Unlock", it) }
+                        grant.headerValue()?.let { header("X-MyFinHub-Android-Unlock", it) }
                     }.build()
                 } else request
                 client.newCall(outbound).execute().use { response ->

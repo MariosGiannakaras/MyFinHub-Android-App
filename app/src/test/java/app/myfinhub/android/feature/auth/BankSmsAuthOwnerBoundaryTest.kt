@@ -24,7 +24,7 @@ class BankSmsAuthOwnerBoundaryTest {
             AuthShellUiState.Ready(session),
             AuthShellUiState.Ready(session, offline = true),
             AuthShellUiState.Locked(session, false, PinAttemptStatus(true, 5)),
-            AuthShellUiState.SharedLocked(session),
+            AuthShellUiState.NativeUnavailable(session, "synthetic"),
             AuthShellUiState.PinEnrollment(session),
             AuthShellUiState.Mfa(session, AuthFactor("synthetic-factor", "totp", "verified")),
             AuthShellUiState.Ready(session.copy(userId = "other-synthetic-owner")),
