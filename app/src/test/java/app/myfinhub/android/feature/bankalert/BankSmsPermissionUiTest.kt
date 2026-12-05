@@ -16,15 +16,15 @@ class BankSmsPermissionUiTest {
     }
 
     @Test
-    fun deniedRuntimePermissionsExposeBothRequestAndSettings() {
+    fun deniedRuntimePermissionsExposeDirectSettingsInsteadOfRepeatingRequest() {
         val ui = bankSmsPermissionUi(true, false, false, false, true, false)
-        assertTrue(ui.showCaptureRequest)
+        assertFalse(ui.showCaptureRequest)
         assertTrue(ui.showReceiveSettings)
         assertTrue(ui.showNotificationSettings)
         assertTrue(ui.showReadSettings)
         assertTrue(ui.captureStatus.contains("άδεια SMS"))
         val notificationOnly = bankSmsPermissionUi(true, true, false, false, false, false)
-        assertTrue(notificationOnly.showCaptureRequest)
+        assertFalse(notificationOnly.showCaptureRequest)
         assertFalse(notificationOnly.showReceiveSettings)
         assertTrue(notificationOnly.captureStatus.contains("Χωρίς άδεια ειδοποιήσεων"))
     }
@@ -33,6 +33,10 @@ class BankSmsPermissionUiTest {
     fun readSettingsRemainSeparateFromCaptureAndRequireRecoveryOptIn() {
         val beforeConsent = bankSmsPermissionUi(true, true, true, true, false, false)
         assertFalse(beforeConsent.showReadSettings)
+        val firstConsent = bankSmsPermissionUi(false, false, false, false, false, false)
+        assertTrue(firstConsent.showCaptureRequest)
+        assertFalse(firstConsent.showReceiveSettings)
+        assertFalse(firstConsent.showNotificationSettings)
         assertFalse(beforeConsent.showCaptureRequest)
         val deniedRead = bankSmsPermissionUi(true, true, true, true, true, false)
         assertTrue(deniedRead.showReadSettings)

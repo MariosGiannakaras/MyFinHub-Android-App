@@ -2,8 +2,6 @@ package app.myfinhub.android.feature.bankalert
 
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -135,7 +133,7 @@ internal fun BankSmsInboxDialog(
         catch (_: Exception) { aliasLookupFailed = true; emptyMap() }
     }
     fun requestAccess() {
-        if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED) return
+        if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED || optedIn) return
         accessError = null
         scope.launch {
             try {
@@ -155,7 +153,7 @@ internal fun BankSmsInboxDialog(
         }
     }
     fun requestRecovery() {
-        if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED) return
+        if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED || !optedIn || recoveryOptedIn) return
         accessError = null
         try {
             if (!store.enableRecovery(owner)) { accessError = "Δεν αποθηκεύτηκε η συναίνεση ανάκτησης."; return }
@@ -166,13 +164,14 @@ internal fun BankSmsInboxDialog(
             retry++
         } catch (_: Exception) { accessError = "Δεν ολοκληρώθηκε η ενεργοποίηση ανάκτησης ή η αίτηση άδειας."; retry++ }
     }
-    fun openSettings(intent: () -> Intent) {
-        if (!mayEdit()) return
-        settingsOpenFailed = runCatching { activityContext.startActivity(intent()) }.isFailure
+    fun openSettings(intents: () -> List<Intent>) {
+        if (!mayEdit() || !BuildConfig.BANK_SMS_CAPTURE_ENABLED) return
+        settingsOpenFailed = runCatching {
+            startBankSmsSettings(intents(), mayEdit) { activityContext.startActivity(it) }
+        }.getOrDefault(false).not()
     }
-    fun openAppPermissions() = openSettings {
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))
-    }
+    fun openAppPermissions() = openSettings { listOf(bankSmsAppPermissionsIntent(context.packageName)) }
+    fun openNotificationSettings() = openSettings { bankSmsNotificationSettingsIntents(context) }
     val permissionUi = bankSmsPermissionUi(
         optedIn, smsGranted, notificationPermissionGranted, notificationsGranted, recoveryOptedIn, readGranted,
     )
@@ -221,7 +220,16 @@ internal fun BankSmsInboxDialog(
                             Text(permissionUi.captureRequestLabel)
                         }
                     }
-                    if (optedIn && (!recoveryOptedIn || !readGranted)) {
+                    BankSmsCaptureSettings(
+                        state = permissionUi,
+                        canOpenSettings = mayEdit(),
+                        onReceiveSettings = ::openAppPermissions,
+                        onNotificationSettings = ::openNotificationSettings,
+                    )
+                    BankSmsReadPermissionSettings(
+                        state = permissionUi, canOpenSettings = mayEdit(), onReadSettings = ::openAppPermissions,
+                    )
+                    if (optedIn && !recoveryOptedIn) {
                         TextButton(onClick = { configurationExpanded = true },
                             modifier = Modifier.testTag("bank_sms_recovery_setup")) { Text("Ρύθμιση ανάκτησης χαμένων SMS") }
                     }
@@ -279,7 +287,7 @@ internal fun BankSmsInboxDialog(
                         canOpenSettings = mayEdit(),
                         onRequest = ::requestAccess,
                         onReceiveSettings = ::openAppPermissions,
-                        onNotificationSettings = { openSettings { bankSmsNotificationSettingsIntent(context) } },
+                        onNotificationSettings = ::openNotificationSettings,
                     )
                     if (optedIn && smsGranted) {
                         val broadcast = lastBroadcast
@@ -296,9 +304,9 @@ internal fun BankSmsInboxDialog(
                     Text("Ανάκτηση χαμένων SMS", style = MaterialTheme.typography.titleSmall)
                     Text("Προαιρετικά, με ξεχωριστή άδεια ανάγνωσης SMS, έλεγχος μόνο μηνυμάτων Πειραιώς των τελευταίων 48 ωρών όταν ανοίγει η εφαρμογή. Χωρίς ανάγνωση άλλων αποστολέων.")
                     if (!recoveryOptedIn || !readGranted) {
-                        TextButton(onClick = ::requestRecovery, enabled = optedIn && loaded && !failed && mayEdit(),
+                        if (!recoveryOptedIn) TextButton(onClick = ::requestRecovery, enabled = optedIn && loaded && !failed && mayEdit(),
                             modifier = Modifier.testTag("bank_sms_enable_recovery")) {
-                            Text(if (recoveryOptedIn) "Χορήγηση άδειας ανάγνωσης" else "Ενεργοποίηση ανάκτησης")
+                            Text("Ενεργοποίηση ανάκτησης")
                         }
                         if (!optedIn) Text("Ενεργοποίησε πρώτα τη λειτουργία SMS.")
                         if (recoveryOptedIn && !readGranted) Text("Η άδεια ανάγνωσης δεν έχει δοθεί. Η αυτόματη λήψη είναι ανεξάρτητη.")

@@ -20,6 +20,7 @@ class PhysicalS24PreflightTests(unittest.TestCase):
         self.error = None
         self.path_override = None
         self.dumpsys_override = None
+        self.current_user = "0"
 
     def run_adb(self, args, **kwargs):
         self.commands.append(args)
@@ -32,6 +33,7 @@ class PhysicalS24PreflightTests(unittest.TestCase):
             ("shell", "getprop", "ro.product.manufacturer"): self.manufacturer,
             ("shell", "getprop", "ro.build.version.release"): "15",
             ("shell", "settings", "get", "system", "font_scale"): "1.2",
+            ("shell", "am", "get-current-user"): self.current_user,
             ("shell", "pm", "path", preflight.PACKAGE):
                 "package:/data/app/redacted/base.apk" if self.installed else "",
             ("shell", "dumpsys", "package", preflight.PACKAGE):
@@ -238,6 +240,83 @@ class PhysicalS24PreflightTests(unittest.TestCase):
         self.assertEqual(
             result["candidate_check"], "older_than_published_rc31",
         )
+
+    def _sms_dump(self, rows):
+        self.dumpsys_override = (
+            f"Packages:\n  Package [{preflight.PACKAGE}]\n"
+            "    versionCode=10030 minSdk=26 targetSdk=37\n"
+            "    versionName=1.0.0-rc31\n"
+            + rows
+        )
+
+    def test_sms_grants_only_current_user_and_exact_permissions(self):
+        self.current_user = "10"
+        self._sms_dump(
+            "    User 0: installed=true\n"
+            "      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=false, flags=[USER_SET]\n"
+            "    User 10: installed=true\n"
+            "      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=true, flags=[SECRET]\n"
+            "        android.permission.READ_SMS: granted=false, flags=[USER_SET]\n"
+            "        android.permission.POST_NOTIFICATIONS: granted=true, flags=[]\n"
+            "        android.permission.SEND_SMS: granted=true, flags=[]\n"
+            "      other section:\n"
+            "        android.permission.READ_SMS: granted=true\n"
+            "    User 11: installed=true\n"
+            "      runtime permissions:\n"
+            "        android.permission.READ_SMS: granted=true\n"
+        )
+        result = self.check(10030)
+        self.assertEqual(result["sms_runtime_permissions"], {
+            "android.permission.RECEIVE_SMS": "granted",
+            "android.permission.READ_SMS": "denied",
+            "android.permission.POST_NOTIFICATIONS": "granted",
+        })
+        self.assertEqual(result["sms_installer_eligibility"], "not_assessed")
+        self.assertEqual(result["sms_consent_delivery_recovery_notification_channel"], "not_assessed")
+        self.assertNotIn("SECRET", json.dumps(result))
+        self.assertNotIn("SEND_SMS", json.dumps(result))
+
+    def test_sms_missing_or_duplicate_rows_do_not_infer_denial_or_grant(self):
+        self._sms_dump(
+            "    User 0: installed=true\n"
+            "      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=true\n"
+            "        android.permission.RECEIVE_SMS: granted=false\n"
+            "        android.permission.READ_SMS: granted=maybe\n"
+            "        android.permission.POST_NOTIFICATIONS: granted=true\n"
+        )
+        self.assertEqual(list(self.check()["sms_runtime_permissions"].values()),
+                         ["not_observed", "not_observed", "granted"])
+
+    def test_sms_invalid_or_absent_current_user_does_not_use_other_user(self):
+        self._sms_dump(
+            "    User 0: installed=true\n"
+            "      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=true\n"
+        )
+        for user in ("10", "SECRET", "", "0\n10"):
+            with self.subTest(user=user):
+                self.current_user = user
+                result = self.check()
+                self.assertEqual(set(result["sms_runtime_permissions"].values()), {"not_observed"})
+                self.assertNotIn("SECRET", json.dumps(result))
+
+    def test_sms_duplicate_user_or_runtime_section_is_ambiguous(self):
+        for rows in (
+            "    User 0: installed=true\n      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=true\n"
+            "    User 0: installed=true\n      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=true\n",
+            "    User 0: installed=true\n      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=true\n"
+            "      runtime permissions:\n"
+            "        android.permission.RECEIVE_SMS: granted=true\n",
+        ):
+            with self.subTest(rows=rows):
+                self._sms_dump(rows)
+                self.assertEqual(set(self.check()["sms_runtime_permissions"].values()), {"not_observed"})
 
     def test_missing_exact_package_section_fails_closed(self):
         self.dumpsys_override = (
