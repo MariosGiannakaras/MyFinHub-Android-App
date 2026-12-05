@@ -40,8 +40,19 @@ jobs:
             [[ "$(jq -er .backendCommit staging/config.json)" =~ ^[0-9a-f]{40}$ ]]
             publish=true
           fi
-          ./gradlew :app:testStagingUnitTest :app:assembleStaging \
+          # The custom staging build type has no registered testStagingUnitTest task
+          # on AGP 9.3. Run the existing complete app unit-test suite and independently
+          # assemble staging. The following step inspects the actual APK.
+          ./gradlew :app:test :app:assembleStaging \
             -PSTAGING_API_BASE_URL="$api" -PSTAGING_SUPABASE_PUBLISHABLE_KEY="$key" --stacktrace
+          config=$(find app/build/generated -type f -path '*/staging/*' -name BuildConfig.java -print -quit)
+          test -s "$config"
+          grep -Fq 'APPLICATION_ID = "app.myfinhub.android.staging"' "$config"
+          grep -Fq "MYFINHUB_API_BASE_URL = \"$api\"" "$config"
+          grep -Fq 'SUPABASE_URL = "https://ikbhuofrkdhbojeecxmf.supabase.co"' "$config"
+          grep -Fq "SUPABASE_PUBLISHABLE_KEY = \"$key\"" "$config"
+          grep -Fq 'SELF_UPDATE_ENABLED = false' "$config"
+          grep -Fq 'BANK_SMS_CAPTURE_ENABLED = false' "$config"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
       - name: Verify the distinct package, restricted permissions and test signer
         shell: bash

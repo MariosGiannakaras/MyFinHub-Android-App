@@ -5,9 +5,9 @@ Active tracker: issue #345 — **Restore independent Android local PIN and nativ
 
 ## Open
 
-- [ ] Verify dedicated Android staging compile-only and Web staging source checks. Restore permission for separate Vercel project myfinhub-android-staging (existing production project must not be changed); verify stable staging URL/project and configure public staging APK settings. Do not upload a nonfunctional or production-signed APK to this branch.
-- [ ] Obtain actual isolated APK test certificate fingerprint; provision separate stage-only trust roots, bridge and vault key, seed only synthetic owner with real AAL2, deploy immutable staging Web branch, verify connectivity and auth-denial. Physical S24 tests for local PIN, strong biometrics, PIN fallback, lease lifecycle, offline/cache-only and key loss. Production signer and installed-data continuity are separate.
-- [ ] Keep rc33 latest published; no production migration/secret or finance changes and no stable release until compatible integration/provisioning and all required physical/release gates. Retain #146/#594 physical evidence.
+- [ ] Verify corrected dedicated staging CI once. Resolve a temporary isolated physical-test transport without creating a second permanent Vercel deployment or modifying production protection; do not publish any unmatched or nonfunctional APK.
+- [ ] Verify exact isolated endpoint, dedicated staging-only signer/trust/bridge/vault configuration and synthetic owner with real AAL2. Test device local PIN, strong biometrics, PIN fallback, lease lifecycle, offline/cache-only and key loss on S24. Production signer and installed-data continuity remain separate.
+- [ ] After physical proof and separate production authorization, deploy compatible integrated Web backend and forward migrations to the existing shared production Vercel/Supabase; prepare protected Android prerelease. Keep rc33 latest published until then. No stable promotion; retain #146/#594 physical evidence.
 
 ## Completed foundations
 
@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Complete Android independent PIN PR from android/restore-independent-local-pin-20261205: exact-head Project Tracking, Android CI, screenshot and both API35 shards plus aggregate; repair any evidenced failures. Keep source-only until validated. Coordinate isolated Android-owned Web #699 integration: exact corrected CI/CodeQL and local real-stack gates, Web-owned decision; match official attestation roots/release signer and securely provision bridge only in authorized isolated environment; signed S24 native attestation and local PIN/biometric/key-loss/background/offline evidence. No production activation or nonfunctional APK. Retain #146 real SMS delivery/manual paste/grants and #594 in-place installer/Play Protect and physical continuity checks. Latest actual signed rc33 remains unchanged. No stable promotion.
+Next: Independent PIN source merged in Android #631 and Web #699; exact-head and postmerge gates passed. Complete isolated staging compile-only correction, then actual signed S24 native attestation and local PIN/biometric/key-loss/background/offline proof on a temporary stage endpoint. All three production apps must retain the existing common Supabase and mgfinhub deployment. No production activation, secret or finance changes, nonfunctional APK or stable promotion before required evidence and authorization. Retain #146 genuine SMS/manual paste/grants and #594 in-place installer/Play Protect and physical continuity. rc33 remains latest actual signed candidate.
 
 
 ## Active Web parity progress
