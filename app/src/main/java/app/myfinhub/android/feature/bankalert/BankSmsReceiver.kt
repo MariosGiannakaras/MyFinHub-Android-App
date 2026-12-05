@@ -9,7 +9,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import app.myfinhub.android.BuildConfig
@@ -86,20 +88,47 @@ internal fun bankSmsNotificationsEnabled(context: Context): Boolean {
         manager.getNotificationChannel(BANK_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 }
 
+/** Public SDK route to the app details page; Android has no public per-app SMS permission deep link. */
+internal fun bankSmsAppPermissionsIntent(packageName: String): Intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+
 /** A blocked channel needs its own settings; globally disabled notifications need app settings. */
-internal fun bankSmsNotificationSettingsIntent(context: Context): Intent {
+internal fun bankSmsNotificationSettingsIntents(context: Context): List<Intent> {
     val manager = context.getSystemService(NotificationManager::class.java)
     val channelBlocked = hasBankSmsNotificationPermission(context) &&
         manager != null && manager.areNotificationsEnabled() &&
         manager.getNotificationChannel(BANK_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
-    return if (channelBlocked) {
-        Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, BANK_CHANNEL)
-    } else {
-        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+    return bankSmsNotificationSettingsIntents(context.packageName, channelBlocked)
+}
+
+internal fun bankSmsNotificationSettingsIntents(packageName: String, channelBlocked: Boolean): List<Intent> =
+    buildList {
+        if (channelBlocked) add(
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, BANK_CHANNEL),
+        )
+        add(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        // OEMs may not expose the requested settings activity.
+        add(bankSmsAppPermissionsIntent(packageName))
     }
+
+/** Only a user action starts Settings; try a broader public destination if an OEM rejects one. */
+internal fun startBankSmsSettings(
+    intents: List<Intent>,
+    mayEdit: () -> Boolean,
+    start: (Intent) -> Unit,
+): Boolean {
+    for (intent in intents) {
+        if (!mayEdit()) return false
+        try {
+            start(intent)
+            return true
+        } catch (_: RuntimeException) {
+            // Missing/blocked Settings activity; never use hidden or privileged components.
+        }
+    }
+    return false
 }
 
 internal fun clearBankSmsNotification(context: Context) {

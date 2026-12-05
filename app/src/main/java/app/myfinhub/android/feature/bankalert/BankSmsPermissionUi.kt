@@ -26,13 +26,13 @@ internal fun bankSmsPermissionUi(
 ): BankSmsPermissionUi = BankSmsPermissionUi(
     captureStatus = when {
         !optedIn -> "Η αυτόματη λήψη είναι απενεργοποιημένη."
-        !smsGranted -> "Δεν δόθηκε άδεια SMS. Επιτρέπεται μόνο αν το υποστηρίζει η εγκατάσταση Android. Δοκίμασε ξανά ή έλεγξε τις άδειες εφαρμογής."
+        !smsGranted -> "Δεν δόθηκε άδεια SMS. Άνοιξε τις άδειες Android και επίλεξε SMS. Η άδεια διατίθεται μόνο αν την επιτρέπει η εγκατάσταση."
         !notificationPermissionGranted -> "Η λήψη είναι ενεργή. Χωρίς άδεια ειδοποιήσεων, οι κινήσεις παραμένουν εδώ."
         !notificationsEnabled -> "Η λήψη είναι ενεργή. Οι ειδοποιήσεις είναι απενεργοποιημένες. Οι κινήσεις παραμένουν εδώ."
         else -> "Η αυτόματη λήψη και οι ειδοποιήσεις είναι ενεργές."
     },
-    captureRequestLabel = if (optedIn) "Ενεργοποίηση αδειών" else "Ενεργοποίηση αυτόματης λήψης",
-    showCaptureRequest = !optedIn || !smsGranted || !notificationPermissionGranted,
+    captureRequestLabel = "Ενεργοποίηση αυτόματης λήψης",
+    showCaptureRequest = !optedIn,
     showReceiveSettings = optedIn && !smsGranted,
     showNotificationSettings = optedIn && (!notificationPermissionGranted || !notificationsEnabled),
     showReadSettings = optedIn && recoveryOptedIn && !readGranted,
@@ -52,6 +52,17 @@ internal fun BankSmsCapturePermissionControls(
     if (state.showCaptureRequest) TextButton(
         onClick = onRequest, enabled = canRequest, modifier = Modifier.testTag("bank_sms_enable"),
     ) { Text(state.captureRequestLabel) }
+    BankSmsCaptureSettings(state, canOpenSettings, onReceiveSettings, onNotificationSettings)
+}
+
+/** The same direct links are available from the inbox and its configuration. */
+@Composable
+internal fun BankSmsCaptureSettings(
+    state: BankSmsPermissionUi,
+    canOpenSettings: Boolean,
+    onReceiveSettings: () -> Unit,
+    onNotificationSettings: () -> Unit,
+) {
     if (state.showReceiveSettings) TextButton(
         onClick = onReceiveSettings, enabled = canOpenSettings, modifier = Modifier.testTag("bank_sms_receive_settings"),
     ) { Text("Άνοιγμα αδειών Android") }
