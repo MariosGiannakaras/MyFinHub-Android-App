@@ -99,7 +99,7 @@ Sensitive card behavior:
 
 - PAN/expiry reveal/edit remains server-vault-backed.
 - CVV remains device-local only.
-- Secure details are not displayed in overview lists, previews, screenshots/goldens, recents thumbnails, or accessibility descriptions.
+- Secure details are not displayed in ordinary overview lists unless explicitly revealed, developer previews/goldens, Recents thumbnails, or accessibility descriptions. Owner-authorized user-initiated foreground screenshots/recordings are permitted on all screens, including after an explicit reveal.
 
 ### Plan
 
@@ -240,7 +240,7 @@ Every feature PR must satisfy applicable items:
 
 - Do not include real data in Compose previews or screenshot golden files.
 - Use synthetic fixtures with obviously fictional names/amounts.
-- Sensitive card values should use `FLAG_SECURE`/secure-window behavior on reveal flows where technically appropriate; this must be evaluated during secure-card prototype work.
+- Owner decision (2026-12-05): no route/dialog/reveal-specific capture block. Background task thumbnails remain suppressed and the host window is protected only when backgrounded (legacy pre-33 pause fallback). Keep card masking, explicit reveal, vault access controls and background redaction unchanged.
 - Avoid writing financial values to logs, crash breadcrumbs, analytics, or test diagnostics.
 - Android recent-app previews must be reviewed for sensitive screens before release.
 

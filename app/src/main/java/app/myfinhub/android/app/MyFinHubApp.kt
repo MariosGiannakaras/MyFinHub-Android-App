@@ -74,7 +74,6 @@ import app.myfinhub.android.feature.money.CardSecretUiState
 import app.myfinhub.android.feature.money.MoneyUiState
 import app.myfinhub.android.feature.money.uniqueActiveCardForRoute
 import app.myfinhub.android.feature.money.uniqueAccountForRoute
-import app.myfinhub.android.feature.money.ProtectSensitiveCardDuringNavigation
 import app.myfinhub.android.feature.money.MoneyViewModel
 import app.myfinhub.android.feature.plan.CanonicalBudget2026Screen
 import app.myfinhub.android.feature.plan.CanonicalPlan2026Screen
@@ -245,10 +244,6 @@ internal fun MyFinHubAppContent(
     legacyTestInitialDestination: TopLevelDestination? = null,
     onRenameDeviceSession: ((String, String) -> Unit)? = null,
 ) {
-    // A revealed card can still be drawn under an outgoing Nav3 scene or modal.
-    // Keep a root lease until animations settle, even if the Wallet subtree exits.
-    ProtectSensitiveCardDuringNavigation(cardSecretState is CardSecretUiState.Revealed)
-
     // Display server-owned provider names only for exact canonical provider IDs.
     // Never use a matching label as a surrogate owner ID or load an unverified URL.
     val homeProviderState = remember(homeState, financialProviderCatalog) {
@@ -348,7 +343,7 @@ internal fun MyFinHubAppContent(
             dismissButton = {
                 TextButton(onClick = { receiptImport?.dismissReviewed?.invoke() }) { Text("Διατήρηση καταχώρισης") }
             },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
         )
     }
     val activeRoute = activeBackStack.lastOrNull() as? AppRoute
@@ -488,6 +483,7 @@ internal fun MyFinHubAppContent(
                         noticeHistoryCount = noticeHistory.size,
                         onOpenBankSms = receiptImport?.openBankInbox?.takeIf { app.myfinhub.android.BuildConfig.BANK_SMS_CAPTURE_ENABLED },
                         pendingBankSmsCount = receiptImport?.pendingBankSmsCount ?: 0,
+                        bankSmsSupported = app.myfinhub.android.BuildConfig.BANK_SMS_CAPTURE_ENABLED,
                         onOpenNoticeHistory = {
                             homeBackStack.pushIfNew(AppRoute.NoticeHistory)
                         },

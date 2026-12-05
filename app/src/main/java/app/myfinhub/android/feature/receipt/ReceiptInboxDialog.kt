@@ -85,7 +85,7 @@ internal fun ReceiptInboxDialog(
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Τοπικές αποδείξεις") },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("receipt_inbox"),

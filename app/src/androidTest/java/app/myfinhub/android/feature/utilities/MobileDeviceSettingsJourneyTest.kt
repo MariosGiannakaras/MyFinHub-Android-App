@@ -9,6 +9,8 @@ import app.myfinhub.android.core.network.DeviceSessionRecord
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -82,6 +84,23 @@ class MobileDeviceSettingsJourneyTest {
         }
         compose.onNodeWithTag("mobile_settings_bank_sms").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test fun supportedSmsRowRemainsVisibleButDisabledUntilOwnerAuthorityIsReady() {
+        val ready = mutableStateOf(false)
+        var opens = 0
+        compose.setContent {
+            MyFinHubTheme {
+                MobileDeviceSettingsScreen(onBack = {}, onLogout = {},
+                    bankSmsSupported = true, onOpenBankSms = if (ready.value) ({ opens += 1 }) else null)
+            }
+        }
+        compose.onNodeWithTag("mobile_settings_bank_sms").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Προσωρινά μη διαθέσιμα · έλεγχος συνεδρίας").assertExists()
+        compose.runOnIdle { ready.value = true }
+        compose.onNodeWithTag("mobile_settings_bank_sms").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, opens); ready.value = false }
+        compose.onNodeWithTag("mobile_settings_bank_sms").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test fun missingSupportCallbacksDoNotShowDeadActions() {

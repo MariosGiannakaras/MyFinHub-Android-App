@@ -663,28 +663,50 @@ internal fun BankAlertTextDialog(
     onParsed: (BankAlertParser.Alert) -> Unit,
 ) {
     // No automatic clipboard/inbox access or rememberSaveable. Raw text is disposed with the dialog.
+    val context = LocalContext.current
     var text by remember { mutableStateOf("") }
     var rejected by remember { mutableStateOf(false) }
+    var pasteUnavailable by remember { mutableStateOf(false) }
+    fun acceptInput(value: String) {
+        pasteUnavailable = false
+        if (value.length <= 1500) { text = value; rejected = false }
+        else { text = ""; rejected = true }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Τραπεζικό SMS") },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        // Owner-requested screenshots, but inherit any host-level protection.
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Αντέγραψε μόνο την ειδοποίηση αγοράς χρεωστικής ή πιστωτικής κάρτας, ή ανάληψης Πειραιώς. Μην επικολλήσεις κωδικούς ασφαλείας. Δεν διαβάζονται άλλα μηνύματα.")
+                TextButton(
+                    onClick = {
+                        // Explicit foreground action only. Never resolve clipboard URIs
+                        // or inspect more than the one user-selected plain-text item.
+                        val pasted = runCatching {
+                            context.getSystemService(android.content.ClipboardManager::class.java)
+                                ?.primaryClip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString()
+                        }.getOrNull()
+                        if (pasted.isNullOrBlank()) pasteUnavailable = true else acceptInput(pasted)
+                    },
+                    modifier = Modifier.testTag("bank_alert_paste"),
+                ) { Text("Επικόλληση SMS") }
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { value ->
-                        if (value.length <= 1500) { text = value; rejected = false }
-                        else { text = ""; rejected = true }
-                    },
+                    onValueChange = ::acceptInput,
                     label = { Text("Κείμενο ειδοποίησης") },
                     modifier = Modifier.fillMaxWidth().testTag("bank_alert_text"),
                     minLines = 3, maxLines = 6,
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 )
+                if (pasteUnavailable) Text(
+                    "Δεν υπάρχει ένα κείμενο SMS στο πρόχειρο. Αντέγραψε μόνο το μήνυμα και δοκίμασε ξανά.",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("bank_alert_paste_unavailable"),
+                )
                 if (rejected) Text(
-                    "Δεν αναγνωρίστηκε με ασφάλεια αγορά ή ανάληψη σε ευρώ. Συνέχισε χειροκίνητα.",
+                    "Δεν αναγνωρίστηκε με ασφάλεια μία αγορά ή ανάληψη σε ευρώ. Επικόλλησε ολόκληρη την ειδοποίηση, χωρίς άλλα SMS ή κωδικούς. Αν δεν αναγνωριστεί, καταχώρισε την κίνηση χειροκίνητα.",
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("bank_alert_rejected"),
                 )
@@ -772,7 +794,7 @@ internal fun ReceiptReviewDialog(
     AlertDialog(
         onDismissRequest = { if (!inboxBusy) onDismiss() },
         title = { Text(if (bankAlert != null) "Έλεγχος τραπεζικής ειδοποίησης" else "Έλεγχος απόδειξης") },
-        properties = DialogProperties(securePolicy = if (bankAlert != null) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),

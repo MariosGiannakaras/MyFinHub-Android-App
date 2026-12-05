@@ -108,6 +108,60 @@ class ReceiptLaunchComposeTest {
     }
 
     @Test
+    fun userClipboardPasteAcceptsFlattenedBankTextAndAllowsNonSecretScreenshots() {
+        showHost()
+        startReceipt("bank_alert_import")
+        val message = "ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ 18/10/26 08:17 ΛΟΓ/ΜΟΣ:TEST ACCOUNT " +
+            "ΠΟΣΟ=-13 EUR (ΧΡ) ΛΟΓ.ΥΠΟΛ=111.22 ΔΙΑΘ.ΥΠΟΛ=100.50 SAMPLE OWNER SHOP CITY"
+        val clipboard = requireNotNull(composeRule.activity.getSystemService(android.content.ClipboardManager::class.java))
+        try {
+            composeRule.runOnIdle { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message)) }
+            composeRule.onNodeWithTag("bank_alert_paste").performClick()
+            composeRule.onNodeWithTag("bank_alert_parse").assertIsEnabled().performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().assertTextContains("13.00")
+            composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
+        } finally {
+            composeRule.runOnIdle {
+                if (android.os.Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
+                else clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+            }
+        }
+    }
+
+    @Test
+    fun manualSmsDialogInheritsHostScreenshotProtection() {
+        showHost()
+        fun assertDialogSecure(expected: Boolean) {
+            composeRule.waitForIdle()
+            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.isRoot())
+                .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+                .check { view, error ->
+                    if (error != null) throw error
+                    val flags = (requireNotNull(view).rootView.layoutParams as android.view.WindowManager.LayoutParams).flags
+                    assertEquals(expected, flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                }
+        }
+        startReceipt("bank_alert_import")
+        assertDialogSecure(false)
+        composeRule.onNodeWithText("Ακύρωση").performClick()
+        assertDialogSecure(false) // bank inbox
+        composeRule.runOnIdle {
+            composeRule.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        try {
+            composeRule.onNodeWithTag("bank_alert_import").performClick()
+            assertDialogSecure(true)
+        } finally {
+            composeRule.runOnIdle {
+                composeRule.activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    @Test
     fun userSelectedBankTextReachesReviewAndRequiresExplicitDebitConfirmation() {
         showHost()
         startReceipt("bank_alert_import")

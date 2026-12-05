@@ -1,6 +1,13 @@
 package app.myfinhub.android.feature.auth
 
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.view.View
+import android.view.autofill.AutofillManager
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -81,6 +91,13 @@ fun AuthShellScreen(
     onBeginSharedBiometric: () -> Unit = {},
     onFinishSharedBiometric: (SharedBiometricPrompt, Signature?) -> Unit = { _, _ -> },
 ) {
+    // A common app PIN or TOTP is not the account password. Do not send it to
+    // an autofill provider or trigger a password-save prompt on lock exit.
+    if (!LocalInspectionMode.current && (state is AuthShellUiState.SharedLocked ||
+            state is AuthShellUiState.Locked || state is AuthShellUiState.PinEnrollment ||
+            state is AuthShellUiState.Mfa)) {
+        ProtectUnlockSecretAutofill()
+    }
     when (state) {
         AuthShellUiState.Loading -> LoadingScreen()
         is AuthShellUiState.Unconfigured -> AuthMessageScreen(
@@ -111,6 +128,33 @@ fun AuthShellScreen(
 }
 
 @Composable
+private fun ProtectUnlockSecretAutofill() {
+    val view = LocalView.current
+    // Compose owns the importance of its inner AndroidComposeView and can
+    // report YES even when we set NO on it. Exclude its stable hosting
+    // ViewGroup instead, which also excludes the virtual text descendants.
+    val host = view.parent as? View ?: view
+    DisposableEffect(host) {
+        val previous = host.importantForAutofill
+        val manager = runCatching { host.context.getSystemService(AutofillManager::class.java) }.getOrNull()
+        runCatching { manager?.cancel() }
+        host.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        onDispose {
+            runCatching { manager?.cancel() }
+            host.importantForAutofill = previous
+        }
+    }
+}
+
+internal fun strongBiometricEnrollmentIntent(): Intent =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Intent(Settings.ACTION_BIOMETRIC_ENROLL).putExtra(
+            Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
+            BiometricManager.Authenticators.BIOMETRIC_STRONG,
+        )
+    } else Intent(Settings.ACTION_SECURITY_SETTINGS)
+
+@Composable
 private fun SharedLockedScreen(
     state: AuthShellUiState.SharedLocked,
     onRetry: () -> Unit,
@@ -123,6 +167,16 @@ private fun SharedLockedScreen(
     onBeginBiometric: () -> Unit,
     onFinishBiometric: (SharedBiometricPrompt, Signature?) -> Unit,
 ) {
+    var settingsError by remember { mutableStateOf(false) }
+    val biometricSettings =
+        if (state.biometricUnavailable == SharedBiometricUnavailable.DEVICE_NOT_ENROLLED &&
+            !LocalInspectionMode.current) {
+            rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                // A stopped host already starts a fresh challenge on foreground return.
+                // Otherwise recheck the same challenge after the explicit Settings visit.
+                onRetry()
+            }
+        } else null
     var pin by remember(state.session) { mutableStateOf("") }
     var recovery by remember(state.session) { mutableStateOf(false) }
     var email by remember(state.session) { mutableStateOf("") }
@@ -275,6 +329,40 @@ private fun SharedLockedScreen(
                 label = "Επιστροφή στο PIN", onClick = { clearRecovery(); recovery = false },
                 modifier = Modifier.fillMaxWidth(), icon = null,
             )
+        }
+        if (!state.busy && !recovery && (state.requiresPin || state.requiresSetup)) {
+            state.biometricUnavailable?.let { reason ->
+                Text(
+                    when (reason) {
+                        SharedBiometricUnavailable.DEVICE_NOT_ENROLLED ->
+                            "Δεν έχει οριστεί ισχυρό βιομετρικό στη συσκευή."
+                        SharedBiometricUnavailable.DEVICE_UNAVAILABLE ->
+                            "Τα ισχυρά βιομετρικά δεν είναι διαθέσιμα στη συσκευή."
+                        SharedBiometricUnavailable.SERVER_UNAVAILABLE ->
+                            "Τα βιομετρικά δεν είναι διαθέσιμα από το MyFinHub. Χρησιμοποίησε το κοινό PIN."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("shared_biometric_unavailable"),
+                )
+                if (reason == SharedBiometricUnavailable.DEVICE_NOT_ENROLLED) {
+                    MyFinHubOutlinedAction(
+                        label = "Ρυθμίσεις βιομετρικών Android",
+                        onClick = {
+                            pin = ""; clearRecovery(); settingsError = false
+                            val launcher = biometricSettings
+                            if (launcher == null) settingsError = true
+                            else try { launcher.launch(strongBiometricEnrollmentIntent()) }
+                            catch (_: Exception) {
+                                try { launcher.launch(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+                                catch (_: Exception) { settingsError = true }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("shared_biometric_settings"),
+                        icon = null,
+                    )
+                }
+            }
+            if (settingsError) ErrorMessage("Άνοιξε τις ρυθμίσεις ασφαλείας Android χειροκίνητα.")
         }
         state.message?.let { ErrorMessage(it) }
         if (!state.busy && !recovery) {

@@ -8,7 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
@@ -420,12 +420,12 @@ class S6CardSurfaceTest {
     }
 
     @Test
-    fun cardSecretRevealIsScreenshotProtectedAndRestoresThePreviousWindowFlag() {
+    fun cardSecretRevealAllowsForegroundCaptureAndDoesNotChangeHostWindowFlag() {
         var secretState by mutableStateOf<CardSecretUiState>(CardSecretUiState.Hidden("credit"))
         var screenVisible by mutableStateOf(true)
         var hostActivity: Activity? = null
         composeRule.setContent {
-            hostActivity = LocalContext.current.findSecureCardHostActivity()
+            hostActivity = LocalActivity.current
             MyFinHubTheme {
                 if (screenVisible) {
                     CanonicalCardSecureDetailsScreen(
@@ -448,7 +448,7 @@ class S6CardSurfaceTest {
             secretState = CardSecretUiState.Revealed("credit", "4111111111111111", "12/30", "123")
         }
         composeRule.runOnIdle {
-            assertTrue(window.attributes.flags and flag != 0)
+            assertEquals(0, window.attributes.flags and flag)
             secretState = CardSecretUiState.AuthRejected
         }
         composeRule.runOnIdle {
@@ -456,12 +456,12 @@ class S6CardSurfaceTest {
             secretState = CardSecretUiState.Revealed("credit", "4111111111111111", "12/30", "123")
         }
         composeRule.runOnIdle {
-            assertTrue(window.attributes.flags and flag != 0)
+            assertEquals(0, window.attributes.flags and flag)
             screenVisible = false
         }
         composeRule.runOnIdle {
             assertEquals(0, window.attributes.flags and flag)
-            // Respect FLAG_SECURE established independently before a reveal.
+            // Background protection belongs to the host, never to the card UI.
             window.addFlags(flag)
             screenVisible = true
             secretState = CardSecretUiState.Revealed("credit", "4111111111111111", "12/30", "123")
@@ -477,13 +477,13 @@ class S6CardSurfaceTest {
     }
 
     @Test
-    fun revealedWalletAndDetailsShareScreenshotProtectionUntilLastSurfaceCloses() {
+    fun revealedWalletAndDetailsAllowCaptureWithoutMutatingBackgroundProtection() {
         var state by mutableStateOf<CardSecretUiState>(CardSecretUiState.Hidden("credit"))
         var showWallet by mutableStateOf(true)
         var showDetails by mutableStateOf(false)
         var host: Activity? = null
         composeRule.setContent {
-            host = LocalContext.current.findSecureCardHostActivity()
+            host = LocalActivity.current
             MyFinHubTheme {
                 Column {
                     if (showWallet) {
@@ -510,19 +510,19 @@ class S6CardSurfaceTest {
             state = CardSecretUiState.Revealed("credit", "5555444433331881", "09/31", "731")
         }
         composeRule.runOnIdle {
-            assertTrue("Wallet full-secret face must block screenshots", window.attributes.flags and flag != 0)
+            assertEquals("Revealed Wallet permits foreground capture", 0, window.attributes.flags and flag)
             showDetails = true
         }
         composeRule.runOnIdle {
-            assertTrue(window.attributes.flags and flag != 0)
+            assertEquals(0, window.attributes.flags and flag)
             showWallet = false
         }
         composeRule.runOnIdle {
-            assertTrue("Details still reveals secrets", window.attributes.flags and flag != 0)
+            assertEquals("Revealed details permit foreground capture", 0, window.attributes.flags and flag)
             state = CardSecretUiState.AuthRejected
         }
         composeRule.runOnIdle {
-            assertEquals("All leases revoked", 0, window.attributes.flags and flag)
+            assertEquals("Card visibility has not changed capture policy", 0, window.attributes.flags and flag)
             showDetails = false
             window.addFlags(flag)
             showWallet = true
@@ -533,7 +533,7 @@ class S6CardSurfaceTest {
             showWallet = false
         }
         composeRule.runOnIdle {
-            assertTrue("Pre-existing FLAG_SECURE must survive lease release",
+            assertTrue("Card scene must not clear independent background protection",
                 window.attributes.flags and flag != 0)
             window.clearFlags(flag)
         }

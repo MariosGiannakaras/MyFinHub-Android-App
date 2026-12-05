@@ -10,7 +10,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
 import app.myfinhub.android.feature.auth.AuthShellViewModel
 import app.myfinhub.android.app.MyFinHubRoot
-import app.myfinhub.android.core.security.protectRecentTasksSnapshot
+import app.myfinhub.android.core.security.installBackgroundCaptureProtection
 
 class MainActivity : FragmentActivity() {
     private val openBankInbox = mutableStateOf(false)
@@ -29,8 +29,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The task snapshot can be captured before ON_STOP locks the owner session.
-        protectRecentTasksSnapshot(this)
+        // Recents privacy is independent of foreground screenshots and the auth lock.
+        installBackgroundCaptureProtection(this)
         // Edge-to-edge system bar insets/background are owned by the theme-aware Compose root.
         // Applying top padding before MyFinHubRoot left a white strip in manually selected dark mode.
         enableEdgeToEdge()

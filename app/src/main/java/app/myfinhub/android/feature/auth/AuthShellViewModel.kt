@@ -19,6 +19,7 @@ import app.myfinhub.android.core.network.SharedAppLockConfiguration
 import app.myfinhub.android.core.network.SharedAppLockResult
 import app.myfinhub.android.core.network.SharedAppLockFailure
 import app.myfinhub.android.core.network.SharedBiometricEnrollment
+import app.myfinhub.android.core.network.SharedBiometricStatus
 import app.myfinhub.android.core.network.SharedAppLockVerification
 import app.myfinhub.android.core.network.productionSharedAppLockAuthority
 import app.myfinhub.android.core.security.AndroidKeystoreCipher
@@ -28,6 +29,7 @@ import app.myfinhub.android.core.security.DataStorePinAttemptLimiter
 import app.myfinhub.android.core.security.LocalPinVerifier
 import app.myfinhub.android.core.security.PinAttemptLimiter
 import app.myfinhub.android.core.security.PinAttemptStatus
+import app.myfinhub.android.core.security.BiometricCapability
 import app.myfinhub.android.core.security.SharedBiometricKeyStore
 import app.myfinhub.android.core.security.SharedBiometricPrompt
 import java.security.Signature
@@ -55,6 +57,33 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+
+/** Presentation only; no status ever authorizes finance access. */
+enum class SharedBiometricUnavailable { DEVICE_NOT_ENROLLED, DEVICE_UNAVAILABLE, SERVER_UNAVAILABLE }
+
+internal data class SharedBiometricOptions(
+    val canEnroll: Boolean = false,
+    val canUnlock: Boolean = false,
+    val unavailable: SharedBiometricUnavailable? = null,
+)
+
+internal fun resolveSharedBiometricOptions(
+    capability: BiometricCapability,
+    status: SharedBiometricStatus?,
+    localKeyPresent: Boolean,
+    settingUpPin: Boolean = false,
+): SharedBiometricOptions = when {
+    capability == BiometricCapability.NOT_ENROLLED ->
+        SharedBiometricOptions(unavailable = SharedBiometricUnavailable.DEVICE_NOT_ENROLLED)
+    capability != BiometricCapability.AVAILABLE ->
+        SharedBiometricOptions(unavailable = SharedBiometricUnavailable.DEVICE_UNAVAILABLE)
+    // The existing status endpoint requires a configured shared PIN. Setup is
+    // an opt-in intent only; we re-read availability before enrollment.
+    settingUpPin -> SharedBiometricOptions(canEnroll = true)
+    status?.available != true ->
+        SharedBiometricOptions(unavailable = SharedBiometricUnavailable.SERVER_UNAVAILABLE)
+    else -> SharedBiometricOptions(canEnroll = true, canUnlock = requireNotNull(status).enrolled && localKeyPresent)
+}
 
 sealed interface AuthShellUiState {
     data object Loading : AuthShellUiState
@@ -93,6 +122,7 @@ sealed interface AuthShellUiState {
         val canEnrollBiometric: Boolean = false,
         val canUnlockBiometric: Boolean = false,
         val biometricPrompt: SharedBiometricPrompt? = null,
+        val biometricUnavailable: SharedBiometricUnavailable? = null,
     ) : AuthShellUiState {
         override fun toString() = "SharedLocked(<redacted>)"
     }
@@ -896,12 +926,19 @@ class AuthShellViewModel(
                             if (stillShared(checking, epoch)) publishedAuthState = checking.copy(
                                 busy = false, requiresPin = true, setupAuthorized = false,
                                 retryAfterMillis = result.value.retryAfterMs,
-                                canEnrollBiometric = options.first, canUnlockBiometric = options.second,
+                                canEnrollBiometric = options.canEnroll, canUnlockBiometric = options.canUnlock,
+                                biometricUnavailable = options.unavailable,
                             )
                         }
-                        SharedUnlockDestination.SETUP -> publishedAuthState = checking.copy(
-                            busy = false, requiresSetup = true, canEnrollBiometric = biometricKeys.capable(),
-                        )
+                        SharedUnlockDestination.SETUP -> {
+                            val options = resolveSharedBiometricOptions(
+                                biometricKeys.capability(), null, false, settingUpPin = true,
+                            )
+                            if (stillShared(checking, epoch)) publishedAuthState = checking.copy(
+                                busy = false, requiresSetup = true, canEnrollBiometric = options.canEnroll,
+                                biometricUnavailable = options.unavailable,
+                            )
+                        }
                         SharedUnlockDestination.LEGACY_PROOF -> {
                             val locked = lockedState(session, message =
                                 "Επιβεβαίωσε μία φορά την τοπική πρόσβαση για τη ρύθμιση του κοινού PIN.")
@@ -991,14 +1028,15 @@ class AuthShellViewModel(
                         val locked = checking.copy(
                             busy = false, requiresSetup = false, requiresPin = true, setupAuthorized = false,
                             retryAfterMillis = status.retryAfterMs,
-                            canEnrollBiometric = options.first, canUnlockBiometric = options.second,
+                            canEnrollBiometric = options.canEnroll, canUnlockBiometric = options.canUnlock,
+                            biometricUnavailable = options.unavailable,
                         )
                         publishedAuthState = locked
                         // Only the just-configured value can be submitted without
                         // another user entry. Verify still requires a genuine server ticket.
                         if (configuration.value is SharedAppLockConfiguration.Configured) {
-                            if (enrollBiometric && !options.first) mutableNotices.tryEmit(biometricEnrollmentNotice())
-                            verifySharedPin(locked.challengeId, copy, enrollBiometric && options.first)
+                            if (enrollBiometric && !options.canEnroll) mutableNotices.tryEmit(biometricEnrollmentNotice())
+                            verifySharedPin(locked.challengeId, copy, enrollBiometric && options.canEnroll)
                         }
                     }
                 }
@@ -1007,12 +1045,17 @@ class AuthShellViewModel(
     }
 
     /** Availability never grants access; a valid server PIN/biometric lease is mandatory. */
-    private suspend fun biometricOptions(session: AuthSession): Pair<Boolean, Boolean> {
-        if (!biometricKeys.capable()) return false to false
+    private suspend fun biometricOptions(session: AuthSession): SharedBiometricOptions {
+        val capability = biometricKeys.capability()
+        if (capability != BiometricCapability.AVAILABLE) {
+            return resolveSharedBiometricOptions(capability, null, false)
+        }
         val status = sharedMutex.withLock { sharedLockApi.biometricStatus(session) }
-        val value = (status as? SharedAppLockResult.Success)?.value ?: return false to false
-        val enrolled = value.enrolled && withContext(Dispatchers.IO) { biometricKeys.hasKey(session.userId) }
-        return value.available to enrolled
+        val value = (status as? SharedAppLockResult.Success)?.value
+        val localKey = value?.enrolled == true && withContext(Dispatchers.IO) {
+            biometricKeys.hasKey(session.userId)
+        }
+        return resolveSharedBiometricOptions(capability, value, localKey)
     }
 
     private fun publishSharedProof(
@@ -1116,9 +1159,12 @@ class AuthShellViewModel(
             val request = nonce?.let { withContext(Dispatchers.IO) { biometricKeys.prepareUnlock(current.session.userId, it) } }
             if (!stillShared(checking, epoch)) return@launch
             if (request == null) {
+                val options = biometricOptions(current.session)
+                if (!stillShared(checking, epoch)) return@launch
                 publishedAuthState = checking.copy(
-                    busy = false, canUnlockBiometric = false,
-                    message = "Χρησιμοποίησε το κοινό PIN για να ενεργοποιήσεις ξανά τα βιομετρικά.",
+                    busy = false, canEnrollBiometric = options.canEnroll, canUnlockBiometric = false,
+                    biometricUnavailable = options.unavailable,
+                    message = "Χρησιμοποίησε το κοινό PIN για να συνεχίσεις.",
                 )
             } else {
                 pendingBiometric = PendingBiometric(request, current.session, epoch)
