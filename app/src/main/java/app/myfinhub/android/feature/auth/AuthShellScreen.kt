@@ -130,14 +130,18 @@ fun AuthShellScreen(
 @Composable
 private fun ProtectUnlockSecretAutofill() {
     val view = LocalView.current
-    DisposableEffect(view) {
-        val previous = view.importantForAutofill
-        val manager = runCatching { view.context.getSystemService(AutofillManager::class.java) }.getOrNull()
+    // Compose owns the importance of its inner AndroidComposeView and can
+    // report YES even when we set NO on it. Exclude its stable hosting
+    // ViewGroup instead, which also excludes the virtual text descendants.
+    val host = view.parent as? View ?: view
+    DisposableEffect(host) {
+        val previous = host.importantForAutofill
+        val manager = runCatching { host.context.getSystemService(AutofillManager::class.java) }.getOrNull()
         runCatching { manager?.cancel() }
-        view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        host.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         onDispose {
             runCatching { manager?.cancel() }
-            view.importantForAutofill = previous
+            host.importantForAutofill = previous
         }
     }
 }

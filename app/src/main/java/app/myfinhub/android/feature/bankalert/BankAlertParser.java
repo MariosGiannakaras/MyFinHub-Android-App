@@ -87,8 +87,12 @@ public final class BankAlertParser {
                 || DATE.matcher(folded).find() || TIME.matcher(folded).find();
     }
 
+    // Android uses ICU regex, which rejects the JDK inline (?U) flag. Spell
+    // out Unicode whitespace so both runtimes collapse the same characters.
+    private static final Pattern COPIED_WHITESPACE = Pattern.compile("[\\p{Z}\\s\\u0085]+");
+
     private static Alert manualStructured(String text) {
-        String flat = text.replaceAll("(?U)\\s+", " ").trim();
+        String flat = COPIED_WHITESPACE.matcher(text).replaceAll(" ").trim();
         Matcher credit = MANUAL_CREDIT.matcher(flat);
         if (credit.matches()) {
             if (ambiguousCopiedValue(credit.group(4)) || ambiguousCopiedValue(credit.group(5))) return null;

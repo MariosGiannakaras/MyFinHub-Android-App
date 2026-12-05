@@ -88,7 +88,9 @@ class AuthShellTest {
         var host: View? = null
         composeRule.setContent {
             val view = LocalView.current
-            SideEffect { host = view }
+            // The real hosting ViewGroup must exclude all Compose descendants;
+            // the inner view can legitimately report YES for virtual autofill.
+            SideEffect { host = requireNotNull(view.parent as? View) }
             AuthShellTestContent(state = state,
                 biometricGateway = FakeBiometricGateway(BiometricCapability.UNAVAILABLE))
         }
