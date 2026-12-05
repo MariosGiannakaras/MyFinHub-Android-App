@@ -5,9 +5,9 @@ Active tracker: issue #345 — **Restore independent Android local PIN and nativ
 
 ## Open
 
-- [ ] Complete Android #631 corrected exact-head Project Tracking, Android CI, screenshot and both API35 shards plus aggregate and actual disposable Kotlin native real-stack; repair evidenced failures without weakening checks.
-- [ ] Coordinate isolated Android-owned Web #699 integration (exact CI, CodeQL and Real Stack E2E passed; Web-owned integration separate); match official attestation roots/release signer and securely provision bridge only in authorized isolated environment; signed S24 native attestation and local PIN/biometric/key-loss/background/offline evidence. No production activation or nonfunctional APK.
-- [ ] Retain #146 real SMS delivery/manual paste/grants and #594 in-place installer/Play Protect and physical continuity checks. Latest actual signed rc33 remains unchanged. No stable promotion.
+- [ ] Verify dedicated Android staging compile-only and Web staging source checks. Restore permission for separate Vercel project myfinhub-android-staging (existing production project must not be changed); verify stable staging URL/project and configure public staging APK settings. Do not upload a nonfunctional or production-signed APK to this branch.
+- [ ] Obtain actual isolated APK test certificate fingerprint; provision separate stage-only trust roots, bridge and vault key, seed only synthetic owner with real AAL2, deploy immutable staging Web branch, verify connectivity and auth-denial. Physical S24 tests for local PIN, strong biometrics, PIN fallback, lease lifecycle, offline/cache-only and key loss. Production signer and installed-data continuity are separate.
+- [ ] Keep rc33 latest published; no production migration/secret or finance changes and no stable release until compatible integration/provisioning and all required physical/release gates. Retain #146/#594 physical evidence.
 
 ## Completed foundations
 

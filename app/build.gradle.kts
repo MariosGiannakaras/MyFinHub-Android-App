@@ -171,6 +171,33 @@ android {
             }
         }
 
+
+        // Dedicated test-only app: separate package, storage and ephemeral test signer.
+        // Never use production endpoints, production signer or release updater.
+        create("staging") {
+            initWith(getByName("debug"))
+            matchingFallbacks += listOf("debug")
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            signingConfig = signingConfigs.getByName("debug")
+            val apiUrl = providers.gradleProperty("STAGING_API_BASE_URL")
+                .orElse("https://staging.invalid").get()
+            val publishableKey = providers.gradleProperty("STAGING_SUPABASE_PUBLISHABLE_KEY")
+                .orElse("sb_publishable_staging_compile_only").get()
+            require(apiUrl in setOf("https://staging.invalid", "https://myfinhub-android-staging.vercel.app")) {
+                "Staging APK must target the isolated staging API, never production."
+            }
+            require(Regex("^sb_publishable_[A-Za-z0-9_-]+$").matches(publishableKey)) {
+                "Staging requires a public project-specific publishable key."
+            }
+            buildConfigField("String", "MYFINHUB_API_BASE_URL", apiUrl.asBuildConfigString())
+            buildConfigField("String", "SUPABASE_URL", "https://ikbhuofrkdhbojeecxmf.supabase.co".asBuildConfigString())
+            buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", publishableKey.asBuildConfigString())
+            buildConfigField("String", "ANDROID_UPDATE_CHANNEL", "phase6-test".asBuildConfigString())
+            buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
+            buildConfigField("boolean", "BANK_SMS_CAPTURE_ENABLED", "false")
+        }
+
         // Google Play testing/distribution must use Play's update path rather than MyFinHub's
         // direct PackageInstaller updater. This variant keeps the production application ID and
         // release optimizations while removing installer permissions in its manifest overlay.

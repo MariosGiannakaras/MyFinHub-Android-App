@@ -1,0 +1,80 @@
+name: Isolated S24 staging APK
+on:
+  push:
+    branches: ['android/isolated-s24-staging-20261205']
+permissions:
+  contents: read
+jobs:
+  verify-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
+        with:
+          gradle-version: '9.7.0'
+      - run: bash scripts/install-android-sdk.sh
+      - name: Compile isolated staging variant
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f gradle/wrapper/gradle-wrapper.jar ]]; then
+            gradle wrapper --gradle-version 9.7.0 --distribution-type bin
+          fi
+          api=https://staging.invalid
+          key=sb_publishable_staging_compile_only
+          publish=false
+          if [[ -f staging/config.json ]]; then
+            api=$(jq -er .apiBaseUrl staging/config.json)
+            key=$(jq -er .supabasePublishableKey staging/config.json)
+            [[ "$api" == https://myfinhub-android-staging.vercel.app ]]
+            [[ "$key" =~ ^sb_publishable_[A-Za-z0-9_-]+$ && "$key" != sb_publishable_staging_compile_only ]]
+            [[ "$(jq -er .supabaseUrl staging/config.json)" == https://ikbhuofrkdhbojeecxmf.supabase.co ]]
+            [[ "$(jq -er .backendCommit staging/config.json)" =~ ^[0-9a-f]{40}$ ]]
+            publish=true
+          fi
+          ./gradlew :app:testStagingUnitTest :app:assembleStaging \
+            -PSTAGING_API_BASE_URL="$api" -PSTAGING_SUPABASE_PUBLISHABLE_KEY="$key" --stacktrace
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - name: Verify the distinct package, restricted permissions and test signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=$(find app/build/outputs/apk/staging -type f -name '*.apk' -print -quit)
+          test -s "$apk"
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          badging=$("$aapt" dump badging "$apk")
+          grep -F "package: name='app.myfinhub.android.staging'" <<< "$badging"
+          grep -F "application-label:'MyFinHub Staging'" <<< "$badging"
+          if grep -Eq 'android.permission.(REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION|READ_SMS|RECEIVE_SMS|POST_NOTIFICATIONS)' <<< "$badging"; then
+            echo "Staging contains a forbidden production permission" >&2
+            exit 1
+          fi
+          mkdir -p staging-artifact
+          "$signer" verify --verbose --print-certs "$apk" | tee staging-artifact/signing-report.txt
+          grep -Eq 'Signer #1 certificate SHA-256 digest: [0-9a-fA-F]{64}' staging-artifact/signing-report.txt
+          if grep -iq '4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53' staging-artifact/signing-report.txt; then
+            echo "Staging must never use the production signer" >&2
+            exit 1
+          fi
+          if [[ "${{ steps.build.outputs.publish }}" == true ]]; then
+            cp "$apk" staging-artifact/MyFinHub-Staging.apk
+            (cd staging-artifact && sha256sum MyFinHub-Staging.apk > SHA256SUMS)
+            printf '%s\n' "$GITHUB_SHA" > staging-artifact/source-commit.txt
+          fi
+      - name: Upload isolated test artifact only when a real staging endpoint is pinned
+        if: steps.build.outputs.publish == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: isolated-s24-staging-apk
+          path: staging-artifact/
+          retention-days: 7
+          if-no-files-found: error

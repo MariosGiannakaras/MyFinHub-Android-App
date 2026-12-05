@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Isolated staging never updates or interacts with the installed production application. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"
+        tools:node="remove" />
+
+    <!-- Never read or capture personal SMS in a synthetic staging build. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <application android:label="@string/staging_app_name" tools:replace="android:label">
+        <receiver android:name=".feature.bankalert.BankSmsReceiver" tools:node="remove" />
+        <receiver android:name=".core.update.UpdateInstallReceiver" tools:node="remove" />
+    </application>
+</manifest>
