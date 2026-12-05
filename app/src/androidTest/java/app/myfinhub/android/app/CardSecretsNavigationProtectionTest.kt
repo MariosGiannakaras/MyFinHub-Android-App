@@ -6,28 +6,26 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.test.junit4.createComposeRule
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.home.syntheticHomeUiState
 import app.myfinhub.android.feature.money.CardSecretUiState
-import app.myfinhub.android.feature.money.findSecureCardHostActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** Verifies the real app-level capture guard, independent of the outgoing Wallet subtree. */
+/** Card navigation must not impose its own screen-capture restrictions. */
 class CardSecretsNavigationProtectionTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun revealedVaultKeepsWindowSecureAcrossNavigationAndBriefHideTransition() {
+    fun revealedVaultAndHideTransitionLeaveForegroundCaptureAvailable() {
         var secrets by mutableStateOf<CardSecretUiState>(CardSecretUiState.Hidden())
         var hostWindow: Window? = null
         composeRule.setContent {
-            val host = LocalContext.current.findSecureCardHostActivity()
+            val host = LocalActivity.current
             SideEffect { hostWindow = host?.window }
             MyFinHubTheme {
                 MyFinHubAppContent(
@@ -38,9 +36,9 @@ class CardSecretsNavigationProtectionTest {
             }
         }
         composeRule.runOnIdle { assertNotNull(hostWindow) }
-        val initiallySecure = composeRule.runOnIdle { isSecure(hostWindow) }
+        composeRule.runOnIdle { assertEquals(false, isSecure(hostWindow)) }
 
-        // The Home route is still active: security cannot depend on an active Card leaf.
+        // The root must not impose capture restrictions even if vault state changes.
         composeRule.runOnIdle {
             secrets = CardSecretUiState.Revealed(
                 cardId = "synthetic-card",
@@ -49,12 +47,24 @@ class CardSecretsNavigationProtectionTest {
                 cvv = "123",
             )
         }
-        composeRule.waitUntil(timeoutMillis = 5_000) { isSecure(hostWindow) }
-        composeRule.runOnIdle { secrets = CardSecretUiState.Hidden() }
-        // The old card scene may still be visible during the exit animation.
-        composeRule.runOnIdle { assertTrue(isSecure(hostWindow)) }
-        composeRule.waitUntil(timeoutMillis = 5_000) { isSecure(hostWindow) == initiallySecure }
-        composeRule.runOnIdle { assertEquals(initiallySecure, isSecure(hostWindow)) }
+        composeRule.runOnIdle {
+            assertEquals(false, isSecure(hostWindow))
+            secrets = CardSecretUiState.Hidden()
+        }
+        composeRule.runOnIdle { assertEquals(false, isSecure(hostWindow)) }
+        // Independent background protection must not be changed by vault state.
+        composeRule.runOnIdle {
+            requireNotNull(hostWindow).addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            secrets = CardSecretUiState.Revealed("synthetic-card", "4242424242424242", "12/30", "123")
+        }
+        composeRule.runOnIdle {
+            assertEquals(true, isSecure(hostWindow))
+            secrets = CardSecretUiState.Hidden()
+        }
+        composeRule.runOnIdle {
+            assertEquals(true, isSecure(hostWindow))
+            requireNotNull(hostWindow).clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     private fun isSecure(window: Window?): Boolean =

@@ -127,7 +127,7 @@ internal fun ReceiptQrScanner(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Σάρωση QR απόδειξης") },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AndroidView(

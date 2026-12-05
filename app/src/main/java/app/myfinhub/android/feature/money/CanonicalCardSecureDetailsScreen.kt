@@ -51,7 +51,6 @@ fun CanonicalCardSecureDetailsScreen(
     val relevantState = if (cardAvailable && serverAccessAllowed) secretState.forCard(cardId)
         else if (secretState is CardSecretUiState.AuthRejected && cardAvailable) secretState
         else CardSecretUiState.Hidden(cardId)
-    ProtectSensitiveCardWindow(relevantState is CardSecretUiState.Revealed)
     val saving = relevantState is CardSecretUiState.Saving
     BackHandler { if (!saving) onBack() }
 

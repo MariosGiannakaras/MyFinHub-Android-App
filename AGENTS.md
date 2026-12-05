@@ -127,7 +127,7 @@ If an Android requirement can be satisfied entirely inside `MyFinHub-Android-App
 - Never make a destructive or essential operation gesture-only. Gestures may accelerate an action but must have a visible/accessibility equivalent.
 - Interactive touch targets are at least 48dp.
 - Support system font scaling, TalkBack semantics/traversal, sufficient contrast, reduced motion where applicable, keyboard/focus behavior, and non-touch input on larger devices.
-- Sensitive values must not be exposed through screenshots, logs, accessibility labels, analytics, test fixtures, or preview/golden data.
+- Sensitive values must not be exposed in agent-created screenshots, logs, accessibility labels, analytics, test fixtures, or preview/golden data. The owner-authorized foreground system capture exception is specified below.
 
 ## UI review/output rule
 
@@ -135,6 +135,12 @@ If an Android requirement can be satisfied entirely inside `MyFinHub-Android-App
 - Show the user screenshots only after a real application screen or coherent user flow has been implemented to a reviewable state.
 - When a real UI checkpoint is ready, publish/render the actual Compose UI and present those images for review before treating the visual direction as settled.
 - Screenshot tests may still use synthetic data, but the layout/component hierarchy must be the real application UI rather than a temporary bootstrap placeholder.
+
+## Owner capture policy — 2026-12-05
+
+- The owner explicitly requests unrestricted user-initiated screenshots/screen recording whenever MyFinHub is visible in the foreground, **including explicitly revealed card values, IBAN, auth, bank SMS, receipt/QR and all dialogs**. Do not apply route-, dialog-, or reveal-based capture restrictions. This is a deliberate exception to the former revealed-card and SMS capture policy.
+- On API 33+ disable Recents task thumbnails before rendering via `Activity.setRecentsScreenshotEnabled(false)`; the host alone protects its window when stopped and clears that protection when visible again. Pre-33 lacks a dedicated Recents API; use the activity pause/resume fallback, not an always-secure window. No new permission, auth, masking, vault, clipboard, owner/AAL2 or background-redaction change.
+- Real financial/credential/secret values must never be embedded in agent-created screenshots, logs, test fixtures, golden images, repository artifacts or analytics. This rule does not prohibit the owner's explicitly requested on-device foreground capture. OS/device/admin restrictions are not overridden.
 
 ## Security invariants
 

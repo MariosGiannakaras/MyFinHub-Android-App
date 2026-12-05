@@ -249,7 +249,6 @@ fun CreditCardStack(
         // The animated stack maps source cards by ID. With duplicate IDs it would
         // silently collapse rows and could show another card's private face.
         // Keep every imported card visible, but make only unique identities navigable.
-        ProtectSensitiveCardWindow(false)
         Column(
             modifier = modifier.fillMaxWidth().testTag("credit_card_ambiguous_roster"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -353,9 +352,6 @@ fun CreditCardStack(
     }
 
     val revealed = (secretState as? CardSecretUiState.Revealed)?.takeIf { it.cardId == activeId }
-    // The Wallet card face can reveal full PAN/expiry/CVV. Protect the host
-    // window as long as this card face contains any owner+AAL2 secret.
-    ProtectSensitiveCardWindow(revealed != null)
 
     // The stack shows owner+AAL2 card secrets just like the secure detail screen.
     // Never bypass its 30-second, ownership-aware clipboard policy with Compose's

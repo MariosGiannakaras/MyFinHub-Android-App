@@ -151,7 +151,7 @@ Baseline native vault:
 
 ## UI privacy
 
-Evaluate `FLAG_SECURE` or equivalent secure-window behavior for screens that reveal full card secrets. Do not apply it globally without UX evaluation, because users may legitimately need screenshots of non-secret reports; scope it to sensitive reveal contexts.
+Owner decision (2026-12-05): allow user-initiated screenshots and screen recording on all foreground screens, including explicitly revealed card secrets and every dialog. Centralize capture privacy in the host Activity; disable Recents snapshots by API 33+ policy before rendering, set `FLAG_SECURE` only while stopped and clear on start/resume. Older API levels use a best-effort pause/resume fallback. Continue to lock and clear vault values on background/authority loss and preserve all existing reveal and clipboard checks. Never include real secrets in developer artifacts or test evidence.
 
 Android recent-task thumbnails must not expose currently revealed PAN/expiry/CVV. Sensitive Compose semantics must not read full secrets aloud unless the user explicitly requests a reveal and the flow is designed for that behavior.
 

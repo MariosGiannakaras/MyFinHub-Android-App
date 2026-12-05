@@ -131,7 +131,7 @@ fun CanonicalAccountDetailScreen(
         reviewedRevision != null && onSaveAccountIban != null) {
         AlertDialog(
             onDismissRequest = { deletingIban = false },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
             title = { Text("Επιβεβαίωση αφαίρεσης IBAN") },
             text = { Text("Θα αφαιρεθεί το IBAN αυτού του λογαριασμού από τα ασφαλή metadata. Δεν θα διαγραφούν κινήσεις ή υπόλοιπα.") },
             confirmButton = {
@@ -150,7 +150,7 @@ fun CanonicalAccountDetailScreen(
     if (editingIban && account != null && reviewedRevision != null && onSaveAccountIban != null) {
         AlertDialog(
             onDismissRequest = { editingIban = false; newIban = "" },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
             title = { Text("Ενημέρωση IBAN") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
