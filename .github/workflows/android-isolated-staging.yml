@@ -87,3 +87,39 @@ jobs:
           path: staging-artifact/
           retention-days: 7
           if-no-files-found: error
+  verify-usb-setup:
+    # Disposable setup proof: no physical handset, no external database, no APK upload.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
+        with:
+          gradle-version: '9.7.0'
+      - run: bash scripts/install-android-sdk.sh
+      - name: Validate isolated USB runner safety
+        run: python3 -m unittest discover -s scripts -p test_s24_usb_staging.py
+      - name: Install exact verified Supabase CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli_dir="$RUNNER_TEMP/myfinhub-supabase-cli"
+          mkdir -p "$cli_dir"
+          archive="$cli_dir/supabase.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            'https://github.com/supabase/cli/releases/download/v2.119.0/supabase_2.119.0_linux_amd64.tar.gz' --output "$archive"
+          printf '%s  %s\n' 'bf1c3ae93be98533eb8a3105dbf4564bd0b2d9dc24690d8a920f980ef975c1b4' "$archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$cli_dir" supabase
+          test "$("$cli_dir/supabase" --version)" = '2.119.0'
+          echo "$cli_dir" >> "$GITHUB_PATH"
+      - name: Execute the real disposable USB setup before any device handoff
+        run: python3 scripts/run_s24_usb_staging.py --ci-smoke

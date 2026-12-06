@@ -184,14 +184,21 @@ android {
                 .orElse("https://staging.invalid").get()
             val publishableKey = providers.gradleProperty("STAGING_SUPABASE_PUBLISHABLE_KEY")
                 .orElse("sb_publishable_staging_compile_only").get()
-            require(apiUrl in setOf("https://staging.invalid", "https://myfinhub-android-staging.vercel.app")) {
-                "Staging APK must target the isolated staging API, never production."
+            val usbMode = providers.gradleProperty("STAGING_USB_LOOPBACK").orElse("false").get()
+            require(usbMode == "true" || usbMode == "false") { "Invalid staging USB mode." }
+            val usb = usbMode == "true"
+            val stageDatabase = providers.gradleProperty("STAGING_SUPABASE_URL")
+                .orElse("https://ikbhuofrkdhbojeecxmf.supabase.co").get()
+            require(if (usb) apiUrl == "http://127.0.0.1:4317" && stageDatabase == "http://127.0.0.1:54321"
+                else apiUrl in setOf("https://staging.invalid", "https://myfinhub-android-staging.vercel.app") &&
+                    stageDatabase == "https://ikbhuofrkdhbojeecxmf.supabase.co") {
+                "Staging APK must target the exact isolated stage or explicit USB loopback pair, never production."
             }
             require(Regex("^sb_publishable_[A-Za-z0-9_-]+$").matches(publishableKey)) {
                 "Staging requires a public project-specific publishable key."
             }
             buildConfigField("String", "MYFINHUB_API_BASE_URL", apiUrl.asBuildConfigString())
-            buildConfigField("String", "SUPABASE_URL", "https://ikbhuofrkdhbojeecxmf.supabase.co".asBuildConfigString())
+            buildConfigField("String", "SUPABASE_URL", stageDatabase.asBuildConfigString())
             buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", publishableKey.asBuildConfigString())
             buildConfigField("String", "ANDROID_UPDATE_CHANNEL", "phase6-test".asBuildConfigString())
             buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")

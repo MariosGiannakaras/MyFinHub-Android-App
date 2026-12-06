@@ -14,7 +14,10 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
-    <application android:label="@string/staging_app_name" tools:replace="android:label">
+    <application
+        android:label="@string/staging_app_name"
+        android:networkSecurityConfig="@xml/staging_network_security_config"
+        tools:replace="android:label">
         <receiver android:name=".feature.bankalert.BankSmsReceiver" tools:node="remove" />
         <receiver android:name=".core.update.UpdateInstallReceiver" tools:node="remove" />
     </application>
