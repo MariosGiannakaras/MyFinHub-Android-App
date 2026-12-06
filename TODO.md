@@ -5,9 +5,9 @@ Active tracker: issue #345 — **Restore independent Android local PIN and nativ
 
 ## Open
 
-- [ ] Complete Android #631 corrected exact-head Project Tracking, Android CI, screenshot and both API35 shards plus aggregate and actual disposable Kotlin native real-stack; repair evidenced failures without weakening checks.
-- [ ] Coordinate isolated Android-owned Web #699 integration (exact CI, CodeQL and Real Stack E2E passed; Web-owned integration separate); match official attestation roots/release signer and securely provision bridge only in authorized isolated environment; signed S24 native attestation and local PIN/biometric/key-loss/background/offline evidence. No production activation or nonfunctional APK.
-- [ ] Retain #146 real SMS delivery/manual paste/grants and #594 in-place installer/Play Protect and physical continuity checks. Latest actual signed rc33 remains unchanged. No stable promotion.
+- [ ] Finish Web #700 exact Ready CI/CodeQL/Real Stack, merge protected main only after successful gates and clean base/reviews. Verify existing mgfinhub production deployment exact SHA and public smoke; no separate deployment.
+- [ ] Run six exact-head protected rc34 source PR gates; require stable develop, clean review, owner standing prerelease authorization and verified compatible production API before the guarded production request. Latest actual signed APK is rc33 until protected publication; no stable promotion.
+- [ ] Owner tests normal signed APK on S24 without uninstall or clearing data: local PIN and strong native biometric/fallback, actual hardware-attestation lease, login/online data, background/Recents, offline/reconnection and SMS/permission/capture continuity; actual Play Protect classification remains separate. No USB or staging APK required.
 
 ## Completed foundations
 
@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Complete Android independent PIN PR from android/restore-independent-local-pin-20261205: exact-head Project Tracking, Android CI, screenshot and both API35 shards plus aggregate; repair any evidenced failures. Keep source-only until validated. Coordinate isolated Android-owned Web #699 integration: exact corrected CI/CodeQL and local real-stack gates, Web-owned decision; match official attestation roots/release signer and securely provision bridge only in authorized isolated environment; signed S24 native attestation and local PIN/biometric/key-loss/background/offline evidence. No production activation or nonfunctional APK. Retain #146 real SMS delivery/manual paste/grants and #594 in-place installer/Play Protect and physical continuity checks. Latest actual signed rc33 remains unchanged. No stable promotion.
+Next: Finish Web #700 exact Ready CI/CodeQL/Real Stack, merge protected main only after successful gates and clean base/reviews. Verify existing mgfinhub production deployment exact SHA and public smoke; no separate deployment. Run six exact-head protected rc34 source PR gates; require stable develop, clean review, owner standing prerelease authorization and verified compatible production API before the guarded production request. Latest actual signed APK is rc33 until protected publication; no stable promotion. Owner tests normal signed APK on S24 without uninstall or clearing data: local PIN and strong native biometric/fallback, actual hardware-attestation lease, login/online data, background/Recents, offline/reconnection and SMS/permission/capture continuity; actual Play Protect classification remains separate. No USB or staging APK required.
 
 
 ## Active Web parity progress
