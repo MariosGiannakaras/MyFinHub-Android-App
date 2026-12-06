@@ -20,6 +20,8 @@ jobs:
         with:
           gradle-version: '9.7.0'
       - run: bash scripts/install-android-sdk.sh
+      - name: Validate staging signer report handling
+        run: python3 -m unittest discover -s scripts -p test_verify_staging_signer.py
       - name: Compile isolated staging variant
         id: build
         shell: bash
@@ -71,11 +73,7 @@ jobs:
           fi
           mkdir -p staging-artifact
           "$signer" verify --verbose --print-certs "$apk" | tee staging-artifact/signing-report.txt
-          grep -Eq 'Signer #1 certificate SHA-256 digest: [0-9a-fA-F]{64}' staging-artifact/signing-report.txt
-          if grep -iq '4fbb940a1b51ab62b73d3b7a5b47f45c140f35c56c4a524734145999871ccb53' staging-artifact/signing-report.txt; then
-            echo "Staging must never use the production signer" >&2
-            exit 1
-          fi
+          python3 scripts/verify_staging_signer.py staging-artifact/signing-report.txt
           if [[ "${{ steps.build.outputs.publish }}" == true ]]; then
             cp "$apk" staging-artifact/MyFinHub-Staging.apk
             (cd staging-artifact && sha256sum MyFinHub-Staging.apk > SHA256SUMS)

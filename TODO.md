@@ -5,7 +5,7 @@ Active tracker: issue #345 — **Restore independent Android local PIN and nativ
 
 ## Open
 
-- [ ] Verify corrected dedicated staging CI once. Resolve a temporary isolated physical-test transport without creating a second permanent Vercel deployment or modifying production protection; do not publish any unmatched or nonfunctional APK.
+- [ ] Verify corrected staging signer CI and Web #700 exact-head CI/CodeQL/Real Stack once. Resolve a temporary isolated S24 test transport without a second permanent Vercel deployment or modifying production protection; do not publish any unmatched or nonfunctional APK.
 - [ ] Verify exact isolated endpoint, dedicated staging-only signer/trust/bridge/vault configuration and synthetic owner with real AAL2. Test device local PIN, strong biometrics, PIN fallback, lease lifecycle, offline/cache-only and key loss on S24. Production signer and installed-data continuity remain separate.
 - [ ] After physical proof and separate production authorization, deploy compatible integrated Web backend and forward migrations to the existing shared production Vercel/Supabase; prepare protected Android prerelease. Keep rc33 latest published until then. No stable promotion; retain #146/#594 physical evidence.
 
@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Independent PIN source merged in Android #631 and Web #699; exact-head and postmerge gates passed. Complete isolated staging compile-only correction, then actual signed S24 native attestation and local PIN/biometric/key-loss/background/offline proof on a temporary stage endpoint. All three production apps must retain the existing common Supabase and mgfinhub deployment. No production activation, secret or finance changes, nonfunctional APK or stable promotion before required evidence and authorization. Retain #146 genuine SMS/manual paste/grants and #594 in-place installer/Play Protect and physical continuity. rc33 remains latest actual signed candidate.
+Next: Independent PIN source merged in Android #631 and Web #699; exact-head and postmerge gates passed. Web production-base draft #700 is candidate-only and not authorized for merge/deploy. Complete isolated staging signer correction, exact candidate CI and actual signed S24 native attestation and local PIN/biometric/key-loss/background/offline proof on a temporary stage endpoint. All three production apps must retain the existing common Supabase and mgfinhub deployment. No production activation, secret or finance changes, nonfunctional APK or stable promotion before required evidence and authorization. Retain #146 genuine SMS/manual paste/grants and #594 in-place installer/Play Protect and physical continuity. rc33 remains latest actual signed candidate.
 
 
 ## Active Web parity progress
