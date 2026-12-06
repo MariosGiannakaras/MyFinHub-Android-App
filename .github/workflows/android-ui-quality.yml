@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - develop
+      - main
     paths:
       - 'app/**'
       # D7 source-tracking handoffs also require the six exact-head Android/UI gates.

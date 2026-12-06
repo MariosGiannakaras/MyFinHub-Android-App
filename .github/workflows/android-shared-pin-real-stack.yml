@@ -4,7 +4,7 @@ name: Android Shared PIN Real Stack
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
     paths:
       - '.github/workflows/android-shared-pin-real-stack.yml'
       - 'scripts/run_shared_pin_real_stack.py'
