@@ -1,0 +1,175 @@
+{
+  "archive_kind": "Exact branch-head preservation in main ancestry; archive tree and superseded experiments are not integrated into the product tree.",
+  "created_utc": "2026-12-06",
+  "reason": "Owner-directed cleanup after signed production rc34; keep exact branch histories, including unmerged experiments, independently of main product history.",
+  "main_at_snapshot": "a87801776896109187911056a29f62b26e200870",
+  "release_tag": "v1.0.0-rc34",
+  "branch_heads": [
+    {
+      "branch": "android/append-receipt-final-audit-20261204",
+      "sha": "9139932078ddba6ac98532020546ef28e0902ea6"
+    },
+    {
+      "branch": "android/bank-sms-ux-recovery-20261201-prep",
+      "sha": "966e3ca25bc92bc3f00ace0a3b5654dfe7bc0157"
+    },
+    {
+      "branch": "android/bank-sms-ux-recovery-20261202",
+      "sha": "b5e121407bb99c3afa2c87da479b5282cf8d24d4"
+    },
+    {
+      "branch": "android/canonical-event-correction-20261203",
+      "sha": "1d75ab5d93fcefd7f304b6e7d26cbed965d017ff"
+    },
+    {
+      "branch": "android/canonical-expense-correction-20261202",
+      "sha": "713004dedd398ef8c2cbd6d827486b088029e485"
+    },
+    {
+      "branch": "android/canonical-split-correction-20261203",
+      "sha": "133ee4ff4fd984d797d7539b7c905dfd264da244"
+    },
+    {
+      "branch": "android/device-receipt-inbox-20261204",
+      "sha": "53975ed6c9eb0086890da79f2ef57c9239bd5203"
+    },
+    {
+      "branch": "android/device-receipt-inbox-final-20261204",
+      "sha": "743c18c98e2681c8de102a0cc950c4a89cd5687e"
+    },
+    {
+      "branch": "android/device-session-revocation-20261201",
+      "sha": "caa082865698232a1c03d2aec0f12001b6a20a2d"
+    },
+    {
+      "branch": "android/finance-entry-final-batch-20261204",
+      "sha": "d7b0fa8bd1062748a5eef34df7f4139b8cd7936b"
+    },
+    {
+      "branch": "android/finance-entry-funding-20261202",
+      "sha": "39c678df722b550a831dca399cc88647e372cb3e"
+    },
+    {
+      "branch": "android/finance-entry-interop-20261202",
+      "sha": "a7e3b30df442e5f494150257cfa5f3e9aa9962d0"
+    },
+    {
+      "branch": "android/isolated-s24-staging-20261205",
+      "sha": "46bf5145ff227e459797692f8d3604ac4aa3c2ff"
+    },
+    {
+      "branch": "android/lending-confirmed-actions-20261204",
+      "sha": "880ac126e0b78c4b04251b803ffc915d0c0a61d0"
+    },
+    {
+      "branch": "android/linked-fee-atomic-entry-20261202",
+      "sha": "d2addba7f5aaf54188206ead3546a0bb83ae6bcb"
+    },
+    {
+      "branch": "android/linked-fee-financial-correction-20261203",
+      "sha": "726210ab2b9af678de719ab6b6490bad018bf543"
+    },
+    {
+      "branch": "android/linked-loan-payment-correction-20261203",
+      "sha": "4091179dac7a765d0c654d834dec99d643b64a86"
+    },
+    {
+      "branch": "android/linked-plan-payment-correction-20261203",
+      "sha": "b50610136a16896031befe789db648565f9c8b5c"
+    },
+    {
+      "branch": "android/loan-actual-installments-20261203",
+      "sha": "55b05fff3d9f91c814e309a654c78f7d14bf9263"
+    },
+    {
+      "branch": "android/main-history-catchup-20261206",
+      "sha": "c741cd0b22400f2cb26445e5c61fdc51d856a56f"
+    },
+    {
+      "branch": "android/main-only-release-automation-20261206",
+      "sha": "9003c6f40c7ade00a524d0d1e1a7a7e3dce5f185"
+    },
+    {
+      "branch": "android/pending-causal-ui-20261204",
+      "sha": "c0e9f927cb35c29cb81723952010a4c5ef50cbb8"
+    },
+    {
+      "branch": "android/protected-release-develop-trigger",
+      "sha": "77446c7dfb96669d4b32b8b11ec982eb9dae6fcd"
+    },
+    {
+      "branch": "android/rc31-protected-release-source-20261204",
+      "sha": "247db67dae26e8284ea2ce332664e16f4ddff27e"
+    },
+    {
+      "branch": "android/rc31-published-apk-audit-20261205",
+      "sha": "75d26b7b4ee7972404a32a29877ca1829c054974"
+    },
+    {
+      "branch": "android/rc32-protected-source-20261205",
+      "sha": "035f70eda8e0087f556af8e61afdf6af23fc3efc"
+    },
+    {
+      "branch": "android/rc32-published-apk-audit-20261205",
+      "sha": "d34e17b7f190dfb914d36157ccae105000e23be0"
+    },
+    {
+      "branch": "android/rc33-protected-source-20261205",
+      "sha": "599099184e14d2782d72c3ebd5e0bd25abe480c4"
+    },
+    {
+      "branch": "android/rc33-published-apk-audit-20261205",
+      "sha": "426603b68bdea719fa77db77b20985c0a87ee10e"
+    },
+    {
+      "branch": "android/rc34-protected-source-20261206",
+      "sha": "88b7b4384aeeb352aabafe3ceaabf1f493643f60"
+    },
+    {
+      "branch": "android/reconciliation-financial-correction-20261204",
+      "sha": "364820cdfb0da3ee87c8040297f592dd121c4062"
+    },
+    {
+      "branch": "android/reconciliation-reviewed-entry-20261203",
+      "sha": "56b16744cee8197524391cac58191910e6debab9"
+    },
+    {
+      "branch": "android/restore-independent-local-pin-20261205",
+      "sha": "c4dd157b2fe523d71e5c751be1ca633a42dd265e"
+    },
+    {
+      "branch": "android/sms-physical-permission-audit-20261205",
+      "sha": "dfa06e4e835b3be0bd455f6d019bfb46fe40cd3d"
+    },
+    {
+      "branch": "android/strict-money-split-entry-20261204",
+      "sha": "783145bb723bcb58fd37acf46bc286e8a41c205a"
+    },
+    {
+      "branch": "android/unified-card-vault-editor-20261202",
+      "sha": "193b5e3bde92d7ec6e0d91c83b2e9af2197bbf2b"
+    },
+    {
+      "branch": "android/unified-shared-biometric-20261202",
+      "sha": "1f9fa8665bdcd6ef53dc96a80a1e675e3641a9be"
+    },
+    {
+      "branch": "android/unified-shared-pin-20261202",
+      "sha": "2c61f9f4dd53926d1a2764e37f8e12ea4c0636fa"
+    },
+    {
+      "branch": "android/604-finance-entry-20261202",
+      "sha": "e97c1cb1fab158734d832ace4ba36ccd308cd33e"
+    },
+    {
+      "branch": "develop",
+      "sha": "f584aa3135ab8c21764e92f513efcbb66595bf4f"
+    },
+    {
+      "branch": "extensions",
+      "sha": "84625f1ab1534f235dc84f853e60e122df71d637"
+    }
+  ],
+  "archive_commit": "07ff14a0927541ffe44d6a0c62a4317bb916b3b5",
+  "note": "The history-only consolidation uses the reviewed main-only source tree plus this manifest and verification/tracking changes. All listed SHA histories remain reachable from main after a preserving merge; the original ref names can then be removed without losing commits. No release tag or APK asset changes."
+}

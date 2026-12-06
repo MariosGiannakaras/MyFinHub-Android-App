@@ -3,7 +3,6 @@ name: Android UI Quality
 on:
   pull_request:
     branches:
-      - develop
       - main
     paths:
       - 'app/**'

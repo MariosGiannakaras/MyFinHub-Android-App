@@ -12,7 +12,7 @@ def pr_payload(**overrides):
         "number": 62,
         "state": "open",
         "draft": False,
-        "base": {"ref": "develop"},
+        "base": {"ref": "main"},
         "head": {
             "ref": "android/ui-ux-canonical-correction-pass",
             "sha": SHA,
@@ -35,7 +35,7 @@ def successful_checks():
 
 
 class SourcePrValidationTest(unittest.TestCase):
-    def test_accepts_open_ready_same_repo_android_pr_to_develop(self):
+    def test_accepts_open_ready_same_repo_android_pr_to_main(self):
         self.assertEqual(SHA, validate_source_pr(REPO, 62, pr_payload()))
 
     def test_rejects_fork_source(self):
@@ -46,7 +46,7 @@ class SourcePrValidationTest(unittest.TestCase):
 
     def test_rejects_wrong_base(self):
         payload = pr_payload()
-        payload["base"]["ref"] = "main"
+        payload["base"]["ref"] = "develop"
         with self.assertRaises(SourceGateError):
             validate_source_pr(REPO, 62, payload)
 

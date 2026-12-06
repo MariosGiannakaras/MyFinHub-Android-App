@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       source_pr:
-        description: 'Open Android PR to develop with green exact-head CI/UI checks'
+        description: 'Open Android PR to main with green exact-head CI/UI checks'
         required: true
         type: string
       version_name:
@@ -13,7 +13,7 @@ on:
         type: string
   push:
     branches:
-      - develop
+      - main
     paths:
       - .github/release-requests/production.json
 
@@ -38,9 +38,9 @@ jobs:
       VERSION_NAME: ${{ inputs.version_name }}
       GITHUB_EVENT_BEFORE: ${{ github.event.before }}
     steps:
-      - name: Require trusted develop ref
+      - name: Require trusted main ref
         shell: bash
-        run: test "$GITHUB_REF" = 'refs/heads/develop'
+        run: test "$GITHUB_REF" = 'refs/heads/main'
       - name: Checkout trusted production request automation
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -55,7 +55,7 @@ jobs:
     steps:
       - name: Require trusted workflow ref
         shell: bash
-        run: test "$GITHUB_REF" = 'refs/heads/develop'
+        run: test "$GITHUB_REF" = 'refs/heads/main'
       - name: Checkout trusted production automation
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Production publisher tests
@@ -73,7 +73,7 @@ jobs:
     steps:
       - name: Require trusted workflow ref
         shell: bash
-        run: test "$GITHUB_REF" = 'refs/heads/develop'
+        run: test "$GITHUB_REF" = 'refs/heads/main'
       - name: Checkout trusted source-gate automation
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Resolve exact validated Android PR source
@@ -100,7 +100,7 @@ jobs:
     steps:
       - name: Require trusted workflow ref
         shell: bash
-        run: test "$GITHUB_REF" = 'refs/heads/develop'
+        run: test "$GITHUB_REF" = 'refs/heads/main'
       - name: Checkout trusted production publisher
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -301,7 +301,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = 'refs/heads/develop'
+          test "$GITHUB_REF" = 'refs/heads/main'
           [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]
           (( VERSION_CODE >= 10000 ))
           test "$STORAGE_PATH" = "production/${VERSION_CODE}/MyFinHub-${VERSION_CODE}.apk"

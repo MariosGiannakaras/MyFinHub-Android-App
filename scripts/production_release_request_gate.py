@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 REQUEST_PATH = Path(".github/release-requests/production.json")
-EXPECTED_REF = "refs/heads/develop"
+EXPECTED_REF = "refs/heads/main"
 EXPECTED_ACTOR = "MariosGiannakaras"
 VERSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 
@@ -45,7 +45,7 @@ def parse_request(path: Path = REQUEST_PATH) -> tuple[int, str]:
 
 def validate_push(before: str, sha: str, ref: str, actor: str) -> None:
     if ref != EXPECTED_REF:
-        raise RequestGateError("Production release request push must target develop.")
+        raise RequestGateError("Production release request push must target main.")
     if actor != EXPECTED_ACTOR:
         raise RequestGateError("Production release request must be initiated by the repository owner.")
     if re.fullmatch(r"[0-9a-f]{40}", before or "") is None or re.fullmatch(r"[0-9a-f]{40}", sha or "") is None:
@@ -64,6 +64,8 @@ def validate_push(before: str, sha: str, ref: str, actor: str) -> None:
 def resolve_request() -> tuple[int, str]:
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     if event == "workflow_dispatch":
+        if os.environ.get("GITHUB_REF", "") != EXPECTED_REF or os.environ.get("GITHUB_ACTOR", "") != EXPECTED_ACTOR:
+            raise RequestGateError("Production release dispatch must target main and be initiated by the repository owner.")
         raw_pr = os.environ.get("SOURCE_PR", "")
         if re.fullmatch(r"[1-9][0-9]*", raw_pr) is None:
             raise RequestGateError("source_pr must be a positive PR number.")
