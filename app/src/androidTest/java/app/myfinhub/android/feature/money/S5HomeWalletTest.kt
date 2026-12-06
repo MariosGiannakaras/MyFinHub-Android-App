@@ -1,6 +1,8 @@
 package app.myfinhub.android.feature.money
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -9,12 +11,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.runtime.mutableStateOf
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.ActivityKind
-import app.myfinhub.android.feature.home.HomeAttentionItem
-import app.myfinhub.android.feature.home.HomeAttentionTone
 import app.myfinhub.android.feature.home.ProductionHomeScreen
 import app.myfinhub.android.feature.home.syntheticHomeUiState
 import java.time.LocalDate
@@ -24,42 +25,181 @@ import org.junit.Rule
 import org.junit.Test
 
 class S5HomeWalletTest {
-    @get:Rule
-    val composeRule = createComposeRule()
+    @Test
+    fun homeCashIdentityDisplaysOneLabelAndWalletContext() {
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionHomeScreen(
+                    state = syntheticHomeUiState(),
+                    onAction = {},
+                    onOpenAttention = {},
+                    onOpenSettings = {},
+                    onOpenQuickEntry = {},
+                    amountsVisibleOverride = true,
+                )
+            }
+        }
+        // Web dashboard uses account title and wallet fallback, not the same title twice.
+        composeRule.onNodeWithTag("home_list").performScrollToNode(hasText("Πορτοφόλι"))
+        composeRule.onAllNodesWithText("Μετρητά", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onNodeWithText("Πορτοφόλι").assertIsDisplayed()
+    }
 
     @Test
-    fun compactHome_limitsAttentionAndKeepsPrimaryRoutesReachable() {
-        val openedAccounts = AtomicBoolean(false)
-        val thirdAttention = HomeAttentionItem(
-            id = "third",
-            title = "Δεν πρέπει να εμφανίζεται",
-            reason = "Τρίτη προτεραιότητα",
-            dueLabel = "Αύριο",
-            tone = HomeAttentionTone.INFO,
-        )
-        val state = syntheticHomeUiState().let { it.copy(attentionItems = it.attentionItems + thirdAttention) }
+    fun hiddenCanonicalScheduledIdCollisionDisablesItsHomeAttentionAction() {
+        val original = syntheticHomeUiState()
+        val id = original.attentionItems.first().id
+        val sourceCounts = original.attentionItems.associate { it.id to 1 } + (id to 2)
+        var opened = 0
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionHomeScreen(
+                    state = original.copy(attentionSourceIdCounts = sourceCounts),
+                    onAction = {},
+                    onOpenAttention = { opened++ },
+                    onOpenQuickEntry = {},
+                    amountsVisibleOverride = false,
+                )
+            }
+        }
+        composeRule.onNodeWithTag("home_list")
+            .performScrollToNode(hasTestTag("home_attention_row_0"))
+        composeRule.onNodeWithTag("home_attention_row_0").assertIsNotEnabled()
+        composeRule.onNodeWithText(
+            "Μη έγκυρη ή διπλή ταυτότητα υποχρέωσης · δεν ανοίγει.",
+        ).assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(opened == 0) }
+    }
 
+    @Test
+    fun canonicalHiddenAccountCollisionDisablesPrimaryHomeActions() {
+        val state = syntheticHomeUiState().copy(
+            accountSourceIdCounts = mapOf(
+                "cash" to 1,
+                "piraeus-payroll" to 2, // Includes a hidden credit-kind source row.
+                "piraeus-savings" to 1,
+                "revolut-main" to 1,
+            ),
+        )
         composeRule.setContent {
             MyFinHubTheme {
                 ProductionHomeScreen(
                     state = state,
                     onAction = {},
                     onOpenAttention = {},
+                    onOpenQuickEntry = {},
+                    onOpenSettings = {},
+                    amountsVisibleOverride = true,
+                )
+            }
+        }
+        composeRule.onNodeWithTag("home_list")
+            .performScrollToNode(hasTestTag("home_account_quick_entry_piraeus-payroll"))
+        composeRule.onNodeWithTag("home_account_quick_entry_piraeus-payroll")
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("home_primary_account_identity_warning_PAYROLL")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun homePrimaryAccounts_keepWebChartsAndSavingsTargetWhileAmountsAreHidden() {
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionHomeScreen(
+                    state = syntheticHomeUiState(),
+                    onAction = {},
+                    onOpenAttention = {},
                     onOpenSettings = {},
                     onOpenQuickEntry = {},
-                    onOpenAllAccounts = { openedAccounts.set(true) },
+                    amountsVisibleOverride = false,
+                )
+            }
+        }
+        // All three primary roles must retain their real Web-equivalent trends,
+        // even when numerical balances and the 30-day delta are masked.
+        listOf("cash", "piraeus-payroll", "piraeus-savings").forEach { id ->
+            composeRule.onNodeWithTag("home_list")
+                .performScrollToNode(hasTestTag("home_account_history_$id"))
+            composeRule.onNodeWithTag("home_account_history_$id").assertIsDisplayed()
+            composeRule.onNodeWithTag("home_list")
+                .performScrollToNode(hasTestTag("home_account_delta_$id"))
+            composeRule.onNodeWithTag("home_account_delta_$id").assertIsDisplayed()
+            composeRule.onNodeWithTag("home_list")
+                .performScrollToNode(hasTestTag("home_account_quick_entry_$id"))
+            composeRule.onNodeWithTag("home_account_quick_entry_$id").assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("home_list")
+            .performScrollToNode(hasTestTag("home_savings_legend"))
+        composeRule.onNodeWithTag("home_savings_legend").assertIsDisplayed()
+        composeRule.onNodeWithText("Σύγκριση προηγ. μήνα").assertIsDisplayed()
+        composeRule.onNodeWithText("Στόχος").assertIsDisplayed()
+        composeRule.onNodeWithText("Η εξέλιξη υπολοίπου είναι κρυφή").assertDoesNotExist()
+    }
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun compactHome_disclosesEveryObligationAndKeepsAccountsReachable() {
+        val original = syntheticHomeUiState()
+        val state = original.copy(attentionItems = List(8) { index ->
+            original.attentionItems.first().copy(id = "attention-$index", title = "Εκκρεμότητα $index")
+        })
+        var opened: String? = null
+
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionHomeScreen(
+                    state = state,
+                    onAction = {},
+                    onOpenAttention = { opened = it },
+                    onOpenSettings = {},
+                    onOpenQuickEntry = {},
                     amountsVisibleOverride = true,
                 )
             }
         }
 
         composeRule.onNodeWithText("Διαθέσιμα τώρα").assertIsDisplayed()
-        composeRule.onNodeWithText("Νέα κίνηση").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_global_quick_entry").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Ρυθμίσεις").assertIsDisplayed()
-        composeRule.onNodeWithText("Δεν πρέπει να εμφανίζεται").assertDoesNotExist()
-        composeRule.onNodeWithTag("home_list").performScrollToNode(hasText("Όλοι οι λογαριασμοί"))
-        composeRule.onNodeWithText("Όλοι οι λογαριασμοί").performClick()
-        assertTrue(openedAccounts.get())
+        val list = composeRule.onNodeWithTag("home_list")
+        list.performScrollToNode(hasTestTag("home_attention_show_more"))
+        composeRule.onNodeWithTag("home_attention_row_0").assertExists()
+        composeRule.onNodeWithText("Χρειάζεται προσοχή · 8").assertExists()
+        composeRule.onNodeWithText("Όλες οι εκκρεμότητες · 7 ακόμη").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_attention_row_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_attention_show_more").performClick()
+        list.performScrollToNode(hasTestTag("home_attention_row_7"))
+        composeRule.onNodeWithTag("home_attention_row_7").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertTrue(opened == "attention-7") }
+        list.performScrollToNode(hasTestTag("home_attention_collapse"))
+        composeRule.onNodeWithTag("home_attention_collapse").performClick()
+        composeRule.onNodeWithTag("home_attention_row_1").assertDoesNotExist()
+        list.performScrollToNode(hasText("Λοιποί λογαριασμοί"))
+        composeRule.onNodeWithText("Λοιποί λογαριασμοί").assertIsDisplayed()
+        composeRule.onNodeWithText("Όλοι οι λογαριασμοί").assertDoesNotExist()
+    }
+
+    @Test
+    fun companionHome_opensAndroidSettingsShortcut() {
+        val settingsOpened = AtomicBoolean(false)
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionHomeScreen(
+                    state = syntheticHomeUiState(),
+                    onAction = {},
+                    onOpenAttention = {},
+                    onOpenQuickEntry = {},
+                    onOpenSettings = { settingsOpened.set(true) },
+                    amountsVisibleOverride = false,
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Ρυθμίσεις").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_settings").performClick()
+        assertTrue(settingsOpened.get())
     }
 
     @Test

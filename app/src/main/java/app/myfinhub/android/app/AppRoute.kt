@@ -21,6 +21,7 @@ sealed interface AppRoute : NavKey {
     @Serializable data class ActivityEdit(val eventId: String) : AppRoute
     @Serializable data object QuickEntry : AppRoute
     @Serializable data object Money : AppRoute
+    @Serializable data object Accounts : AppRoute
     @Serializable data class AccountDetail(val accountId: String) : AppRoute
     @Serializable data object NetPosition : AppRoute
     @Serializable data object CardCreate : AppRoute
@@ -31,6 +32,9 @@ sealed interface AppRoute : NavKey {
     @Serializable data object Lending : AppRoute
     @Serializable data object Plan : AppRoute
     @Serializable data object PlanForecast : AppRoute
+    @Serializable data object PlanRecurring : AppRoute
+    @Serializable data object PlanRecurringManage : AppRoute
+    @Serializable data object PlanScheduled : AppRoute
     @Serializable data object PlanBudgets : AppRoute
     @Serializable data object Insights : AppRoute
 }

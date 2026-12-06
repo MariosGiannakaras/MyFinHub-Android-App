@@ -1,0 +1,198 @@
+name: Audit published Android APKs
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/audit-published-android-apks.yml
+      - scripts/audit_play_protect_apk.py
+      - scripts/test_audit_play_protect_apk.py
+      - scripts/verify_receipt_apk.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apk-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Run standalone audit tests
+        run: python3 -m unittest discover -s scripts -p 'test_audit_play_protect_apk.py'
+      - name: Configure Java for Android SDK inspection
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android inspection tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          # sdkmanager is not on PATH on ubuntu-24.04; use the project's pinned SDK locator.
+          bash scripts/install-android-sdk.sh
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+      - name: Obtain published signed APKs and safe release metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for variant in "rc16 10015" "rc17 10016" "rc18 10017" "rc20 10019" "rc21 10020" "rc22 10021" "rc23 10022" "rc24 10023" "rc25 10024" "rc26 10025" "rc27 10026" "rc28 10027" "rc29 10028" "rc30 10029" "rc31 10030" "rc32 10031" "rc33 10032"; do
+            read -r label number <<< "$variant"
+            mkdir -p "apk-audit/$label"
+            gh release download "v1.0.0-$label" --repo "$GITHUB_REPOSITORY" \
+              --dir "apk-audit/$label" \
+              --pattern "MyFinHub-1.0.0-$label-$number.apk" \
+              --pattern "release-metadata.json"
+          done
+      - name: Inspect only published artifacts; do not install anything
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/audit_play_protect_apk.py \
+            --rc16-apk apk-audit/rc16/MyFinHub-1.0.0-rc16-10015.apk \
+            --rc16-metadata apk-audit/rc16/release-metadata.json \
+            --rc17-apk apk-audit/rc17/MyFinHub-1.0.0-rc17-10016.apk \
+            --rc17-metadata apk-audit/rc17/release-metadata.json \
+            --rc18-apk apk-audit/rc18/MyFinHub-1.0.0-rc18-10017.apk \
+            --rc18-metadata apk-audit/rc18/release-metadata.json \
+            --rc20-apk apk-audit/rc20/MyFinHub-1.0.0-rc20-10019.apk \
+            --rc20-metadata apk-audit/rc20/release-metadata.json \
+            --rc21-apk apk-audit/rc21/MyFinHub-1.0.0-rc21-10020.apk \
+            --rc21-metadata apk-audit/rc21/release-metadata.json \
+            --rc22-apk apk-audit/rc22/MyFinHub-1.0.0-rc22-10021.apk \
+            --rc22-metadata apk-audit/rc22/release-metadata.json \
+            --rc23-apk apk-audit/rc23/MyFinHub-1.0.0-rc23-10022.apk \
+            --rc23-metadata apk-audit/rc23/release-metadata.json \
+            --rc24-apk apk-audit/rc24/MyFinHub-1.0.0-rc24-10023.apk \
+            --rc24-metadata apk-audit/rc24/release-metadata.json \
+            --rc25-apk apk-audit/rc25/MyFinHub-1.0.0-rc25-10024.apk \
+            --rc25-metadata apk-audit/rc25/release-metadata.json \
+            --rc26-apk apk-audit/rc26/MyFinHub-1.0.0-rc26-10025.apk \
+            --rc26-metadata apk-audit/rc26/release-metadata.json \
+            --rc27-apk apk-audit/rc27/MyFinHub-1.0.0-rc27-10026.apk \
+            --rc27-metadata apk-audit/rc27/release-metadata.json \
+            --rc28-apk apk-audit/rc28/MyFinHub-1.0.0-rc28-10027.apk \
+            --rc28-metadata apk-audit/rc28/release-metadata.json \
+            --rc29-apk apk-audit/rc29/MyFinHub-1.0.0-rc29-10028.apk \
+            --rc29-metadata apk-audit/rc29/release-metadata.json \
+            --rc30-apk apk-audit/rc30/MyFinHub-1.0.0-rc30-10029.apk \
+            --rc30-metadata apk-audit/rc30/release-metadata.json \
+            --rc31-apk apk-audit/rc31/MyFinHub-1.0.0-rc31-10030.apk \
+            --rc31-metadata apk-audit/rc31/release-metadata.json \
+            --rc32-apk apk-audit/rc32/MyFinHub-1.0.0-rc32-10031.apk \
+            --rc32-metadata apk-audit/rc32/release-metadata.json \
+            --rc33-apk apk-audit/rc33/MyFinHub-1.0.0-rc33-10032.apk \
+            --rc33-metadata apk-audit/rc33/release-metadata.json \
+            --aapt "$ANDROID_HOME/build-tools/37.0.0/aapt" \
+            --apksigner "$ANDROID_HOME/build-tools/37.0.0/apksigner" \
+            --report "$RUNNER_TEMP/published-apk-audit.md"
+          rc23=apk-audit/rc23/MyFinHub-1.0.0-rc23-10022.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc23"
+          {
+            printf '\n## rc23 published receipt assets and provider\n\n'
+            printf 'Actual receipt FileProvider is nonexported with explicit URI grants; rc22/rc23 permissions match. 16 KiB APK ZIP alignment passed.\n\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc23"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc24=apk-audit/rc24/MyFinHub-1.0.0-rc24-10023.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc24"
+          {
+            printf '\n## rc24 published receipt assets and provider\n\n'
+            printf 'Actual receipt FileProvider is nonexported with explicit URI grants; rc23/rc24 permissions match and executable DEX delta verified. 16 KiB APK ZIP alignment passed.\n\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc24"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc25=apk-audit/rc25/MyFinHub-1.0.0-rc25-10024.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc25"
+          {
+            printf '\n## rc25 published receipt assets and provider\n\n'
+            printf 'Actual receipt FileProvider is nonexported with explicit URI grants; rc24/rc25 permission delta is CAMERA only and executable DEX delta verified. 16 KiB APK ZIP alignment passed.\n\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc25"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc26=apk-audit/rc26/MyFinHub-1.0.0-rc26-10025.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc26"
+          {
+            printf '\n## rc26 published receipt assets and provider\n\n'
+            printf 'Actual receipt FileProvider is nonexported with explicit URI grants; rc25/rc26 permission sets match, target SDK 37 and executable DEX delta verified. 16 KiB APK ZIP alignment passed.\n\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc26"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc27=apk-audit/rc27/MyFinHub-1.0.0-rc27-10026.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc27"
+          {
+            printf '\n## rc27 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permission delta is RECEIVE_SMS and POST_NOTIFICATIONS only; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc27"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc28=apk-audit/rc28/MyFinHub-1.0.0-rc28-10027.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc28"
+          {
+            printf '\n## rc28 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permission delta is READ_SMS only; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc28"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc29=apk-audit/rc29/MyFinHub-1.0.0-rc29-10028.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc29"
+          {
+            printf '\n## rc29 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permissions unchanged from rc28; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc29"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc30=apk-audit/rc30/MyFinHub-1.0.0-rc30-10029.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc30"
+          {
+            printf '\n## rc30 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permissions unchanged from rc29; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc30"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc31=apk-audit/rc31/MyFinHub-1.0.0-rc31-10030.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc31"
+          {
+            printf '\n## rc31 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permissions unchanged from rc30; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc31"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc32=apk-audit/rc32/MyFinHub-1.0.0-rc32-10031.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc32"
+          {
+            printf '\n## rc32 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permissions unchanged from rc31; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc32"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          rc33=apk-audit/rc33/MyFinHub-1.0.0-rc33-10032.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$rc33"
+          {
+            printf '\n## rc33 published receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Actual bank SMS receiver requires BROADCAST_SMS, private permissions unchanged from rc32; same enrolled signer, SDK 37, receipt provider and DEX delta verified. 16 KiB APK ZIP alignment passed.\n'
+            printf '\x60\x60\x60text\n'
+            python3 scripts/verify_receipt_apk.py "$rc33"
+            printf '\x60\x60\x60\n'
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          cat "$RUNNER_TEMP/published-apk-audit.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload text report only, never APKs
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: published-apk-audit-report
+          path: ${{ runner.temp }}/published-apk-audit.md
+          retention-days: 14

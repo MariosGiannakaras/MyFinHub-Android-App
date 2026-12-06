@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 
 enum class FinanceTone {
     Income,
@@ -103,7 +106,7 @@ fun MyFinHubScreenHeader(
                 subtitle?.let {
                     Text(
                         text = it,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -161,18 +164,19 @@ fun MyFinHubIconBadge(
     tone: FinanceTone,
     contentDescription: String?,
     modifier: Modifier = Modifier,
+    categoryAccent: Color? = null,
 ) {
     val colors = financeToneColors(tone)
     Surface(
         modifier = modifier.size(MyFinHubDesignMetrics.iconBadgeSize),
         shape = MaterialTheme.shapes.small,
-        color = colors.container,
+        color = categoryAccent?.copy(alpha = 0.16f) ?: colors.container,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = colors.accent,
+                tint = categoryAccent ?: colors.accent,
                 modifier = Modifier.size(MyFinHubDesignMetrics.iconBadgeIconSize),
             )
         }
@@ -245,6 +249,20 @@ fun MyFinHubSearchField(
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
+        trailingIcon = if (value.isNotEmpty()) {
+            {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.size(MyFinHubDesignMetrics.minimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = MyFinHubIcons.Clear,
+                        contentDescription = "Καθαρισμός αναζήτησης",
+                        modifier = Modifier.size(MyFinHubDesignMetrics.compactIconSize),
+                    )
+                }
+            }
+        } else null,
         singleLine = true,
         shape = MaterialTheme.shapes.extraSmall,
         textStyle = MaterialTheme.typography.bodyMedium,
@@ -286,13 +304,20 @@ fun MyFinHubFinanceRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    categoryAccent: Color? = null,
+    enabled: Boolean = true,
+    metaMaxLines: Int = 1,
 ) {
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     Column(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = MyFinHubDesignMetrics.rowMinHeight)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = if (enabled) onLongClick else null,
+            )
             .semantics(mergeDescendants = true) {},
     ) {
         if (largeFont) {
@@ -312,12 +337,14 @@ fun MyFinHubFinanceRow(
                         icon = icon,
                         tone = tone,
                         contentDescription = iconDescription,
+                        categoryAccent = categoryAccent,
                     )
                     FinanceRowIdentity(
                         title = title,
                         subtitle = subtitle,
                         meta = meta,
                         largeFont = true,
+                        metaMaxLines = metaMaxLines,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -340,12 +367,14 @@ fun MyFinHubFinanceRow(
                     icon = icon,
                     tone = tone,
                     contentDescription = iconDescription,
+                    categoryAccent = categoryAccent,
                 )
                 FinanceRowIdentity(
                     title = title,
                     subtitle = subtitle,
                     meta = meta,
                     largeFont = false,
+                    metaMaxLines = metaMaxLines,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(modifier = Modifier.width(MyFinHubSpacing.xs))
@@ -362,6 +391,7 @@ private fun FinanceRowIdentity(
     subtitle: String,
     meta: String,
     largeFont: Boolean,
+    metaMaxLines: Int,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -386,7 +416,7 @@ private fun FinanceRowIdentity(
                 text = meta,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (largeFont) 2 else 1,
+                maxLines = maxOf(if (largeFont) 2 else 1, metaMaxLines),
                 overflow = if (largeFont) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
         }
@@ -399,7 +429,8 @@ fun MyFinHubPrimaryAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    icon: ImageVector? = MyFinHubIcons.Add,
+    icon: ImageVector? = null,
+    busy: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Button(
@@ -407,14 +438,21 @@ fun MyFinHubPrimaryAction(
         modifier = modifier
             .myFinHubPressScale(interactionSource)
             .heightIn(min = MyFinHubDesignMetrics.primaryActionMinHeight),
-        enabled = enabled,
+        enabled = enabled && !busy,
         interactionSource = interactionSource,
         contentPadding = PaddingValues(
             horizontal = MyFinHubDesignMetrics.primaryActionHorizontalPadding,
             vertical = MyFinHubDesignMetrics.primaryActionVerticalPadding,
         ),
     ) {
-        icon?.let {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(MyFinHubDesignMetrics.compactIconSize),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                strokeWidth = 2.dp,
+            )
+            Spacer(modifier = Modifier.width(MyFinHubDesignMetrics.buttonIconGap))
+        } else icon?.let {
             Icon(
                 imageVector = it,
                 contentDescription = null,
@@ -439,12 +477,12 @@ fun MyFinHubOutlinedAction(
         onClick = onClick,
         modifier = modifier
             .myFinHubPressScale(interactionSource)
-            .heightIn(min = MyFinHubDesignMetrics.primaryActionMinHeight),
+            .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget),
         enabled = enabled,
         interactionSource = interactionSource,
         contentPadding = PaddingValues(
-            horizontal = MyFinHubDesignMetrics.primaryActionHorizontalPadding,
-            vertical = MyFinHubDesignMetrics.primaryActionVerticalPadding,
+            horizontal = MyFinHubDesignMetrics.rowHorizontalPadding,
+            vertical = MyFinHubDesignMetrics.rowVerticalPadding,
         ),
     ) {
         icon?.let {

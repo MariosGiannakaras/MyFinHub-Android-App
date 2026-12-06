@@ -1,6 +1,11 @@
 package app.myfinhub.android.feature.money
 
 import androidx.lifecycle.ViewModel
+import app.myfinhub.android.core.data.CanonicalCreditStatementView
+import app.myfinhub.android.core.data.CanonicalSavingsMonthlyTargetSnapshot
+import app.myfinhub.android.core.data.CanonicalSavingsMonthlyTrend
+import app.myfinhub.android.core.data.CanonicalConfirmedLendingPlanView
+import app.myfinhub.android.core.data.CanonicalSavingsGoalProjection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +21,10 @@ data class MoneyAccount(
     val canonicalKind: String = "",
     /** Canonical availability rule, independent of the localized account label. */
     val excludeFromAvailable: Boolean = false,
+    val bankAccountCategory: String? = null,
+    val cashRole: String? = null,
+    val cashType: String? = null,
+    val providerId: String? = null,
 )
 
 enum class MoneyCardActivityKind { PURCHASE, PAYMENT }
@@ -26,6 +35,12 @@ data class MoneyCardActivity(
     val title: String,
     val amount: Double,
     val kind: MoneyCardActivityKind,
+)
+
+/** Historical bank-disclosed nominal rate. This never posts interest into the ledger. */
+data class CardAnnualRateVersion(
+    val effectiveFrom: String,
+    val annualPercent: Double,
 )
 
 data class MoneyCard(
@@ -40,9 +55,46 @@ data class MoneyCard(
     val bankId: String = "",
     val canonicalKind: String = "",
     val activity: List<MoneyCardActivity> = emptyList(),
+    val designId: String? = null,
+    val formFactor: String? = null,
+    val holderName: String? = null,
+    val statementClosingDay: Int? = null,
+    val statementDueDay: Int? = null,
+    val statementBoundaryRule: String? = null,
+    val annualRates: List<CardAnnualRateVersion> = emptyList(),
+    val archivedAt: String? = null,
 )
 
 enum class VaultState { LOCKED, AVAILABLE }
+
+data class SavingsGoalItem(
+    val id: String,
+    val name: String,
+    val targetAmount: Double,
+    val targetDate: String?,
+    val backingBalance: Double,
+    val progressPercent: Double,
+    val deadlinePast: Boolean,
+)
+
+/** The Web goal advice is read-only; validation failures stay visible, not invented. */
+data class SavingsGoalAdvisoryUiItem(
+    val projection: CanonicalSavingsGoalProjection? = null,
+    val error: String? = null,
+)
+
+/** Web savings.ts read-only monthly history (not mutation identities). */
+data class SavingsHistoryItem(
+    val id: String,
+    val date: String,
+    val amount: Double,
+    val primary: String,
+    val sourceLabel: String,
+    val hasUserNote: Boolean,
+    val origin: String,
+    val fromAccountId: String? = null,
+    val toAccountId: String? = null,
+)
 
 data class SavingsPlan(
     val name: String = "Ταμείο ασφαλείας",
@@ -50,6 +102,17 @@ data class SavingsPlan(
     val targetDateLabel: String = "",
     val monthlyContributionText: String = "",
     val paused: Boolean = false,
+)
+
+/** Historical linked loan event; no automatic loan accounting changes. */
+data class LoanPaymentHistoryItem(
+    val eventId: String,
+    val date: String,
+    val note: String,
+    val amount: Double,
+    val accountId: String? = null,
+    val installmentCount: Int = 1,
+    val eventKind: String = "",
 )
 
 data class LoanItem(
@@ -61,6 +124,16 @@ data class LoanItem(
     val nextPaymentLabel: String,
     val originalAmount: Double,
     val paused: Boolean = false,
+    val remainingInstallments: Int = 0,
+    val isSelfLoan: Boolean = false,
+    val liabilityRepayment: Boolean = false,
+    val defaultAccountId: String = "",
+    val typicalPaymentDay: Int? = null,
+    val kind: String = "",
+    val totalInstallments: Int = 0,
+    val firstExpectedDate: String = "",
+    val expenseCategory: String = "",
+    val expenseSubcategory: String = "",
 )
 
 data class LendingItem(
@@ -70,6 +143,19 @@ data class LendingItem(
     val dueLabel: String,
     val note: String = "",
     val settled: Boolean = false,
+)
+
+/** Read-only Web lendingHistory row; independent of the aggregate receivable. */
+data class LendingHistoryItem(
+    val id: String,
+    val personLabel: String,
+    val date: String,
+    val action: String,
+    val amount: Double,
+    val note: String,
+    val runningOutstanding: Double,
+    val accountId: String? = null,
+    val origin: String = "",
 )
 
 /**
@@ -82,19 +168,48 @@ data class LendingItem(
 data class MoneyUiState(
     val accounts: List<MoneyAccount> = emptyList(),
     val cards: List<MoneyCard> = emptyList(),
+    val archivedCards: List<MoneyCard> = emptyList(),
+    val creditStatementsByCard: Map<String, List<CanonicalCreditStatementView>> = emptyMap(),
+    /** Null only for legacy/preview state; production counts ALL physical raw source rows. */
+    val creditStatementSourceIdCounts: Map<String, Int>? = null,
     val savingsGoal: Double? = null,
+    val savingsGoalItems: List<SavingsGoalItem> = emptyList(),
+    /** Same row order as savingsGoalItems, including historical duplicate IDs. */
+    val savingsGoalAdvisories: List<SavingsGoalAdvisoryUiItem> = emptyList(),
     val savingsCurrent: Double = 0.0,
+    val savingsSources: Map<String, Double> = emptyMap(),
+    val savingsMonthlyTarget: CanonicalSavingsMonthlyTargetSnapshot? = null,
+    val savingsMonthlyTrend: CanonicalSavingsMonthlyTrend? = null,
+    val savingsHistory: List<SavingsHistoryItem> = emptyList(),
     val loanOutstanding: Double = 0.0,
     val lendingReceivable: Double = 0.0,
     val savingsPlan: SavingsPlan = SavingsPlan(targetAmountText = ""),
     val loans: List<LoanItem> = emptyList(),
+    val loanPaymentsById: Map<String, List<LoanPaymentHistoryItem>> = emptyMap(),
     val lendingItems: List<LendingItem> = emptyList(),
+    val lendingHistory: List<LendingHistoryItem> = emptyList(),
+    /** Web state.lendingPlans are confirmed schedules, not money movements. */
+    val confirmedLendingPlans: List<CanonicalConfirmedLendingPlanView> = emptyList(),
     val frontendMessage: String? = null,
     /** Canonical aggregate ledger debt, independent of active card visibility. Null for legacy fixtures. */
     val aggregateCreditOutstanding: Double? = null,
     /** Date of the balance projection; null only for synthetic or legacy fixtures. */
     val asOfDate: String? = null,
+    /** Production counts every original canonical account row, including credit-kind ID collisions. */
+    val accountSourceIdCounts: Map<String, Int>? = null,
 )
+
+/**
+ * Resolve an Account Detail destination only if its canonical source identity is
+ * unique across the entire finance catalog. Accounts shown in this UI exclude
+ * credit-kind rows, so list-only uniqueness cannot detect a cross-kind collision.
+ * A null source-count map is permitted only for isolated preview/test fixtures.
+ */
+internal fun MoneyUiState.uniqueAccountForRoute(id: String): MoneyAccount? {
+    if (id.isBlank() || id != id.trim()) return null
+    if (accountSourceIdCounts != null && accountSourceIdCounts[id] != 1) return null
+    return accounts.singleOrNull { it.id == id && it.canonicalKind != "credit" }
+}
 
 sealed interface MoneyAction {
     data class SavingsTargetChanged(val value: String) : MoneyAction

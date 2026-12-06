@@ -1,16 +1,28 @@
 package app.myfinhub.android.feature.quickentry
 
+import app.myfinhub.android.core.data.CanonicalReconciliationPreview
+
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.myfinhub.android.designsystem.MyFinHubTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,14 +77,12 @@ class ProductionQuickEntryScreenTest {
                 }
                 else -> Unit
             }
-            val amountHeadingNodes = composeRule
+            val amountLabels = composeRule
                 .onAllNodes(hasText(kind.amountHeading))
                 .fetchSemanticsNodes()
             assertTrue(
-                "${kind.name} should expose its semantic amount heading",
-                amountHeadingNodes.any { node ->
-                    node.config.getOrNull(SemanticsProperties.Heading) != null
-                },
+                "${kind.name} should expose its type-specific amount field label",
+                amountLabels.isNotEmpty(),
             )
         }
     }
@@ -90,7 +100,411 @@ class ProductionQuickEntryScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Αποθήκευση…").assertIsNotEnabled()
+        composeRule.onNodeWithText("Καταχώριση…").assertIsNotEnabled()
+        composeRule.onNodeWithText("Ποσό εξόδου").assertIsNotEnabled()
+        composeRule.onNodeWithText("Περισσότεροι τύποι").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Πίσω").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_date_picker").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_submission_problem").assertDoesNotExist()
+    }
+
+    @Test
+    fun pendingSubmissionBlocksToolbarAndSystemBackThenAllowsDiscardAfterFailure() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE))
+        var saving by mutableStateOf(false)
+        var exits = 0
+        var resets = 0
+        lateinit var dispatcher: OnBackPressedDispatcher
+        composeRule.setContent {
+            val owner = checkNotNull(LocalOnBackPressedDispatcherOwner.current)
+            SideEffect { dispatcher = owner.onBackPressedDispatcher }
+            MyFinHubTheme {
+                QuickEntryBackGuard(
+                    state = state,
+                    mutationInFlight = saving,
+                    onAction = { if (it == QuickEntryAction.Reset) resets++ },
+                    onExit = { exits++ },
+                ) { requestExit ->
+                    ProductionQuickEntryScreen(
+                        state = state, onAction = {}, onBack = requestExit,
+                        mutationInFlight = saving,
+                    )
+                }
+            }
+        }
+
+        // A discard confirmation opened just before submission must disappear.
+        composeRule.onNodeWithContentDescription("Πίσω").performClick()
+        composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertExists()
+        composeRule.runOnIdle { saving = true }
+        composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Πίσω").assertIsNotEnabled()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(0, exits)
+            assertEquals(0, resets)
+            saving = false
+            state = state.copy(validationMessage = "Αποτυχία αποθήκευσης")
+        }
+        composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Πίσω").performClick()
+        composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertExists()
+        composeRule.onNodeWithText("Απόρριψη αλλαγών").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, exits)
+            assertEquals(1, resets)
+        }
+    }
+
+    @Test
+    fun durableSaveStillAutomaticallyExitsEvenIfSavingFlagHasNotCleared() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE))
+        var exits = 0
+        var resets = 0
+        composeRule.setContent {
+            MyFinHubTheme {
+                QuickEntryBackGuard(
+                    state = state,
+                    mutationInFlight = true,
+                    onAction = { if (it == QuickEntryAction.Reset) resets++ },
+                    onExit = { exits++ },
+                ) { requestExit ->
+                    ProductionQuickEntryScreen(
+                        state = state, onAction = {}, onBack = requestExit,
+                        mutationInFlight = true,
+                    )
+                }
+            }
+        }
+        composeRule.runOnIdle {
+            assertEquals(0, exits)
+            state = state.copy(persisted = true, dirty = false)
+        }
+        composeRule.runOnIdle {
+            assertEquals(1, exits)
+            assertEquals(0, resets)
+        }
+    }
+
+    @Test
+    fun cardPaymentOptimisticZeroDebtShowsPendingInsteadOfFalseRejection() {
+        var state by mutableStateOf(validState(QuickEntryKind.CARD_PAYMENT).copy(
+            amountText = "2", cardPaymentDebt = 2.0,
+        ))
+        var saving by mutableStateOf(false)
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(
+                    state = state, onAction = {}, onBack = {}, mutationInFlight = saving,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Οφειλή κάρτας:", substring = true).assertExists()
+        composeRule.runOnIdle {
+            // Exactly the optimistic projection after a 2€ repayment.
+            state = state.copy(cardPaymentDebt = 0.0)
+            saving = true
+        }
+        composeRule.onNodeWithText("Καταχώριση…").assertIsNotEnabled()
+        composeRule.onNodeWithText("Η πληρωμή καταχωρίζεται…").assertExists()
+        composeRule.onNodeWithText(
+            "Δεν υπάρχει καταγεγραμμένη οφειλή για την επιλεγμένη ημερομηνία.",
+        ).assertDoesNotExist()
+        composeRule.runOnIdle { saving = false }
+        // Zero debt still blocks a NEW attempt after the pending write ends.
+        composeRule.onNodeWithText(
+            "Δεν υπάρχει καταγεγραμμένη οφειλή για την επιλεγμένη ημερομηνία.",
+        ).assertExists()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun blockingSyncIssueDisablesSaveWithGuidanceButKeepsDraftEditable() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE))
+        var blocked by mutableStateOf(true)
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(
+                    state = state,
+                    onAction = { state = reduceQuickEntry(state, it) },
+                    onBack = {},
+                    mutationBlocked = blocked,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("quick_entry_mutation_blocked").assertExists()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        // Changing draft kind is still allowed. It must not turn Save on while
+        // the unresolved issue blocks canonical finance writes.
+        composeRule.onNodeWithTag("quick_entry_credit_purchase_shortcut").performClick()
+        composeRule.onNodeWithText("Αγορά με κάρτα · Αλλαγή τύπου").assertIsEnabled()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { blocked = false }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+    }
+
+    @Test
+    fun lendingRepaymentShowsAsOfDebtAndBlocksOverpaymentBeforeSave() {
+        var state by mutableStateOf(
+            validState(QuickEntryKind.REPAYMENT).copy(
+                person = "Άννα", lendingOutstanding = 10.0,
+            ),
+        )
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state = state, onAction = {}, onBack = {})
+            }
+        }
+
+        composeRule.onNodeWithTag("quick_entry_lending_debt").assertExists()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { state = state.copy(amountText = "10,00") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle { state = state.copy(lendingOutstanding = 0.0) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun requiredAmountsAndLendingPersonGateSubmissionAndReconciliationRequiresReview() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state = state, onAction = {}, onBack = {})
+            }
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_submission_problem").assertExists()
+        composeRule.runOnIdle { state = state.copy(amountText = "0") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { state = state.copy(amountText = "15,00") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.onNodeWithTag("quick_entry_submission_problem").assertDoesNotExist()
+        composeRule.runOnIdle { state = validState(QuickEntryKind.LENDING).copy(person = "") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { state = validState(QuickEntryKind.RECONCILIATION).copy(actualBalanceText = "") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle {
+            val preview = CanonicalReconciliationPreview(state.accountId, state.dateText, 100000,
+                0, differenceCents = -100000)
+            state = state.copy(actualBalanceText = "0", reconciliationPreview = preview)
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { state = reduceQuickEntry(state, QuickEntryAction.ConfirmReconciliation(true)) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            val preview = state.reconciliationPreview!!.copy(verifiedBalanceCents = 100000, differenceCents = 0)
+            state = state.copy(actualBalanceText = "1000", reconciliationPreview = preview)
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun creditPurchaseShortcutSelectsCanonicalCardPurchaseInsteadOfSalaryExpense() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(
+                    state = state,
+                    onAction = { state = reduceQuickEntry(state, it) },
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("quick_entry_credit_purchase_shortcut").performClick()
+        composeRule.runOnIdle {
+            assertEquals(QuickEntryKind.CARD_PURCHASE, state.kind)
+            assertEquals("card-credit", state.cardId)
+        }
+        composeRule.onNodeWithText("Πιστωτική κάρτα").fetchSemanticsNode()
+    }
+
+    @Test
+    fun purchaseShortcutIsContextualAndDoesNotPolluteIncomeOrTransfer() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state = state, onAction = {}, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("quick_entry_credit_purchase_shortcut").assertExists()
+        composeRule.runOnIdle { state = validState(QuickEntryKind.INCOME) }
+        composeRule.onNodeWithTag("quick_entry_credit_purchase_shortcut").assertDoesNotExist()
+        composeRule.runOnIdle { state = validState(QuickEntryKind.TRANSFER) }
+        composeRule.onNodeWithTag("quick_entry_credit_purchase_shortcut").assertDoesNotExist()
+        composeRule.runOnIdle { state = validState(QuickEntryKind.EXPENSE).copy(creditCards = emptyList()) }
+        composeRule.onNodeWithTag("quick_entry_credit_purchase_shortcut").assertDoesNotExist()
+    }
+
+    @Test
+    fun duplicateCardOrAccountDisablesTheStickyTransactionSaveAction() {
+        var state by mutableStateOf(validState(QuickEntryKind.CARD_PURCHASE))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state = state, onAction = {}, onBack = {})
+        } }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            val card = state.creditCards.single()
+            state = state.copy(creditCards = listOf(card, card.copy(label = "Διπλή κάρτα")))
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle {
+            val source = validState(QuickEntryKind.EXPENSE)
+            state = source.copy(accounts = source.accounts + source.accounts.first())
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun fullDraftValidationGatesDateCardAndTransferSelections() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state = state, onAction = {}, onBack = {})
+            }
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle { state = state.copy(dateText = "invalid-date") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { state = validState(QuickEntryKind.CARD_PURCHASE).copy(cardId = "missing") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle { state = validState(QuickEntryKind.TRANSFER).copy(toAccountId = "acc-main") }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun specialKindShowsOneActiveChoiceAndKeepsTheFullPickerAvailable() {
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(
+                    state = validState(QuickEntryKind.CARD_PURCHASE),
+                    onAction = {}, onBack = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("Αγορά με κάρτα · Αλλαγή τύπου").assertIsEnabled()
+        composeRule.onNodeWithText("Έξοδο").assertDoesNotExist()
+    }
+
+    @Test
+    fun ordinaryAmountFieldRejectsOverprecisionAndNotationWithoutRounding() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        val amount = composeRule.onNodeWithTag("quick_entry_amount")
+        for (valid in listOf("12,34", "12.34")) {
+            amount.performTextReplacement(valid)
+            composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+            composeRule.runOnIdle { assertEquals(12.34, state.amount ?: Double.NaN, 0.0) }
+        }
+        for (invalid in listOf("12.345", "1e2", "0x10", "0", "-1")) {
+            amount.performTextReplacement(invalid)
+            composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun splitShowsReadOnlyTotalAndValidatesEachPartBeforeSaving() {
+        var state by mutableStateOf(validState(QuickEntryKind.SPLIT).copy(
+            amountText = "", splitParts = listOf(
+                QuickEntrySplitPartDraft("p1", category = "Τρόφιμα"),
+                QuickEntrySplitPartDraft("p2", category = "Τρόφιμα"),
+            ),
+        ))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("quick_entry_amount").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_entry_split_total").assertExists()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_split_amount_1").performScrollTo().performTextReplacement("10,10")
+        val second = composeRule.onNodeWithTag("quick_entry_split_amount_2")
+        second.performScrollTo().performTextReplacement("4.90")
+        composeRule.runOnIdle { assertEquals(1500L, state.splitTotalCents) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        second.performTextReplacement("4.901")
+        composeRule.runOnIdle { assertEquals(null, state.splitTotalCents) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun multiFundingEditorRequiresExactAmountsAndDistinctSourcesBeforeSaving() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = "20"))
+        composeRule.setContent {
+            MyFinHubTheme {
+                ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("quick_entry_multi_funding").performScrollTo().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle {
+            state = reduceQuickEntry(state, QuickEntryAction.FundingSourceChanged("funding-2", "credit:card-credit"))
+        }
+        composeRule.onNodeWithTag("quick_entry_funding_amount_funding-1").performScrollTo().performTextReplacement("12,35")
+        composeRule.onNodeWithTag("quick_entry_funding_amount_funding-2").performScrollTo().performTextReplacement("7.65")
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.onNodeWithTag("quick_entry_funding_amount_funding-2").performTextReplacement("7.64")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.runOnIdle {
+            assertEquals("12,35", state.fundingRows.first().amountText)
+        }
+    }
+
+    @Test
+    fun linkedFeeRequiresExactCentsAndExplicitExpenseCategory() {
+        var state by mutableStateOf(validState(QuickEntryKind.TRANSFER))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        // The editor autofocus opens the emulator IME and moves scroll bounds.
+        // Exercise the real TextButton action without a coordinate-dependent tap
+        // during IME resize, then verify the state and rendered form before input.
+        composeRule.onNodeWithTag("quick_entry_linked_fee").performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        composeRule.runOnIdle {
+            assertTrue(state.feeEnabled)
+            assertEquals("", state.feeAmountText)
+            assertEquals("", state.feeCategory)
+        }
+        composeRule.onNodeWithText("Αφαίρεση προμήθειας").assertExists()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        val feeAmount = composeRule.onNodeWithTag("quick_entry_fee_amount")
+        feeAmount.performScrollTo().performTextReplacement("2,35")
+        composeRule.runOnIdle { assertEquals("2,35", state.feeAmountText) }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        feeAmount.performScrollTo().performTextReplacement("2,351")
+        composeRule.runOnIdle {
+            assertEquals("2,351", state.feeAmountText)
+            state = reduceQuickEntry(state, QuickEntryAction.FeeCategoryChanged("Τρόφιμα"))
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        feeAmount.performScrollTo().performTextReplacement("2,35")
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals("15,00", state.amountText)
+            assertEquals("Τρόφιμα", state.canonicalLinkedFeeDraft()!!.category)
+            assertEquals(2.35, state.canonicalLinkedFeeDraft()!!.amount, 0.001)
+        }
+    }
+
+    @Test
+    fun reconciliationReviewCheckboxEnablesSaveAndChangingSearchInvalidatesIt() {
+        var state by mutableStateOf(validState(QuickEntryKind.RECONCILIATION).copy(reviewedReconciliation = null))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("reconciliation_confirm").performScrollTo().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.onNodeWithTag("reconciliation_statement_amount").performScrollTo().performTextReplacement("12,34")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
     }
 
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(
@@ -109,5 +523,11 @@ class ProductionQuickEntryScreenTest {
             QuickEntrySplitPartDraft("p2", category = "Μετακίνηση", amountText = "4,90"),
         ),
         dirty = true,
-    )
+    ).let { draft ->
+        if (kind == QuickEntryKind.RECONCILIATION) {
+            val preview = CanonicalReconciliationPreview(draft.accountId, draft.dateText, 100000,
+                125040, differenceCents = 25040)
+            draft.copy(reconciliationPreview = preview, reviewedReconciliation = preview)
+        } else draft
+    }
 }

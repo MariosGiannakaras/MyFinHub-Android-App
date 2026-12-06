@@ -64,6 +64,8 @@ def load_state() -> dict:
     if progress["completed"] < 0 or progress["completed"] > progress["total"]:
         raise SystemExit("overall_progress is invalid")
     validate_redesign(data)
+    validate_reconciliation(data)
+    validate_deployment(data)
     return data
 
 
@@ -98,6 +100,85 @@ def validate_redesign(s: dict) -> None:
         if row["status"] == "blocked" and not row.get("blocker", "").strip():
             raise SystemExit(f"Blocked checkpoint needs a reason: {row['id']}")
 
+
+def validate_reconciliation(s: dict) -> None:
+    r=s.get('reconciliation_workstream')
+    if not r: return
+    stages=r['stages']
+    if len(stages)!=6: raise SystemExit('Web parity requires six implementations')
+    undone=[]
+    for i,stage in enumerate(stages,1):
+        if stage['id']!=f'W{i}' or len(stage['subtasks'])!=4: raise SystemExit('Web parity IDs/counts invalid')
+        for j,sub in enumerate(stage['subtasks'],1):
+            if sub['id']!=f'W{i}.{j}': raise SystemExit('Web parity subtask ID invalid')
+            if sub['status'] not in ('pending','in_progress','blocked','completed'): raise SystemExit('Web parity subtask status invalid')
+            evidence=sub.get('evidence',[])
+            if not isinstance(evidence,list) or any(not isinstance(v,str) or not v.strip() for v in evidence): raise SystemExit('Web parity evidence invalid')
+            if sub['status']=='completed' and not evidence: raise SystemExit('Web parity completed needs evidence')
+            if sub['status']=='blocked' and not sub.get('blocker','').strip(): raise SystemExit('Web parity blocked needs reason')
+            if sub['status']!='completed': undone.append(sub['id'])
+    if undone and r['current_subtask'] not in undone: raise SystemExit('Web parity current subtask must be incomplete')
+
+def validate_deployment(s: dict) -> None:
+    d = s.get("deployment_progress")
+    if not d:
+        return
+    stages = d["stages"]
+    if len(stages) != 8 or any(stage["id"] != f"D{i}" for i, stage in enumerate(stages, 1)):
+        raise SystemExit("Android deploy progress must have eight stable D1–D8 stages")
+    statuses = {"pending", "in_progress", "completed", "blocked"}
+    for stage in stages:
+        if stage["status"] not in statuses:
+            raise SystemExit(f"Android deploy stage {stage['id']} has invalid status")
+        evidence = stage.get("evidence", [])
+        if not isinstance(evidence, list) or any(not isinstance(x, str) or not x.strip() for x in evidence):
+            raise SystemExit(f"Android deploy stage {stage['id']} has invalid evidence")
+        if stage["status"] == "completed" and not evidence:
+            raise SystemExit(f"Android deploy stage {stage['id']} is completed without evidence")
+    incomplete = {stage["id"] for stage in stages if stage["status"] != "completed"}
+    if incomplete and d["current_stage"] not in incomplete:
+        raise SystemExit("Android deploy active stage must be incomplete")
+
+
+def deployment_lines(s: dict) -> list[str]:
+    d = s.get("deployment_progress")
+    if not d:
+        return []
+    stages = d["stages"]
+    done = sum(stage["status"] == "completed" for stage in stages)
+    lines = ["", "## Android deploy progress", "",
+             f"**Μέχρι deploy: {done}/{len(stages)} stages**", "",
+             "Evidence-backed release milestones, not percent of code written.", "",
+             "| Stage | Status |", "|---|---|"]
+    lines.extend(f"| {row['id']} {row['title']} | {row['status']} |" for row in stages)
+    lines += ["", f"Current: {d['current_stage']}",
+              f"Next: {d['next_action']}", ""]
+    return lines
+
+
+def reconciliation_lines(s: dict) -> list[str]:
+    r=s.get('reconciliation_workstream')
+    if not r: return []
+    stages=r['stages']
+    subs=[sub for st in stages for sub in st['subtasks']]
+    done=lambda sub: sub['status']=='completed'
+    count=sum(all(map(done,st['subtasks'])) for st in stages)
+    lines=['','## Active Web parity progress','',
+           f'**Implementations: {count}/{len(stages)} · Subtasks: {sum(map(done,subs))}/{len(subs)}**','',
+           'Evidence-backed current progress, separate from historical September redesign.','',
+           f"Issue #{r['issue']}, {('PR #' + str(r['pr'])) if r.get('pr') else 'no open PR'}, branch {r.get('branch') or 'develop'}",
+           f"Current {r['current_subtask']}: {r['checkpoint']}",
+           f"Plan {r['plan_doc']}",f"Next {r['next_action']}",'',
+           '| Implementation | Completed | Outstanding |','|---|---|---|']
+    for st in stages:
+        todo='; '.join(f"{sub['id']} {sub['title']} ({sub['status']})" for sub in st['subtasks'] if not done(sub)) or 'Complete'
+        lines.append(f"| {st['id']} {st['title']} | {sum(map(done,st['subtasks']))}/4 | {todo} |")
+    lines+=['','### Subtasks','']
+    lines.extend(f"- [{'x' if done(sub) else ' '}] {sub['id']} {sub['title']} — {sub['status']}" for sub in subs)
+    lines+=['','### Blockers','']
+    blockers=list(r.get('blockers',[]))+[f"{sub['id']}: {sub['blocker']}" for sub in subs if sub['status']=='blocked']
+    lines.extend(f'- {v}' for v in blockers or ['None recorded.'])
+    return lines+['']
 
 def redesign_lines(s: dict) -> list[str]:
     tasks = s.get("redesign_tasks", [])
@@ -206,6 +287,11 @@ def render_handoff(s: dict) -> str:
     p = s["overall_progress"]
     w = s["active_workstream"]
     r = s["latest_production_candidate"]
+    deployment = s.get("deployment_progress", {}).get("stages", [])
+    reconciled = s.get("reconciliation_workstream", {}).get("stages", [])
+    done_deploy = sum(row["status"] == "completed" for row in deployment)
+    done_parity = sum(all(sub["status"] == "completed" for sub in row["subtasks"]) for row in reconciled)
+    done_subtasks = sum(sub["status"] == "completed" for row in reconciled for sub in row["subtasks"])
     lines = [
         header().rstrip(),
         "# MyFinHub Android — Current Handoff",
@@ -214,16 +300,18 @@ def render_handoff(s: dict) -> str:
         "",
         "## Mandatory startup sequence",
         "",
-        "1. Read root `AGENTS.md`.",
-        "2. Read `tracking/android-project-state.json` and this file.",
-        "3. Read permanent issue #27.",
-        "4. Inspect live `develop`, open PRs/issues, recent merged PRs and relevant workflow results.",
-        "5. Treat live GitHub state as authoritative if it is newer than generated files; fix tracking drift before product work.",
-        "6. Continue the active workstream without repeating completed discovery.",
+        "1. Read this compact handoff for the current task and last verified checkpoint.",
+        "2. Verify live `develop`, the active PR exact head and required CI/review results.",
+        "3. Read only relevant `AGENTS.md` sections and canonical tracking fields; open issue #27 as a durable index when needed.",
+        "4. Inspect changed source/tests and direct dependencies; avoid rereading 200 KB tracker and historical issues across chats.",
+        "5. If active CI is green with clean base/reviews, merge. If failing, repair the same PR. If pending, avoid idle polling.",
+        "6. Continue the next substantive feature batch without repeating completed discovery or claiming owner physical acceptance.",
         "",
         "## Current facts",
         "",
         f"- Overall progress: **{p['completed']}/{p['total']}**.",
+        f"- Deploy: **{done_deploy}/{len(deployment)}**; current physical/release stage: `{s.get('deployment_progress', {}).get('current_stage', 'unknown')}`.",
+        f"- Web parity: **{done_parity}/{len(reconciled)} implementations · {done_subtasks}/{sum(len(row['subtasks']) for row in reconciled)} subtasks**.",
         f"- Supported device: **{s['supported_device']} only**.",
         f"- {'Last completed workstream' if w['status'] == 'completed' else 'Active workstream'}: issue #{w['issue']} — {w['title']}.",
         f"- Workstream state: `{w['status']}`.",
@@ -256,8 +344,13 @@ def rendered(s: dict) -> dict[Path, str]:
         ROOT / "TODO.md": render_todo(s),
         ROOT / "docs/CURRENT_HANDOFF.md": render_handoff(s),
     }
-    progress = "\n".join(redesign_lines(s))
-    return {path: content + progress for path, content in outputs.items()}
+    progress = "\n".join(deployment_lines(s) + reconciliation_lines(s) + redesign_lines(s))
+    # Avoid duplicating full W1-W6, D1-D8 and historical redesign tables in the
+    # new-chat handoff. Detailed progress remains in generated STATUS/TODO.
+    return {
+        path: content if path.name == "CURRENT_HANDOFF.md" else content + progress
+        for path, content in outputs.items()
+    }
 
 
 def changed_files(base_ref: str) -> list[str]:

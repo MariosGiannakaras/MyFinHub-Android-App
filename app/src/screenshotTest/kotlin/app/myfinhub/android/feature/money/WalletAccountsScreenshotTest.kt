@@ -76,16 +76,15 @@ fun WalletCardsLargeFontScreenshot() = WalletCardsFixture(darkTheme = false)
 
 @Composable
 private fun WalletCardsFixture(darkTheme: Boolean) {
+    val state = syntheticMoneyUiState()
     MyFinHubTheme(darkTheme = darkTheme) {
         CanonicalWalletScreen(
-            state = syntheticMoneyUiState(),
-            initiallyShowCards = true,
-            cardSecretState = CardSecretUiState.Revealed(
-                cardId = "card-1",
-                pan = "4242424242424242",
-                expiry = "12/30",
-                cvv = "418",
-            ),
+            state = state.copy(cards = state.cards.map { card ->
+                if (card.id == "card-1") card.copy(canonicalKind = "debit") else card
+            }),
+            cardsOnly = true,
+            companionMode = true,
+            cardSecretState = CardSecretUiState.Hidden(),
             onOpenAccount = {},
             onOpenNetPosition = {},
             onOpenCard = {},

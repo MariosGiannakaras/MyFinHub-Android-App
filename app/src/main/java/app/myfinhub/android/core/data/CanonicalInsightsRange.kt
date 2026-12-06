@@ -13,24 +13,34 @@ fun CanonicalFinanceDocument.flowBetween(
 ): CanonicalMonthlyFlow {
     if (endInclusive < startInclusive) return CanonicalMonthlyFlow(0.0, 0.0, 0.0, 0.0)
 
-    var aggregate = InsightsFlowImpact()
+    var aggregate = FlowImpact()
     effectiveLegacyTransactions()
         .filter { it.date in startInclusive..endInclusive }
-        .forEach { aggregate += insightsLegacyFlowImpact(it) }
+        .forEach { aggregate += legacyFlowImpact(it) }
     canonicalEvents()
         .filter { it.date in startInclusive..endInclusive }
-        .forEach { aggregate += insightsEventFlowImpact(it) }
+        .forEach { aggregate += eventFlowImpact(it) }
 
     return CanonicalMonthlyFlow(
         income = aggregate.income,
         expense = max(0.0, aggregate.expense),
         saving = aggregate.saving,
         refunds = aggregate.refund,
+        // Match Web domain.ts monthlyFlow: net uses raw expense, not the
+        // non-negative expense displayed by Insights.
+        net = aggregate.income - aggregate.expense,
     )
 }
 
 /** Exact signed expense contribution: refunds reduce the category total; IDs open full detail. */
-data class CategoryContribution(val transactionId: String, val category: String, val amount: Double)
+data class CategoryContribution(
+    val transactionId: String,
+    val category: String,
+    val amount: Double,
+    /** Physical effectiveLegacyTransactions/canonicalEvents row, not a globally unique ID. */
+    val sourceKind: String = "",
+    val sourceOrdinal: Int = -1,
+)
 
 fun CanonicalFinanceDocument.categoryTotalsBetween(
     startInclusive: String,
@@ -47,14 +57,16 @@ fun CanonicalFinanceDocument.categoryContributionsBetween(
     if (endInclusive < startInclusive) return emptyList()
 
     val contributions = mutableListOf<CategoryContribution>()
-    fun add(transactionId: String, category: String?, amount: Double) {
-        val key = category?.takeIf(String::isNotBlank) ?: "Άλλο"
-        contributions += CategoryContribution(transactionId, key, amount)
+    fun add(transactionId: String, category: String?, amount: Double, sourceKind: String, sourceOrdinal: Int) {
+        val key = category?.takeIf(String::isNotEmpty) ?: "Άλλο"
+        contributions += CategoryContribution(transactionId, key, amount, sourceKind, sourceOrdinal)
     }
 
-    effectiveLegacyTransactions()
-        .filter { it.date in startInclusive..endInclusive }
-        .forEach { tx ->
+    // Record the ordinal before the date filter: Activity projection consumes
+    // the full exact same canonical source lists and can match even when IDs
+    // repeat within legacy seed rows, events or across both sources.
+    effectiveLegacyTransactions().forEachIndexed { ordinal, tx ->
+            if (tx.date !in startInclusive..endInclusive) return@forEachIndexed
             val decision = insightsReviewDecision(tx.id)
             if (
                 decision?.string("status") == "confirmed" &&
@@ -65,85 +77,34 @@ fun CanonicalFinanceDocument.categoryContributionsBetween(
                     val part = rawPart as? JsonObject ?: return@forEach
                     val amount = part.number("amount") ?: return@forEach
                     when (part.string("kind") ?: "expense") {
-                        "expense" -> add(tx.id, part.string("category"), amount)
-                        "refund" -> add(tx.id, part.string("category"), -amount)
+                        "expense" -> add(tx.id, part.string("category"), amount, "legacy", ordinal)
+                        "refund" -> add(tx.id, part.string("category"), -amount, "legacy", ordinal)
                     }
                 }
             } else {
-                val impact = insightsLegacyFlowImpact(tx)
+                val impact = legacyFlowImpact(tx)
                 if (impact.expense != 0.0) {
-                    add(tx.id, decision?.string("category") ?: tx.category, impact.expense)
+                    add(tx.id, decision?.string("category")?.takeIf(String::isNotEmpty)
+                        ?: tx.category, impact.expense, "legacy", ordinal)
                 }
             }
         }
 
-    canonicalEvents()
-        .filter { it.date in startInclusive..endInclusive }
-        .forEach { event ->
-            if (event.kind == "split") {
-                event.parts.forEach { part -> add(event.id, part.category, part.amount) }
-            } else {
-                val impact = insightsEventFlowImpact(event)
-                if (impact.expense != 0.0) add(event.id, event.category, impact.expense)
+    canonicalEvents().forEachIndexed { ordinal, event ->
+        if (event.date !in startInclusive..endInclusive) return@forEachIndexed
+        if (event.kind == "split") {
+            event.parts.forEach { part -> add(event.id, part.category, part.amount, "event", ordinal) }
+        } else {
+            val impact = eventFlowImpact(event)
+            if (impact.expense != 0.0) {
+                add(event.id, event.category, impact.expense, "event", ordinal)
             }
         }
+    }
 
     return contributions
-}
-
-private data class InsightsFlowImpact(
-    val income: Double = 0.0,
-    val expense: Double = 0.0,
-    val saving: Double = 0.0,
-    val refund: Double = 0.0,
-)
-
-private fun CanonicalFinanceDocument.insightsLegacyFlowImpact(
-    tx: CanonicalLegacyTransaction,
-): InsightsFlowImpact {
-    val decision = insightsReviewDecision(tx.id)
-    if (decision?.string("status") == "confirmed") {
-        when (decision.string("semanticKind")) {
-            "saving_cash_offset" -> return InsightsFlowImpact(saving = tx.amount)
-            "withdrawal", "transfer", "card_payment", "reconciliation" -> return InsightsFlowImpact()
-            "refund" -> return InsightsFlowImpact(expense = -tx.amount, refund = tx.amount)
-            "split" -> return decision.array("parts").fold(InsightsFlowImpact()) { acc, rawPart ->
-                val part = rawPart as? JsonObject ?: return@fold acc
-                val amount = part.number("amount") ?: return@fold acc
-                when (part.string("kind") ?: "expense") {
-                    "income" -> acc + InsightsFlowImpact(income = amount)
-                    "refund" -> acc + InsightsFlowImpact(expense = -amount, refund = amount)
-                    "saving" -> acc + InsightsFlowImpact(saving = amount)
-                    "expense" -> acc + InsightsFlowImpact(expense = amount)
-                    else -> acc
-                }
-            }
-        }
-    }
-    return when (tx.type) {
-        "income" -> InsightsFlowImpact(income = tx.amount)
-        "expense" -> InsightsFlowImpact(expense = tx.amount)
-        else -> InsightsFlowImpact()
-    }
-}
-
-private fun insightsEventFlowImpact(event: CanonicalEvent): InsightsFlowImpact = when (event.kind) {
-    "income" -> InsightsFlowImpact(income = event.amount)
-    "expense", "card_purchase" -> InsightsFlowImpact(expense = event.amount)
-    "split" -> InsightsFlowImpact(expense = event.parts.sumOf { it.amount })
-    "saving_cash_offset" -> InsightsFlowImpact(
-        saving = if (event.savingAmount != 0.0) event.savingAmount else event.amount,
-    )
-    "refund" -> InsightsFlowImpact(expense = -event.amount, refund = event.amount)
-    else -> InsightsFlowImpact()
 }
 
 private fun CanonicalFinanceDocument.insightsReviewDecision(transactionId: String): JsonObject? =
     state.obj("reviewDecisions")[transactionId] as? JsonObject
 
-private operator fun InsightsFlowImpact.plus(other: InsightsFlowImpact): InsightsFlowImpact = InsightsFlowImpact(
-    income = income + other.income,
-    expense = expense + other.expense,
-    saving = saving + other.saving,
-    refund = refund + other.refund,
-)

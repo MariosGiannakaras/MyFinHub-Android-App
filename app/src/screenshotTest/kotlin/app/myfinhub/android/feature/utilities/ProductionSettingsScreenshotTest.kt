@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import app.myfinhub.android.app.DeviceSessionsUiSnapshot
+import app.myfinhub.android.core.network.DeviceSessionRecord
 import app.myfinhub.android.core.update.LocalUpdateController
 import app.myfinhub.android.core.update.UpdateController
 import app.myfinhub.android.core.update.UpdateFailureKind
@@ -17,7 +19,7 @@ import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import com.android.tools.screenshot.PreviewTest
 
-// These production previews are the canonical Settings/update acceptance surfaces for the S24 workstream.
+// Capture the active Android-only Settings screen; Web financial administration is not a mobile route.
 @PreviewTest
 @Preview(name = "production_settings_compact_light", widthDp = 412, heightDp = 915, showBackground = true)
 @Composable
@@ -122,12 +124,25 @@ private fun ProductionSettingsFixture(darkTheme: Boolean) {
                 state = UpdateUiState.Available(updateRelease()),
             ),
         ) {
-            ProductionSettingsScreen(
-                state = FrontendUtilitiesUiState(),
-                onAction = {},
+            MobileDeviceSettingsScreen(
                 onBack = {},
-                diagnostics = null,
                 onLogout = {},
+                onOpenBankSms = {},
+                pendingBankSmsCount = 2,
+                onOpenNoticeHistory = {},
+                noticeHistoryCount = 4,
+                onOpenDiagnostics = {},
+                deviceSessions = DeviceSessionsUiSnapshot(
+                    loaded = true,
+                    devices = List(12) { index ->
+                        DeviceSessionRecord(
+                            "synthetic-$index", "web", "Δοκιμαστική συσκευή $index", null,
+                            "2026-10-01T09:00:00Z", "2026-10-16T09:00:00Z", index == 0,
+                            defaultLabel = "Συνθετικό πρόγραμμα περιήγησης",
+                        )
+                    },
+                ),
+                onRenameDeviceSession = { _, _ -> },
             )
         }
     }

@@ -1,6 +1,13 @@
 package app.myfinhub.android.feature.auth
 
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.view.View
+import android.view.autofill.AutofillManager
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +26,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,12 +35,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.myfinhub.android.core.security.AndroidBiometricGateway
 import app.myfinhub.android.core.security.BiometricCapability
 import app.myfinhub.android.core.security.BiometricGateway
@@ -56,7 +72,17 @@ fun AuthShellScreen(
     onPinFallbackRequested: () -> Unit,
     readyContent: @Composable () -> Unit,
     biometricGateway: BiometricGateway = remember { AndroidBiometricGateway() },
+    onRetryLocalUnlock: () -> Unit = {},
+    onLogout: () -> Unit = {},
+    onResetLocalPin: () -> Unit = {},
 ) {
+    // A local app PIN or TOTP is not the account password. Do not send it to
+    // an autofill provider or trigger a password-save prompt on lock exit.
+    if (!LocalInspectionMode.current && (state is AuthShellUiState.NativeUnavailable ||
+            state is AuthShellUiState.Locked || state is AuthShellUiState.PinEnrollment ||
+            state is AuthShellUiState.Mfa)) {
+        ProtectUnlockSecretAutofill()
+    }
     when (state) {
         AuthShellUiState.Loading -> LoadingScreen()
         is AuthShellUiState.Unconfigured -> AuthMessageScreen(
@@ -65,17 +91,60 @@ fun AuthShellScreen(
         )
         is AuthShellUiState.Login -> LoginScreen(state.message, onSignIn)
         is AuthShellUiState.Mfa -> MfaScreen(state.message, onSubmitTotp)
-        is AuthShellUiState.PinEnrollment -> PinEnrollmentScreen(state.message, onEnrollPin)
+        is AuthShellUiState.PinEnrollment -> key(state.session) {
+            PinEnrollmentScreen(state.message, onEnrollPin)
+        }
         is AuthShellUiState.Locked -> LockedScreen(
             state = state,
             gateway = biometricGateway,
             onBiometricSuccess = onBiometricSuccess,
             onPinFallbackRequested = onPinFallbackRequested,
             onVerifyPin = onVerifyPin,
+            onResetLocalPin = onResetLocalPin,
         )
+        is AuthShellUiState.NativeUnavailable -> key(state.session) {
+            AuthSurface {
+                Text("Ασφαλής πρόσβαση", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                Text(state.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!state.requiresSignIn) MyFinHubPrimaryAction(
+                    label = "Δοκίμασε ξανά", onClick = onRetryLocalUnlock,
+                    modifier = Modifier.fillMaxWidth(), icon = null,
+                )
+                MyFinHubOutlinedAction(
+                    label = "Σύνδεση ξανά", onClick = onLogout, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         is AuthShellUiState.Ready -> readyContent()
     }
 }
+
+@Composable
+private fun ProtectUnlockSecretAutofill() {
+    val view = LocalView.current
+    // Compose owns the importance of its inner AndroidComposeView and can
+    // report YES even when we set NO on it. Exclude its stable hosting
+    // ViewGroup instead, which also excludes the virtual text descendants.
+    val host = view.parent as? View ?: view
+    DisposableEffect(host) {
+        val previous = host.importantForAutofill
+        val manager = runCatching { host.context.getSystemService(AutofillManager::class.java) }.getOrNull()
+        runCatching { manager?.cancel() }
+        host.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        onDispose {
+            runCatching { manager?.cancel() }
+            host.importantForAutofill = previous
+        }
+    }
+}
+
+internal fun strongBiometricEnrollmentIntent(): Intent =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Intent(Settings.ACTION_BIOMETRIC_ENROLL).putExtra(
+            Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
+            BiometricManager.Authenticators.BIOMETRIC_STRONG,
+        )
+    } else Intent(Settings.ACTION_SECURITY_SETTINGS)
 
 @Composable
 private fun LoadingScreen() {
@@ -104,10 +173,6 @@ private fun LoginScreen(
 
     AuthSurface {
         Text("Σύνδεση στο MyFinHub", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-        Text(
-            "Συνδέσου με το email και τον κωδικό του λογαριασμού σου.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         MyFinHubOutlinedField(
             value = email,
             onValueChange = { email = it },
@@ -217,35 +282,97 @@ private fun LockedScreen(
     onBiometricSuccess: () -> Unit,
     onPinFallbackRequested: () -> Unit,
     onVerifyPin: (CharArray) -> Unit,
+    onResetLocalPin: () -> Unit,
 ) {
     val activity = LocalActivity.current as? FragmentActivity
-    val capability = activity?.let(gateway::capability) ?: BiometricCapability.UNAVAILABLE
-    var promptAttempted by remember(state.session.userId) { mutableStateOf(false) }
+    var capabilityRefresh by remember(activity) { mutableStateOf(0) }
+    val capability = remember(activity, gateway, capabilityRefresh) {
+        activity?.let(gateway::capability) ?: BiometricCapability.UNAVAILABLE
+    }
+    var biometricSettingsError by remember { mutableStateOf(false) }
+    val settingsLauncher = if (!LocalInspectionMode.current) {
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { capabilityRefresh++ }
+    } else null
+    val lifecycle = if (activity != null) LocalLifecycleOwner.current.lifecycle else null
+    var foreground by remember(lifecycle) {
+        mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
+    }
+    val promptGate = remember(state.session, state.challengeId, activity, gateway) { LocalUnlockAttemptGate() }
+    var promptAttempted by remember(promptGate) { mutableStateOf(false) }
+    var promptBusy by remember(promptGate) { mutableStateOf(false) }
+    var biometricMessage by remember(promptGate) { mutableStateOf<String?>(null) }
+    var pin by remember(state.session, state.challengeId) { mutableStateOf("") }
+
+    fun cancelPrompt() {
+        if (promptGate.invalidate()) gateway.cancelAuthentication()
+        promptBusy = false
+    }
+
+    DisposableEffect(lifecycle, promptGate) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> { foreground = true; capabilityRefresh++ }
+                Lifecycle.Event.ON_STOP -> {
+                    foreground = false
+                    pin = ""
+                    biometricMessage = null
+                    cancelPrompt()
+                }
+                else -> Unit
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            cancelPrompt()
+        }
+    }
+
+    fun handleBiometricFailure() {
+        biometricMessage = "Δεν ολοκληρώθηκαν τα βιομετρικά. Δοκίμασε ξανά ή χρησιμοποίησε το PIN."
+        onPinFallbackRequested()
+    }
 
     fun showBiometricPrompt() {
         val host = activity ?: return
+        if (!foreground || lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != true ||
+            state.pinVerificationBusy) return
         if (capability != BiometricCapability.AVAILABLE) {
             onPinFallbackRequested()
             return
         }
-        gateway.authenticate(host) { result ->
-            when (result) {
-                BiometricResult.Success -> onBiometricSuccess()
-                BiometricResult.PinFallbackRequested -> onPinFallbackRequested()
-                BiometricResult.Cancelled -> Unit
-                is BiometricResult.Error -> Unit
+        val attempt = promptGate.begin() ?: return
+        promptAttempted = true
+        promptBusy = true
+        biometricMessage = null
+        pin = ""
+        try {
+            gateway.authenticate(host) { result ->
+                if (!promptGate.finish(attempt)) return@authenticate
+                promptBusy = false
+                if (!foreground || lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != true) return@authenticate
+                when (result) {
+                    BiometricResult.Success -> onBiometricSuccess()
+                    BiometricResult.PinFallbackRequested -> onPinFallbackRequested()
+                    BiometricResult.Cancelled -> Unit
+                    is BiometricResult.Error -> handleBiometricFailure()
+                }
+            }
+        } catch (_: Exception) {
+            if (promptGate.finish(attempt)) {
+                promptBusy = false
+                if (foreground) handleBiometricFailure()
             }
         }
     }
 
-    LaunchedEffect(state.session.userId, capability, state.showPin) {
-        if (!promptAttempted && capability == BiometricCapability.AVAILABLE && !state.showPin) {
-            promptAttempted = true
+    LaunchedEffect(promptGate, foreground, capability, state.showPin, state.pinVerificationBusy) {
+        if (!promptAttempted && foreground && capability == BiometricCapability.AVAILABLE &&
+            !state.showPin && !state.pinVerificationBusy) {
             showBiometricPrompt()
         }
     }
 
-    var pin by remember { mutableStateOf("") }
     var retryRemainingMillis by remember(state.pinStatus.retryAfterMillis) {
         mutableStateOf(state.pinStatus.retryAfterMillis)
     }
@@ -268,11 +395,30 @@ private fun LockedScreen(
                 label = "Ξεκλείδωμα με βιομετρικά",
                 onClick = ::showBiometricPrompt,
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !state.pinVerificationBusy,
+                busy = promptBusy,
                 icon = null,
             )
         }
+        if (capability == BiometricCapability.NOT_ENROLLED && settingsLauncher != null) {
+            MyFinHubOutlinedAction(
+                label = "Ρύθμιση βιομετρικών συσκευής",
+                onClick = {
+                    biometricSettingsError = false
+                    try { settingsLauncher.launch(strongBiometricEnrollmentIntent()) }
+                    catch (_: Exception) {
+                        try { settingsLauncher.launch(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+                        catch (_: Exception) { biometricSettingsError = true }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().testTag("local_biometric_settings"),
+            )
+            if (biometricSettingsError) ErrorMessage("Άνοιξε τις ρυθμίσεις ασφαλείας της συσκευής.")
+        }
+        biometricMessage?.let { ErrorMessage(it) }
         if (capability != BiometricCapability.AVAILABLE || state.showPin) {
-            PinField("PIN εφαρμογής", pin, ImeAction.Done) { pin = it }
+            PinField("PIN εφαρμογής", pin, ImeAction.Done,
+                enabled = !state.pinVerificationBusy && !promptBusy) { pin = it }
             state.message?.let { ErrorMessage(it) }
             if (!pinAllowedNow) {
                 Text(
@@ -288,14 +434,22 @@ private fun LockedScreen(
                     onVerifyPin(chars)
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = pin.length >= 4 && pinAllowedNow,
+                enabled = pin.length >= 4 && pinAllowedNow && !promptBusy,
+                busy = state.pinVerificationBusy,
                 icon = null,
             )
+            if (state.message != null || !pinAllowedNow) {
+                MyFinHubOutlinedAction(
+                    label = "Ξέχασα το PIN", onClick = onResetLocalPin,
+                    modifier = Modifier.fillMaxWidth(), enabled = !state.pinVerificationBusy && !promptBusy,
+                )
+            }
         } else {
             MyFinHubOutlinedAction(
                 label = "Χρήση PIN",
-                onClick = onPinFallbackRequested,
+                onClick = { cancelPrompt(); onPinFallbackRequested() },
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !state.pinVerificationBusy,
             )
         }
     }
@@ -306,10 +460,12 @@ private fun PinField(
     label: String,
     value: String,
     imeAction: ImeAction,
+    enabled: Boolean = true,
     onValueChange: (String) -> Unit,
 ) {
     MyFinHubOutlinedField(
         value = value,
+        enabled = enabled,
         onValueChange = { next -> onValueChange(next.filter(Char::isDigit).take(12)) },
         label = label,
         keyboardOptions = KeyboardOptions(

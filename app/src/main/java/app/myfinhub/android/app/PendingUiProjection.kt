@@ -1,5 +1,7 @@
 package app.myfinhub.android.app
 
+import app.myfinhub.android.feature.money.canonicalCardDisplayLastFour
+
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.PendingCanonicalMutationIntent
 import app.myfinhub.android.core.data.PendingMutationKind
@@ -12,17 +14,22 @@ import java.time.LocalDate
  *
  * The canonical document remains the accounting source of truth. This layer only restores
  * destructive tombstones that the optimistic mutation necessarily removes and annotates
- * canonical write targets until a fresh server document confirms them.
+ * canonical write targets until a fresh server document confirms them. With a blocked replay, only
+ * the applied causal prefix can annotate the accounting projection. The full queue
+ * remains available to the caller for conflict notices, counts and backup safety.
  */
 internal fun projectPendingUi(
     projection: CanonicalProductProjection,
     serverDocument: CanonicalFinanceDocument?,
     pending: List<PendingCanonicalMutationIntent>,
     today: LocalDate,
+    appliedPendingCount: Int = pending.size,
 ): CanonicalProductProjection {
+    require(appliedPendingCount in 0..pending.size)
+    val applied = pending.take(appliedPendingCount)
     val retainedPlanMessage = projection.planState.message
         ?.takeUnless { it.startsWith("Αλλαγή budget ·") }
-    if (pending.isEmpty()) {
+    if (applied.isEmpty()) {
         return if (retainedPlanMessage == projection.planState.message) {
             projection
         } else {
@@ -30,29 +37,28 @@ internal fun projectPendingUi(
         }
     }
 
-    val pendingByTransactionId = pending.mapNotNull { intent ->
-        intent.affectedTransactionId
-            ?.takeIf(String::isNotBlank)
-            ?.let { transactionId -> transactionId to intent }
+    val pendingByTransactionId = applied.flatMap { intent ->
+        intent.affectedTransactionIds.filter(String::isNotBlank).map { it to intent }
     }.toMap()
     val markedActivity = projection.activityState.items.map { item ->
         pendingByTransactionId[item.id]?.let { intent ->
             item.copy(
                 pendingSync = true,
-                pendingLabel = intent.activityPendingLabel(),
+                pendingLabel = if (intent.kind == PendingMutationKind.DELETE_ACTIVITY && item.id !in intent.deletedTransactionIds)
+                    "Εκκρεμεί αλλαγή προμήθειας" else intent.activityPendingLabel(),
             )
         } ?: item
     }
     val tombstones = serverDocument
-        ?.let { pendingDeletionTombstones(it, pending, today) }
+        ?.let { pendingDeletionTombstones(it, applied, today) }
         .orEmpty()
     val visibleIds = markedActivity.map(ActivityItem::id).toSet()
     val activityItems = tombstones.asReversed().filterNot { it.id in visibleIds } + markedActivity
 
     val cardMessage = serverDocument?.let {
-        pendingCardChangeMessage(it, projection.moneyState.cards, pending, today)
+        pendingCardChangeMessage(it, projection.moneyState.cards, applied, today)
     }
-    val budgetMessage = pending.lastOrNull { it.kind == PendingMutationKind.UPSERT_OVERALL_BUDGET }
+    val budgetMessage = applied.lastOrNull { it.kind == PendingMutationKind.UPSERT_OVERALL_BUDGET }
         ?.let { intent -> "Αλλαγή budget · ${intent.syncState.pendingStatusLabel()}" }
 
     return projection.copy(
@@ -76,15 +82,14 @@ private fun pendingDeletionTombstones(
 
     for (intent in pending) {
         if (intent.kind == PendingMutationKind.DELETE_ACTIVITY) {
-            val transactionId = intent.affectedTransactionId.orEmpty()
-            val source = runCatching {
+            val transactionIds = intent.deletedTransactionIds
+            val sources = runCatching {
                 projectCanonicalProduct(replayDocument, today)
-                    .activityState.items
-                    .firstOrNull { it.id == transactionId }
-            }.getOrNull()
-            if (source != null) {
+                    .activityState.items.filter { it.id in transactionIds }.distinctBy(ActivityItem::id)
+            }.getOrDefault(emptyList())
+            for (source in sources) {
                 val deletionStatus = intent.activityPendingLabel() ?: "Εκκρεμεί διαγραφή"
-                tombstones.removeAll { it.id == transactionId }
+                tombstones.removeAll { it.id == source.id }
                 tombstones += source.copy(
                     subtitle = listOf(deletionStatus, source.subtitle)
                         .filter(String::isNotBlank)
@@ -134,7 +139,7 @@ private fun pendingCardChangeMessage(
                     projectCanonicalProduct(next, today).moneyState.cards.firstOrNull { it.id == cardId }
                 }.getOrNull()
                 if (card != null) {
-                    val last4 = card.last4.takeIf(String::isNotBlank)?.let { " ••••$it" }.orEmpty()
+                    val last4 = canonicalCardDisplayLastFour(card.last4)?.let { " ••••$it" }.orEmpty()
                     linesByCardId[cardId] = "${card.nickname}$last4 · Εκκρεμεί προσθήκη · ${intent.syncState.pendingStatusLabel()}"
                 }
             }
@@ -144,8 +149,18 @@ private fun pendingCardChangeMessage(
                     projectCanonicalProduct(before, today).moneyState.cards.firstOrNull { it.id == cardId }
                 }.getOrNull()
                 if (card != null) {
-                    val last4 = card.last4.takeIf(String::isNotBlank)?.let { " ••••$it" }.orEmpty()
-                    linesByCardId[cardId] = "${card.nickname}$last4 · Εκκρεμεί διαγραφή · ${intent.syncState.pendingStatusLabel()}"
+                    val last4 = canonicalCardDisplayLastFour(card.last4)?.let { " ••••$it" }.orEmpty()
+                    linesByCardId[cardId] = "${card.nickname}$last4 · Εκκρεμεί αρχειοθέτηση · ${intent.syncState.pendingStatusLabel()}"
+                }
+            }
+            PendingMutationKind.RESTORE_CARD -> {
+                val cardId = intent.affectedCardId.orEmpty()
+                val card = runCatching {
+                    projectCanonicalProduct(next, today).moneyState.cards.firstOrNull { it.id == cardId }
+                }.getOrNull()
+                if (card != null) {
+                    val last4 = canonicalCardDisplayLastFour(card.last4)?.let { " ••••$it" }.orEmpty()
+                    linesByCardId[cardId] = "${card.nickname}$last4 · Εκκρεμεί επαναφορά · ${intent.syncState.pendingStatusLabel()}"
                 }
             }
             else -> Unit

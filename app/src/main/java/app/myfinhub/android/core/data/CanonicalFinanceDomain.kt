@@ -2,6 +2,7 @@ package app.myfinhub.android.core.data
 
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +18,12 @@ data class CanonicalAccount(
     val shortName: String?,
     val kind: String,
     val excludeFromAvailable: Boolean,
+    val providerId: String? = null,
+    val provider: String? = null,
+    val bankAccountCategory: String? = null,
+    val cashRole: String? = null,
+    val cashType: String? = null,
+    val showInQuickChoices: Boolean = true,
 )
 
 data class CanonicalLegacyTransaction(
@@ -61,6 +68,9 @@ data class CanonicalEvent(
     val savingAmount: Double,
     val receivableDelta: Double,
     val creditDelta: Double,
+    /** Web treats missing/null savingAmount differently from an explicit numeric zero. */
+    val savingAmountWasProvided: Boolean = false,
+    val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
 )
 
 data class CanonicalScheduledItem(
@@ -74,6 +84,8 @@ data class CanonicalScheduledItem(
     val fromAccountId: String?,
     val toAccountId: String?,
     val status: String,
+    val createdAt: String = "",
+    val updatedAt: String = "",
 )
 
 data class CanonicalCard(
@@ -85,6 +97,23 @@ data class CanonicalCard(
     val creditLimit: Double?,
     val active: Boolean,
     val vaultRef: String?,
+    val bankId: String = "",
+    val designId: String? = null,
+    val formFactor: String? = null,
+    val holderName: String? = null,
+    val statementClosingDay: Int? = null,
+    val statementDueDay: Int? = null,
+    val statementBoundaryRule: String? = null,
+    val archivedAt: String? = null,
+    val createdAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+data class CanonicalDeletedCardReference(
+    val id: String,
+    val createdAt: String,
+    val deletedAt: String,
+    val kind: String = "credit",
 )
 
 data class CanonicalMonthlyFlow(
@@ -92,9 +121,9 @@ data class CanonicalMonthlyFlow(
     val expense: Double,
     val saving: Double,
     val refunds: Double,
-) {
-    val net: Double get() = income - expense
-}
+    // Web monthlyFlow computes net from the raw expense before visual zero-clamping.
+    val net: Double = income - expense,
+)
 
 data class CanonicalBudget(
     val id: String?,
@@ -103,46 +132,78 @@ data class CanonicalBudget(
     val alertThreshold: Int?,
 )
 
-private data class FlowImpact(
+internal data class FlowImpact(
     val income: Double = 0.0,
     val expense: Double = 0.0,
     val saving: Double = 0.0,
     val refund: Double = 0.0,
 )
 
+/** Same account identity/override/custom merge as web allAccounts. */
 fun CanonicalFinanceDocument.canonicalAccounts(): List<CanonicalAccount> {
     val settings = state.obj("settings")
-    val renamed = settings.obj("accountNames")
+    val overrides = settings.obj("accountOverrides")
+    val names = settings.obj("accountNames")
     val excluded = settings.array("excludedFromAvailable")
-        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-        .toSet()
-    return seed.array("accounts").mapNotNull accounts@{ element ->
-        val raw = element as? JsonObject ?: return@accounts null
-        val id = raw.string("id") ?: return@accounts null
+        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
+    val seeded = seed.array("accounts").mapNotNull { it as? JsonObject }
+    val seededIds = seeded.mapNotNull { it.string("id") }.toSet()
+    val custom = settings.array("customAccounts").mapNotNull { it as? JsonObject }
+        .filter { it.string("id") !in seededIds }
+    return (seeded + custom).mapNotNull { raw ->
+        val id = raw.string("id")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+        val merged = JsonObject(raw + overrides.obj(id).filterKeys { it != "id" })
         CanonicalAccount(
             id = id,
-            name = renamed.string(id) ?: raw.string("name") ?: id,
-            shortName = raw.string("short"),
-            kind = raw.string("kind").orEmpty(),
-            excludeFromAvailable = raw.bool("excludeFromAvailable") == true || id in excluded,
+            name = merged.string("name") ?: names.string(id) ?: id,
+            shortName = merged.string("short"),
+            kind = merged.string("kind").orEmpty(),
+            excludeFromAvailable = merged.bool("excludeFromAvailable") == true || id in excluded,
+            providerId = merged.string("providerId"),
+            provider = merged.string("provider"),
+            bankAccountCategory = merged.string("bankAccountCategory"),
+            cashRole = merged.string("cashRole"),
+            cashType = merged.string("cashType"),
+            showInQuickChoices = merged.bool("showInQuickChoices") != false,
         )
     }
 }
 
+fun CanonicalAccount.isSavingsAccount(): Boolean =
+    kind == "savings" || (kind == "bank" && bankAccountCategory == "savings")
+
+fun CanonicalAccount.isSavingContributionSource(): Boolean =
+    kind == "bank" && (bankAccountCategory == null ||
+        bankAccountCategory == "current" || bankAccountCategory == "payroll")
+
 /** Mirrors web effectiveLegacyTransactions: seed minus deleted, then overrides, then custom. */
 fun CanonicalFinanceDocument.effectiveLegacyTransactions(): List<CanonicalLegacyTransaction> {
-    val seedTransactions = seed.array("transactions").mapNotNull { it as? JsonObject }
-        .associateBy { it.string("id").orEmpty() }
-        .filterKeys(String::isNotBlank)
     val deleted = deletedTransactionIds()
     val overrides = state.obj("overrides")
-    val base = seedTransactions.values.mapNotNull effective@{ raw ->
-        val id = raw.string("id") ?: return@effective null
-        if (id in deleted) return@effective null
-        (overrides[id] as? JsonObject ?: raw).toLegacyTransaction()
-    }
+    // Web effectiveLegacyTransactions filters/maps every seed row before sorting.
+    // Collapsing these to a Map by ID discards historical duplicate source rows
+    // and understates net monthly flow and categorized spending.
+    val base = seed.array("transactions").mapNotNull { it as? JsonObject }
+        .mapNotNull effective@{ raw ->
+            val id = raw.string("id") ?: return@effective null
+            if (id in deleted) return@effective null
+            (overrides[id] as? JsonObject ?: raw).toLegacyTransaction()
+        }
     val custom = state.array("customTransactions").mapNotNull { (it as? JsonObject)?.toLegacyTransaction() }
     return (base + custom).sortedBy(CanonicalLegacyTransaction::date)
+}
+
+/** A financial legacy edit must name exactly one effective historical row, never an event. */
+internal fun CanonicalFinanceDocument.uniqueEditableLegacyTransaction(id: String): JsonObject? {
+    if (id.isBlank() || state.array("events").filterIsInstance<JsonObject>().any { it.string("id") == id }) {
+        return null
+    }
+    val overrides = state.obj("overrides")
+    val base = if (id in deletedTransactionIds()) emptyList() else seed.array("transactions")
+        .filterIsInstance<JsonObject>().filter { it.string("id") == id }
+        .map { overrides[id] as? JsonObject ?: it }
+    val custom = state.array("customTransactions").filterIsInstance<JsonObject>().filter { it.string("id") == id }
+    return (base + custom).singleOrNull()?.takeIf { it.string("id") == id }
 }
 
 fun CanonicalFinanceDocument.canonicalEvents(): List<CanonicalEvent> =
@@ -170,8 +231,16 @@ fun CanonicalFinanceDocument.canonicalEvents(): List<CanonicalEvent> =
             },
             parts = event.array("parts").mapNotNull parts@{ rawPart -> rawPart.toSplitPart() },
             savingAmount = event.number("savingAmount") ?: 0.0,
+            savingAmountWasProvided = event.number("savingAmount") != null,
             receivableDelta = event.number("receivableDelta") ?: 0.0,
             creditDelta = event.number("creditDelta") ?: 0.0,
+            funding = if (event.string("kind") == "expense") event.array("funding").mapNotNull { raw ->
+                val row = raw as? JsonObject ?: return@mapNotNull null
+                val kind = row.string("kind")?.takeIf { it == "account" || it == "credit" } ?: return@mapNotNull null
+                val id = row.string("sourceId")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val amount = row.number("amount")?.takeIf { it.isFinite() && it > 0.0 } ?: return@mapNotNull null
+                CanonicalPurchaseFundingDraft(kind, id, amount)
+            }.takeIf { it.size >= 2 && it.size == event.array("funding").size }.orEmpty() else emptyList(),
         )
     }
 
@@ -189,8 +258,21 @@ fun CanonicalFinanceDocument.canonicalScheduled(): List<CanonicalScheduledItem> 
             fromAccountId = item.string("fromAccountId"),
             toAccountId = item.string("toAccountId"),
             status = item.string("status").orEmpty(),
+            createdAt = item.string("createdAt").orEmpty(),
+            updatedAt = item.string("updatedAt").orEmpty(),
         )
     }
+
+/** Web scheduled.ts: pending by dueDate/createdAt, closed history by latest update. */
+fun CanonicalFinanceDocument.canonicalScheduledManagementOrder(): List<CanonicalScheduledItem> {
+    val all = canonicalScheduled()
+    val pending = all.filter { it.status == "pending" }
+        .sortedWith(compareBy<CanonicalScheduledItem> { it.dueDate }.thenBy { it.createdAt })
+    val history = all.filter { it.status != "pending" }
+        .sortedWith(compareByDescending<CanonicalScheduledItem> { it.updatedAt }
+            .thenBy { it.dueDate }.thenBy { it.createdAt })
+    return pending + history
+}
 
 fun CanonicalFinanceDocument.canonicalCards(): List<CanonicalCard> =
     state.array("cards").mapNotNull cards@{ element ->
@@ -202,10 +284,35 @@ fun CanonicalFinanceDocument.canonicalCards(): List<CanonicalCard> =
             network = card.string("network").orEmpty(),
             last4 = card.string("last4"),
             creditLimit = card.number("creditLimit"),
-            active = card.bool("active") ?: false,
+            // Web cards: only explicit false archives; missing or null is active.
+            active = card.bool("active") != false,
             vaultRef = card.string("vaultRef"),
+            bankId = card.string("bankId").orEmpty(),
+            designId = card.string("designId"),
+            formFactor = card.string("formFactor"),
+            holderName = card.string("holderName"),
+            statementClosingDay = card.number("statementClosingDay")?.takeIf { it.isFinite() && it % 1.0 == 0.0 }?.toInt(),
+            statementDueDay = card.number("statementDueDay")?.takeIf { it.isFinite() && it % 1.0 == 0.0 }?.toInt(),
+            statementBoundaryRule = card.string("statementBoundaryRule"),
+            archivedAt = card.string("archivedAt"),
+            createdAt = card.string("createdAt"),
+            updatedAt = card.string("updatedAt"),
         )
     }
+
+/** Preserve card identity tombstones: Web uses these to attribute pre-cardId legacy debt. */
+fun CanonicalFinanceDocument.deletedCreditCardReferences(): List<CanonicalDeletedCardReference> =
+    state.array("deletedCards").mapNotNull { it as? JsonObject }
+        .filter { it.string("kind") == "credit" }
+        .mapNotNull { raw ->
+            val id = raw.string("id")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            CanonicalDeletedCardReference(
+                id = id,
+                createdAt = raw.string("createdAt").orEmpty(),
+                deletedAt = raw.string("deletedAt").orEmpty(),
+            )
+        }
+        .sortedWith(compareBy<CanonicalDeletedCardReference> { it.createdAt }.thenBy { it.id })
 
 /** Mirrors web accountBalances: latest snapshot + mutable legacy deltas + event legs. */
 fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> {
@@ -215,7 +322,8 @@ fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> 
     val balances = snapshot?.obj("balances")?.mapValues { (_, value) ->
         (value as? JsonPrimitive)?.doubleOrNull ?: 0.0
     }?.toMutableMap() ?: canonicalAccounts().associate { it.id to 0.0 }.toMutableMap()
-    balances.putIfAbsent(CREDIT_ACCOUNT_ID, 0.0)
+    // Web baseSnapshot always resets the synthetic credit liability account.
+    balances[CREDIT_ACCOUNT_ID] = 0.0
 
     val seedTransactions = seed.array("transactions").mapNotNull { it as? JsonObject }
         .associateBy { it.string("id").orEmpty() }
@@ -237,6 +345,8 @@ fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> 
 
     deletedTransactionIds().forEach { id -> seedTransactions[id]?.let { applyLegacy(it, -1.0) } }
     state.obj("overrides").forEach { (id, value) ->
+        // Web legacyDeltaAgainstSeed: deletion wins over any stale override.
+        if (id in deletedTransactionIds()) return@forEach
         seedTransactions[id]?.let { applyLegacy(it, -1.0) }
         (value as? JsonObject)?.let { applyLegacy(it, 1.0) }
     }
@@ -253,9 +363,10 @@ fun CanonicalFinanceDocument.availableMoney(asOf: String): Double {
         .sumOf { balances[it.id] ?: 0.0 }
 }
 
-fun CanonicalFinanceDocument.monthlyFlow(month: String): CanonicalMonthlyFlow {
+fun CanonicalFinanceDocument.monthlyFlow(month: String, asOf: String? = null): CanonicalMonthlyFlow {
     val start = "$month-01"
-    val end = "$month-31"
+    // Web limits only the current requested month; other months stay complete.
+    val end = if (asOf != null && month == asOf.take(7)) asOf else "$month-31"
     var aggregate = FlowImpact()
     effectiveLegacyTransactions().filter { it.date in start..end }.forEach { tx ->
         aggregate += legacyFlowImpact(tx)
@@ -268,15 +379,17 @@ fun CanonicalFinanceDocument.monthlyFlow(month: String): CanonicalMonthlyFlow {
         expense = max(0.0, aggregate.expense),
         saving = aggregate.saving,
         refunds = aggregate.refund,
+        net = aggregate.income - aggregate.expense,
     )
 }
 
-fun CanonicalFinanceDocument.categoryTotals(month: String): Map<String, Double> {
+fun CanonicalFinanceDocument.categoryTotals(month: String, asOf: String? = null): Map<String, Double> {
     val start = "$month-01"
-    val end = "$month-31"
+    val end = if (asOf != null && month == asOf.take(7)) asOf else "$month-31"
     val totals = linkedMapOf<String, Double>()
     fun add(category: String?, amount: Double) {
-        val key = category?.takeIf(String::isNotBlank) ?: "Άλλο"
+        // Web uses (category || "Άλλο"), so whitespace remains a historical key.
+        val key = category?.takeIf(String::isNotEmpty) ?: "Άλλο"
         totals[key] = (totals[key] ?: 0.0) + amount
     }
 
@@ -296,7 +409,10 @@ fun CanonicalFinanceDocument.categoryTotals(month: String): Map<String, Double> 
             }
         } else {
             val impact = legacyFlowImpact(tx)
-            if (impact.expense != 0.0) add(decision?.string("category") ?: tx.category, impact.expense)
+            if (impact.expense != 0.0) add(
+                decision?.string("category")?.takeIf(String::isNotEmpty) ?: tx.category,
+                impact.expense,
+            )
         }
     }
     canonicalEvents().filter { it.date in start..end }.forEach { event ->
@@ -307,7 +423,10 @@ fun CanonicalFinanceDocument.categoryTotals(month: String): Map<String, Double> 
             if (impact.expense != 0.0) add(event.category, impact.expense)
         }
     }
-    return totals.mapValues { (_, amount) -> max(0.0, amount) }.filterValues { it > 0.005 }
+    // Web categoryTotals ranks positive category totals in descending value order.
+    return totals.mapValues { (_, amount) -> max(0.0, amount) }
+        .filterValues { it > 0.005 }
+        .toList().sortedByDescending { it.second }.toMap()
 }
 
 fun CanonicalFinanceDocument.overallBudget(month: String): CanonicalBudget? {
@@ -319,7 +438,10 @@ fun CanonicalFinanceDocument.overallBudget(month: String): CanonicalBudget? {
             id = specific.string("id"),
             month = month,
             amount = specific.number("amount") ?: return null,
-            alertThreshold = specific.number("alertThreshold")?.toInt(),
+            alertThreshold = specific.number("alertThreshold")?.let { raw ->
+                val percent = if (raw <= 1.0) raw * 100.0 else raw
+                percent.roundToInt().coerceIn(50, 99)
+            },
         )
     }
     val settingsAmount = state.obj("settings").number("monthlyBudget") ?: return null
@@ -327,36 +449,22 @@ fun CanonicalFinanceDocument.overallBudget(month: String): CanonicalBudget? {
 }
 
 /** Sum of web-equivalent outstanding values across effective seed/custom loans. */
-fun CanonicalFinanceDocument.loanOutstanding(): Double {
-    val loans = seed.array("loans").mapNotNull { it as? JsonObject }
-        .associateBy { it.string("id").orEmpty() }
-        .filterKeys(String::isNotBlank)
-        .toMutableMap()
-    state.obj("loanOverrides").forEach { (id, value) -> (value as? JsonObject)?.let { loans[id] = it } }
-    state.array("customLoans").mapNotNull { it as? JsonObject }.forEach { loan ->
-        loan.string("id")?.let { loans[it] = loan }
-    }
-    val extraCounts = state.obj("loanExtra")
-    val events = canonicalEvents()
-    return loans.values.sumOf { loan ->
-        val id = loan.string("id").orEmpty()
-        val total = loan.number("total") ?: 0.0
-        val installment = loan.number("installment") ?: 0.0
-        val installments = loan.number("installments") ?: 0.0
-        val baselinePaidCount = loan.number("paidCount") ?: 0.0
-        val legacyExtraCount = extraCounts.number(id) ?: 0.0
-        val baselineAmount = min(installments, baselinePaidCount + legacyExtraCount) * installment
-        val linkedAmount = events.filter { event ->
-            event.loanId == id && (!loan.isSelfLoan() || event.isSelfLoanReturn())
-        }.sumOf { max(0.0, it.amount) }
-        max(0.0, total - baselineAmount - linkedAmount - (loan.number("forgivenAmount") ?: 0.0))
-    }
-}
+fun CanonicalFinanceDocument.loanOutstanding(asOf: String? = null): Double =
+    canonicalLoanBalanceRows(asOf).sumOf { it.remaining }
 
-/** Mirrors web net-worth receivables: legacy seed outstanding + canonical event deltas. */
-fun CanonicalFinanceDocument.receivableOutstanding(): Double {
-    val legacy = seed.array("lending").mapNotNull { it as? JsonObject }.sumOf { it.number("outstanding") ?: 0.0 }
-    return max(0.0, legacy + canonicalEvents().sumOf { it.receivableDelta })
+/** Canonical net-worth receivables include unattributed deltas; as-of dates exclude future finance events. */
+fun CanonicalFinanceDocument.receivableOutstanding(asOf: String? = null): Double {
+    val legacy = seed.array("lending").mapNotNull { it as? JsonObject }
+        .sumOf { canonicalLegacyLendingSnapshot(it, asOf).outstanding }
+    val eventDelta = state.array("events").mapNotNull { it as? JsonObject }.filter {
+        // Web domain.ts eventReceivables: undefined/null dates do not satisfy
+        // event.date <= asOf. All-time projection still includes historic rows.
+        asOf == null || it.string("date")?.let { date -> date <= asOf } == true
+    }.sumOf { it.number("receivableDelta") ?: 0.0 }
+    // Web domain.ts netWorth adds legacyOutstandingReceivables and dated
+    // eventReceivables as signed sums. Over-repaid/imported legacy histories may
+    // be negative; clamping here silently inflates the reported net position.
+    return legacy + eventDelta
 }
 
 fun CanonicalFinanceDocument.cardOutstanding(cardId: String, asOf: String): Double = max(
@@ -366,7 +474,7 @@ fun CanonicalFinanceDocument.cardOutstanding(cardId: String, asOf: String): Doub
 
 fun CanonicalFinanceDocument.settingsObject(): JsonObject = state.obj("settings")
 
-private fun CanonicalFinanceDocument.legacyFlowImpact(tx: CanonicalLegacyTransaction): FlowImpact {
+internal fun CanonicalFinanceDocument.legacyFlowImpact(tx: CanonicalLegacyTransaction): FlowImpact {
     val decision = reviewDecision(tx.id)
     if (decision?.string("status") == "confirmed") {
         when (decision.string("semanticKind")) {
@@ -392,11 +500,11 @@ private fun CanonicalFinanceDocument.legacyFlowImpact(tx: CanonicalLegacyTransac
     }
 }
 
-private fun eventFlowImpact(event: CanonicalEvent): FlowImpact = when (event.kind) {
+internal fun eventFlowImpact(event: CanonicalEvent): FlowImpact = when (event.kind) {
     "income" -> FlowImpact(income = event.amount)
     "expense", "card_purchase" -> FlowImpact(expense = event.amount)
     "split" -> FlowImpact(expense = event.parts.sumOf { it.amount })
-    "saving_cash_offset" -> FlowImpact(saving = if (event.savingAmount != 0.0) event.savingAmount else event.amount)
+    "saving_cash_offset" -> FlowImpact(saving = if (event.savingAmountWasProvided) event.savingAmount else event.amount)
     "refund" -> FlowImpact(expense = -event.amount, refund = event.amount)
     else -> FlowImpact()
 }
@@ -413,7 +521,9 @@ private fun CanonicalFinanceDocument.deletedTransactionIds(): Set<String> = when
 private fun JsonElement.toSplitPart(): CanonicalSplitPart? {
     val part = this as? JsonObject ?: return null
     return CanonicalSplitPart(
-        id = part.string("id") ?: return null,
+        // Historical reviewed split parts may lack an id; Web still counts them.
+        // Write-time canonical split validation remains strict.
+        id = part.string("id").orEmpty(),
         label = part.string("label").orEmpty(),
         category = part.string("category") ?: "Άλλο",
         subcategory = part.string("subcategory"),
@@ -435,16 +545,10 @@ private fun JsonObject.toLegacyTransaction(): CanonicalLegacyTransaction? = Cano
     subcategory = string("subcategory"),
 )
 
-private fun JsonObject.isSelfLoan(): Boolean {
-    if (string("kind") == "self-loan" || string("source") == "self-loan") return true
-    val text = "${string("name").orEmpty()} ${string("provider").orEmpty()}"
-    return Regex("\\bHELP\\b|ΒΟΗΘΕΙΑ", RegexOption.IGNORE_CASE).containsMatchIn(text)
-}
-
 private fun CanonicalEvent.isSelfLoanReturn(): Boolean =
     kind == "transfer" && Regex("^(?:ΕΠΙΣΤΡΟΦΗ|RETURN)(?:\\s|:|$)", RegexOption.IGNORE_CASE).containsMatchIn(note.trim())
 
-private operator fun FlowImpact.plus(other: FlowImpact): FlowImpact = FlowImpact(
+internal operator fun FlowImpact.plus(other: FlowImpact): FlowImpact = FlowImpact(
     income = income + other.income,
     expense = expense + other.expense,
     saving = saving + other.saving,

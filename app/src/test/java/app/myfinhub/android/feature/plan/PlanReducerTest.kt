@@ -12,7 +12,23 @@ class PlanReducerTest {
 
         val result = reducePlan(state, PlanAction.SaveBudget)
 
-        assertEquals("Το όριο ειδοποίησης πρέπει να είναι από 1 έως 100%.", result.message)
+        assertEquals("Το όριο ειδοποίησης πρέπει να είναι από 50 έως 99%.", result.message)
+    }
+
+    @Test
+    fun monthlyAndCategoryDraftsRejectNonfiniteAndSubcentLimits() {
+        for (bad in listOf("Infinity", "NaN", "900,001", "1e309", "0")) {
+            val summary = reducePlan(PlanUiState(budget = BudgetDraft(bad, "80")), PlanAction.SaveBudget)
+            assertTrue("Overall should reject $bad", summary.message.orEmpty().contains("μηνιαίο όριο"))
+            val categories = reducePlan(
+                PlanUiState(categoryBudgets = listOf(CategoryBudget(
+                    id = "food", name = "Τρόφιμα", monthlyLimitText = bad,
+                    spent = 0.0, alertThresholdText = "80",
+                ))),
+                PlanAction.SaveCategoryBudgets,
+            )
+            assertTrue("Category should reject $bad", categories.categoryBudgetMessage.orEmpty().contains("Τρόφιμα"))
+        }
     }
 
     @Test

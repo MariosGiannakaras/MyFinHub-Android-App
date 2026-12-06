@@ -16,6 +16,9 @@ class DataStoreEncryptedSessionStore(
     private val context: Context,
     private val cipher: SecureValueCipher,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    // The caller can revoke related owner-bound device permissions before a
+    // durable bearer replacement or clear; no credentials are passed to it.
+    private val onCredentialOwnerChange: suspend (String?) -> Unit = {},
 ) : SessionStore {
 
     override suspend fun load(): AuthSession? {
@@ -48,6 +51,7 @@ class DataStoreEncryptedSessionStore(
             plaintext.fill(0)
         }
 
+        onCredentialOwnerChange(session.userId)
         context.authSessionDataStore.edit { preferences ->
             preferences[IV_KEY] = Base64.encodeToString(encrypted.initializationVector, Base64.NO_WRAP)
             preferences[CIPHERTEXT_KEY] = Base64.encodeToString(encrypted.ciphertext, Base64.NO_WRAP)
@@ -55,6 +59,7 @@ class DataStoreEncryptedSessionStore(
     }
 
     override suspend fun clear() {
+        onCredentialOwnerChange(null)
         context.authSessionDataStore.edit { preferences ->
             preferences.remove(IV_KEY)
             preferences.remove(CIPHERTEXT_KEY)

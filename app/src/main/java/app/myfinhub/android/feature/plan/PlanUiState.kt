@@ -1,6 +1,8 @@
 package app.myfinhub.android.feature.plan
 
 import androidx.lifecycle.ViewModel
+import kotlinx.serialization.json.JsonObject
+import app.myfinhub.android.core.data.CanonicalCashFlowForecast
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +29,120 @@ enum class PlannedFlow { OBLIGATION, INCOME, TRANSFER }
 
 enum class PlannedUrgency { OVERDUE, THIS_WEEK, LATER }
 
+data class RecurringManageItem(
+    val id: String,
+    val title: String,
+    val amount: Double,
+    val status: String,
+    val nextDueDateIso: String = "",
+    val category: String = "",
+    val accountId: String = "",
+    val cadenceLabel: String = "",
+    // Preserve Web service branding metadata without inventing/embedding logos.
+    val logoAssetKey: String? = null,
+    val source: String? = null,
+    val endDateIso: String? = null,
+    val paymentCount: Int = 0,
+    val lastPaymentDateIso: String? = null,
+    val typicalPaymentDay: Int? = null,
+    val amountMode: String = "fixed",
+    val estimateMin: Double? = null,
+    val estimateMax: Double? = null,
+    /** Real linked expenses through the as-of date; not planned/estimated money. */
+    val lastActualPaymentDateIso: String? = null,
+    val lastActualPaymentAmount: Double? = null,
+    val actualPaidThisMonth: Double? = null,
+    val actualPaymentsThisMonth: Int = 0,
+    val actualPaymentHistory: List<RecurringActualPaymentRow> = emptyList(),
+    // Web editable cadence fields, distinct from historical typical payment day.
+    val recurrenceUnit: String = "month",
+    val recurrenceInterval: Int = 1,
+    val day: Int? = null,
+    val firstExpectedDateIso: String? = null,
+    val subcategory: String? = null,
+    /** Append-only to preserve older positional screen/demo constructors. */
+    val amountValidationError: String? = null,
+)
+
+/** Web actual payments: no additional persisted finance data. */
+data class RecurringActualPaymentRow(
+    val eventId: String,
+    val dateIso: String,
+    val amount: Double,
+)
+
+data class ScheduledManageItem(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val dueDateIso: String,
+    val amount: Double,
+    val status: String,
+    val accountId: String? = null,
+    val fromAccountId: String? = null,
+    val toAccountId: String? = null,
+)
+
+data class ScheduledAccountOption(val id: String, val label: String)
+
+/** Ambiguous imported account IDs are never offered as payment sources. */
+internal fun selectablePlanPaymentAccounts(
+    options: List<ScheduledAccountOption>,
+): List<ScheduledAccountOption> {
+    val counts = options.groupingBy(ScheduledAccountOption::id).eachCount()
+    return options.filter { it.id.isNotBlank() && counts[it.id] == 1 }
+}
+
+/** A plan only: no money is booked until a separate explicit expense action. */
+data class RecurringCreateRequest(
+    val name: String,
+    val amount: Double,
+    val accountId: String,
+    val category: String,
+    val amountMode: String = "fixed",
+    val estimateMin: Double? = null,
+    val estimateMax: Double? = null,
+    val recurrenceUnit: String = "month",
+    val recurrenceInterval: Int = 1,
+    val day: Int? = null,
+    val firstExpectedDate: String? = null,
+    val endDate: String? = null,
+    /** Append to preserve positional constructors emitted by earlier Android UI code. */
+    val subcategory: String? = null,
+)
+
+/** A confirmed scheduled payment selects the actual money route, not a stale scheduled source. */
+data class ScheduledCompletionRequest(
+    val id: String,
+    val date: String,
+    val amount: Double,
+    val accountId: String? = null,
+    val fromAccountId: String? = null,
+    val toAccountId: String? = null,
+)
+
+internal fun scheduledCompletionAccountIsValid(
+    kind: String,
+    availableIds: Set<String>,
+    accountId: String?,
+    fromAccountId: String?,
+    toAccountId: String?,
+): Boolean = if (kind == "transfer") {
+    fromAccountId in availableIds && toAccountId in availableIds && fromAccountId != toAccountId
+} else {
+    accountId in availableIds
+}
+
+data class ScheduledCreateRequest(
+    val kind: String,
+    val dueDate: String,
+    val amount: Double,
+    val note: String,
+    val accountId: String?,
+    val fromAccountId: String?,
+    val toAccountId: String?,
+)
+
 data class BudgetDraft(
     val monthlyLimitText: String = "",
     val alertThresholdText: String = "80",
@@ -39,6 +155,18 @@ data class CategoryBudget(
     val alertThresholdText: String = "80",
     val spent: Double,
     val enabled: Boolean = true,
+    /** Web budgetProgress: refunds may produce negative raw net, but used is floored at zero. */
+    val rawSpent: Double = spent,
+    val remaining: Double = 0.0,
+    val status: String = "ok",
+    val effectiveLimit: Double? = null,
+    val carried: Double = 0.0,
+    val carryover: Boolean = false,
+    val projectedDue: Double = 0.0,
+    val projectedRemaining: Double = remaining,
+    val projectedStatus: String = status,
+    val category: String? = null,
+    val subcategory: String? = null,
 )
 
 data class PlanningRule(
@@ -46,22 +174,88 @@ data class PlanningRule(
     val title: String,
     val description: String,
     val enabled: Boolean,
+    val warning: String? = null,
+    val historicalMatchCount: Int = 0,
+    val priority: Double = 0.0,
+    val matchDescription: String = "",
+    val matchMerchant: String = "",
+    val matchAccountId: String = "",
+    val matchMode: String = "contains",
+    val actionCategory: String = "",
+    val actionSubcategory: String = "",
+    val actionNote: String = "",
+    val scopes: List<String> = listOf("manual"),
 )
 
+/** Web ForecastPoint includes each day's account balances as well as portfolio. */
+data class ForecastPortfolioPoint(
+    val dateIso: String,
+    val portfolio: Double,
+    val balancesByAccount: Map<String, Double> = emptyMap(),
+)
+data class ForecastAccountBreakdown(
+    val accountId: String, val accountLabel: String,
+    val current: Double, val projected: Double, val minimum: Double,
+    val firstLowDateIso: String?, val firstNegativeDateIso: String?,
+)
+data class ForecastAccountImpact(
+    val accountId: String, val accountLabel: String, val delta: Double,
+)
+data class ForecastKnownMovement(
+    val id: String, val dateIso: String, val label: String,
+    val source: String, val portfolioDelta: Double,
+    /** Preserve each Web ForecastMovement leg, including zero-net transfers. */
+    val accountImpacts: List<ForecastAccountImpact> = emptyList(),
+)
+
+/** Exact read-only Web cashFlowForecast trace, shared across 30/60/90 horizons. */
 data class ForecastWindow(
     val days: Int,
     val label: String,
     val expectedIncome: Double,
     val expectedOutflow: Double,
     val balanceDeltaFromThirtyDays: Double,
+    val projectedPortfolio: Double = 0.0,
+    val minimumPortfolio: Double = 0.0,
+    val accountsWithLowBalance: Int = 0,
+    val accountsWithNegativeBalance: Int = 0,
+    val omittedSourceCount: Int = 0,
+    val omittedWarnings: List<String> = emptyList(),
+    val sourceCounts: Map<String, Int> = emptyMap(),
+    val currentPortfolio: Double = 0.0,
+    val minimumPortfolioDateIso: String = "",
+    val insufficientData: Boolean = false,
+    val portfolioTimeline: List<ForecastPortfolioPoint> = emptyList(),
+    val accountBreakdown: List<ForecastAccountBreakdown> = emptyList(),
+    val knownMovements: List<ForecastKnownMovement> = emptyList(),
 )
 
 /** Production-facing plan state. Synthetic planning data must be supplied explicitly by previews. */
 data class PlanUiState(
     val items: List<PlannedItem> = emptyList(),
+    val recurringManageItems: List<RecurringManageItem> = emptyList(),
+    val scheduledManageItems: List<ScheduledManageItem> = emptyList(),
+    val scheduledAccounts: List<ScheduledAccountOption> = emptyList(),
     val budget: BudgetDraft = BudgetDraft(),
+    val overallBudgetId: String? = null,
     val categoryBudgets: List<CategoryBudget> = emptyList(),
+    val subcategoryBudgets: List<CategoryBudget> = emptyList(),
+    val budgetCategories: List<String> = emptyList(),
+    val ruleSubcategories: Map<String, List<String>> = emptyMap(),
+    val expenseTaxonomy: List<app.myfinhub.android.core.data.CanonicalCategoryTaxonomyRow> = emptyList(),
+    val incomeTaxonomy: List<app.myfinhub.android.core.data.CanonicalCategoryTaxonomyRow> = emptyList(),
+    val categoryIconColors: Map<String, String> = emptyMap(),
+    val categoryIconPack: String = "lucide",
+    /** Selected per-pack semantic keys for the currently active pack and valid taxonomy. */
+    val categoryGlyphOverrides: Map<String, String> = emptyMap(),
+    val subcategoryIconColors: Map<String, String> = emptyMap(),
     val rules: List<PlanningRule> = emptyList(),
+    /** Source events only; never seeded legacy transactions or synthetic preview fixtures. */
+    val rulePreviewEvents: List<JsonObject> = emptyList(),
+    val counterpartyDirectory: List<app.myfinhub.android.core.data.CanonicalCounterpartyRow> = emptyList(),
+    val managedAccounts: List<app.myfinhub.android.core.data.CanonicalAccount> = emptyList(),
+    val deletableCustomCashAccountIds: Set<String> = emptySet(),
+    val defaultAccountIds: Map<String, String> = emptyMap(),
     val forecastWindows: List<ForecastWindow> = emptyList(),
     val forecastHorizonDays: Int = 30,
     val forecastStartDateIso: String = "",
@@ -73,16 +267,29 @@ data class PlanUiState(
     val forecastEndBalance: Double = 0.0,
     val forecastEndDateLabel: String = "",
     val budgetSpent: Double = 0.0,
+    val budgetProjectedDue: Double = 0.0,
+    val budgetProjectedRemaining: Double = 0.0,
+    val budgetProjectedStatus: String = "ok",
+    /** Known future scheduled/recurring expenses, not finance ledger entries. */
+    val budgetKnownCommitments: List<app.myfinhub.android.core.data.CanonicalBudgetCommitment> = emptyList(),
     val budgetMonthLabel: String = "",
+    /** Independent reporting month: YYYY-MM, preserved across finance reprojections. */
+    val budgetSelectedMonthIso: String = "",
     val message: String? = null,
     val itemMessage: String? = null,
     val categoryBudgetMessage: String? = null,
+    /** Web forecastScenarios.ts what-if: immutable real 30/60/90-day baselines, never FinanceData writes. */
+    val forecastScenarioBaselines: Map<Int, CanonicalCashFlowForecast> = emptyMap(),
+    /** Exact local Web catalog references for Activity, separate from the legacy native editor. */
+    val activityCatalogGlyphOverrides: Map<String, String> = emptyMap(),
 )
 
 sealed interface PlanAction {
     data class MonthlyLimitChanged(val value: String) : PlanAction
     data class AlertThresholdChanged(val value: String) : PlanAction
     data object SaveBudget : PlanAction
+    data class ShiftBudgetMonth(val delta: Int) : PlanAction
+    data class SelectBudgetMonth(val monthIso: String) : PlanAction
 
     data class UpdatePlannedItem(
         val id: String,
@@ -105,6 +312,17 @@ sealed interface PlanAction {
 }
 
 fun reducePlan(state: PlanUiState, action: PlanAction): PlanUiState = when (action) {
+    is PlanAction.SelectBudgetMonth -> {
+        val next = runCatching { java.time.YearMonth.parse(action.monthIso) }.getOrNull()
+        if (next == null || next.toString() != action.monthIso) state
+        else state.copy(budgetSelectedMonthIso = next.toString())
+    }
+    is PlanAction.ShiftBudgetMonth -> {
+        val month = runCatching { java.time.YearMonth.parse(state.budgetSelectedMonthIso) }
+            .getOrNull() ?: java.time.YearMonth.now()
+        if (action.delta !in setOf(-1, 1)) state
+        else state.copy(budgetSelectedMonthIso = month.plusMonths(action.delta.toLong()).toString())
+    }
     is PlanAction.MonthlyLimitChanged -> state.copy(
         budget = state.budget.copy(monthlyLimitText = action.value),
         message = null,
@@ -116,11 +334,11 @@ fun reducePlan(state: PlanUiState, action: PlanAction): PlanUiState = when (acti
     )
 
     PlanAction.SaveBudget -> {
-        val limit = state.budget.monthlyLimitText.replace(',', '.').toDoubleOrNull()
+        val limit = mobileBudgetLimitOrNull(state.budget.monthlyLimitText)
         val threshold = state.budget.alertThresholdText.toIntOrNull()
         when {
-            limit == null || limit <= 0 -> state.copy(message = "Το μηνιαίο όριο πρέπει να είναι μεγαλύτερο από μηδέν.")
-            threshold == null || threshold !in 1..100 -> state.copy(message = "Το όριο ειδοποίησης πρέπει να είναι από 1 έως 100%.")
+            limit == null -> state.copy(message = "Το μηνιαίο όριο πρέπει να είναι θετικό ποσό με έως δύο δεκαδικά.")
+            threshold == null || threshold !in 50..99 -> state.copy(message = "Το όριο ειδοποίησης πρέπει να είναι από 50 έως 99%.")
             else -> state.copy(message = "Ο μηνιαίος προϋπολογισμός ενημερώθηκε.")
         }
     }
@@ -175,9 +393,9 @@ fun reducePlan(state: PlanUiState, action: PlanAction): PlanUiState = when (acti
     PlanAction.SaveCategoryBudgets -> {
         val invalid = state.categoryBudgets.firstOrNull { budget ->
             if (!budget.enabled) return@firstOrNull false
-            val limit = budget.monthlyLimitText.replace(',', '.').toDoubleOrNull()
+            val limit = mobileBudgetLimitOrNull(budget.monthlyLimitText)
             val threshold = budget.alertThresholdText.toIntOrNull()
-            limit == null || limit <= 0.0 || threshold == null || threshold !in 1..100
+            limit == null || threshold == null || threshold !in 50..99
         }
         if (invalid != null) {
             state.copy(categoryBudgetMessage = "Έλεγξε το όριο και το ποσοστό ειδοποίησης για ${invalid.name}.")

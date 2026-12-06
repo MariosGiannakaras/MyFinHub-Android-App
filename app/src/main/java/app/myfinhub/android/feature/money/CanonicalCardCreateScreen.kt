@@ -4,17 +4,22 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,13 +34,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.password
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.myfinhub.android.core.network.FinancialProviderRecord
 import app.myfinhub.android.core.ui.FinancialProvider
 import app.myfinhub.android.designsystem.MyFinHubBackButton
+import app.myfinhub.android.designsystem.MyFinHubDesignMetrics
+import app.myfinhub.android.designsystem.MyFinHubIcons
 import app.myfinhub.android.designsystem.MyFinHubPrimaryAction
 import app.myfinhub.android.designsystem.MyFinHubScreenHeader
-import app.myfinhub.android.designsystem.MyFinHubSectionCard
+import app.myfinhub.android.designsystem.MyFinHubSearchField
 import app.myfinhub.android.designsystem.MyFinHubSpacing
 import java.util.UUID
 
@@ -58,9 +72,12 @@ private data class CardCreateOption(
 private val cardProviders = listOf(
     FinancialProvider.PIRAEUS,
     FinancialProvider.ALPHA,
+    FinancialProvider.NATIONAL,
+    FinancialProvider.EUROBANK,
     FinancialProvider.REVOLUT,
-    FinancialProvider.PAYZY,
     FinancialProvider.VIVA,
+    FinancialProvider.PAYZY,
+    FinancialProvider.PAYPAL,
 )
 
 private val cardKindOptions = listOf(
@@ -84,6 +101,7 @@ private val cardFormFactorOptions = listOf(
 @Composable
 fun CanonicalCardCreateScreen(
     cards: List<MoneyCard>,
+    financialProviderCatalog: List<FinancialProviderRecord> = emptyList(),
     onCreate: (CardCreateRequest) -> Unit,
     onSaveCardDetails: (String, CharArray, CharArray, CharArray) -> Unit = { _, pan, expiry, cvv ->
         pan.fill('\u0000')
@@ -91,24 +109,29 @@ fun CanonicalCardCreateScreen(
         cvv.fill('\u0000')
     },
     onBack: () -> Unit,
+    mutationInFlight: Boolean = false,
+    mutationBlocked: Boolean = false,
 ) {
-    var nickname by remember { mutableStateOf("") }
-    var selectedProvider by remember { mutableStateOf<FinancialProvider?>(FinancialProvider.PIRAEUS) }
-    var customBank by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf("debit") }
-    var network by remember { mutableStateOf("visa") }
-    var formFactor by remember { mutableStateOf("physical") }
+    var nickname by rememberSaveable { mutableStateOf("") }
+    var selectedProviderKey by rememberSaveable { mutableStateOf(FinancialProvider.PIRAEUS.key) }
+    var customBank by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf("debit") }
+    var network by rememberSaveable { mutableStateOf("visa") }
+    var formFactor by rememberSaveable { mutableStateOf("physical") }
+    // Deliberately never save vault input, even in the owner-bound in-memory UI holder.
     var pan by remember { mutableStateOf("") }
     var expiry by remember { mutableStateOf("") }
     var cvv by remember { mutableStateOf("") }
-    var creditLimit by remember { mutableStateOf("") }
+    var hadSensitiveInput by rememberSaveable { mutableStateOf(false) }
+    val resumedWithoutSecrets = remember { hadSensitiveInput }
+    var creditLimit by rememberSaveable { mutableStateOf("") }
     var validation by remember { mutableStateOf<String?>(null) }
-    var submittedId by remember { mutableStateOf<String?>(null) }
+    var submittedId by rememberSaveable { mutableStateOf<String?>(null) }
     var discardDialogOpen by rememberSaveable { mutableStateOf(false) }
     var activePicker by rememberSaveable { mutableStateOf<String?>(null) }
 
     val dirty = nickname.isNotBlank() ||
-        selectedProvider != FinancialProvider.PIRAEUS ||
+        selectedProviderKey != FinancialProvider.PIRAEUS.key ||
         customBank.isNotBlank() ||
         kind != "debit" ||
         network != "visa" ||
@@ -119,7 +142,7 @@ fun CanonicalCardCreateScreen(
         (kind == "credit" && creditLimit.isNotBlank())
     val requestBack = {
         when {
-            submittedId != null -> Unit
+            submittedId != null -> if (!mutationInFlight) onBack() else Unit
             dirty -> discardDialogOpen = true
             else -> onBack()
         }
@@ -132,10 +155,15 @@ fun CanonicalCardCreateScreen(
         if (cards.any { it.id == id }) onBack()
     }
 
-    val providerOptions = cardProviders.map { CardCreateOption(it.key, it.institutionLabel) } +
-        CardCreateOption("custom", "Άλλος εκδότης")
-    val selectedProviderValue = selectedProvider?.key ?: "custom"
-    val selectedProviderLabel = selectedProvider?.institutionLabel ?: "Άλλος εκδότης"
+    // Server-provided canonical IDs remain data, not an implicit logo or guessed bank name.
+    val providerOptions = (
+        cardProviders.map { CardCreateOption(it.key, it.institutionLabel) } +
+            financialProviderCatalog.map { CardCreateOption(it.id, it.displayName) }
+        ).distinctBy(CardCreateOption::value) + CardCreateOption("__manual_issuer__", "Άλλος εκδότης")
+    val selectedProviderValue = selectedProviderKey
+    val selectedProviderLabel = providerOptions.firstOrNull {
+        it.value == selectedProviderValue
+    }?.label ?: "Μη διαθέσιμος εκδότης"
 
     ScaffoldCardCreate(
         requestBack = requestBack,
@@ -146,13 +174,12 @@ fun CanonicalCardCreateScreen(
                 .padding(MyFinHubSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
         ) {
-            MyFinHubSectionCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "Το προφίλ της κάρτας συγχρονίζεται με το οικονομικό σου αρχείο. Ο αριθμός, η λήξη και το CVV αποθηκεύονται κρυπτογραφημένα σε αυτή τη συσκευή και εμφανίζονται πλήρως στις κάρτες.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                "Το προφίλ συγχρονίζεται με το MyFinHub. Αριθμός, λήξη και CVV αποθηκεύονται " +
+                    "στο κρυπτογραφημένο θησαυροφυλάκιο του MyFinHub.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             OutlinedTextField(
                 value = nickname,
@@ -170,7 +197,7 @@ fun CanonicalCardCreateScreen(
                 enabled = submittedId == null,
                 onClick = { activePicker = "provider" },
             )
-            if (selectedProvider == null) {
+            if (selectedProviderKey == "__manual_issuer__") {
                 OutlinedTextField(
                     value = customBank,
                     onValueChange = { customBank = it; validation = null },
@@ -206,12 +233,14 @@ fun CanonicalCardCreateScreen(
             OutlinedTextField(
                 value = pan,
                 onValueChange = { input ->
-                    pan = input.filter(Char::isDigit).take(19)
+                    pan = input.filter { it in '0'..'9' }.take(19)
+                    if (pan.isNotBlank()) hadSensitiveInput = true
                     validation = null
                 },
-                modifier = Modifier.fillMaxWidth().testTag("card_create_pan"),
+                modifier = Modifier.fillMaxWidth().testTag("card_create_pan").semantics { password() },
                 label = { Text("Αριθμός κάρτας") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                visualTransformation = GroupedCardPanVisualTransformation(masked = true),
                 singleLine = true,
                 enabled = submittedId == null,
             )
@@ -220,6 +249,7 @@ fun CanonicalCardCreateScreen(
                 onValueChange = { input ->
                     val digits = input.filter(Char::isDigit).take(4)
                     expiry = if (digits.length <= 2) digits else "${digits.take(2)}/${digits.drop(2)}"
+                    if (expiry.isNotBlank()) hadSensitiveInput = true
                     validation = null
                 },
                 modifier = Modifier.fillMaxWidth().testTag("card_create_expiry"),
@@ -232,11 +262,13 @@ fun CanonicalCardCreateScreen(
                 value = cvv,
                 onValueChange = { input ->
                     cvv = input.filter(Char::isDigit).take(4)
+                    if (cvv.isNotBlank()) hadSensitiveInput = true
                     validation = null
                 },
                 modifier = Modifier.fillMaxWidth().testTag("card_create_cvv"),
                 label = { Text("CVV") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 enabled = submittedId == null,
             )
@@ -253,23 +285,46 @@ fun CanonicalCardCreateScreen(
                 )
             }
 
+            if (resumedWithoutSecrets && submittedId == null &&
+                (pan.isBlank() || expiry.isBlank() || cvv.isBlank())) {
+                Text(
+                    "Για την ασφάλειά σου, συμπλήρωσε ξανά τον αριθμό, τη λήξη και το CVV μετά το κλείδωμα.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (submittedId != null && !mutationInFlight) {
+                Text(
+                    "Η δημιουργία έχει ζητηθεί. Αν δεν εμφανίζεται ακόμη η κάρτα, γύρισε στη λίστα για έλεγχο πριν από νέα καταχώριση.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             MyFinHubPrimaryAction(
-                label = if (submittedId == null) "Δημιουργία κάρτας" else "Αποθήκευση…",
+                label = when {
+                    submittedId == null -> "Δημιουργία κάρτας"
+                    mutationInFlight -> "Αποθήκευση…"
+                    else -> "Έχει ζητηθεί αποθήκευση"
+                },
                 onClick = {
+                    if (mutationInFlight || mutationBlocked || submittedId != null) return@MyFinHubPrimaryAction
                     val normalizedNickname = nickname.trim()
-                    val normalizedBank = selectedProvider?.key ?: customBank.trim()
+                    val normalizedBank = if (selectedProviderKey == "__manual_issuer__") customBank.trim()
+                        else selectedProviderKey
                     val normalizedPan = pan.filter(Char::isDigit)
                     val normalizedExpiry = expiry.trim()
                     val normalizedCvv = cvv.filter(Char::isDigit)
                     val limit = creditLimit.trim().replace(',', '.').takeIf(String::isNotBlank)?.toDoubleOrNull()
                     validation = when {
                         normalizedNickname.isBlank() -> "Συμπλήρωσε όνομα κάρτας."
+                        providerOptions.none { it.value == selectedProviderKey } ->
+                            "Ο εκδότης δεν είναι διαθέσιμος. Επίλεξε ξανά."
                         normalizedBank.isBlank() -> "Συμπλήρωσε τράπεζα ή εκδότη."
-                        normalizedPan.length !in 12..19 -> "Ο αριθμός κάρτας πρέπει να έχει 12 έως 19 ψηφία."
-                        !Regex("^(0[1-9]|1[0-2])/\\d{2}$").matches(normalizedExpiry) -> "Η λήξη πρέπει να είναι MM/YY."
-                        normalizedCvv.length !in 3..4 -> "Το CVV πρέπει να έχει 3 ή 4 ψηφία."
-                        kind == "credit" && creditLimit.isNotBlank() && (limit == null || limit <= 0.0) -> "Το πιστωτικό όριο πρέπει να είναι μεγαλύτερο από μηδέν."
+                        CardVaultWriteContract.normalizePan(normalizedPan) == null -> "Ο αριθμός κάρτας πρέπει να έχει ακριβώς 16 ψηφία."
+                        CardVaultWriteContract.normalizeExpiry(normalizedExpiry) == null -> "Η λήξη πρέπει να είναι μη ληγμένη, σε MM/YY."
+                        CardVaultWriteContract.normalizeCvv(normalizedCvv) == null -> "Το CVV πρέπει να έχει ακριβώς 3 ψηφία."
+                        kind == "credit" && creditLimit.isNotBlank() && (limit == null || !limit.isFinite() || limit <= 0.0) -> "Το πιστωτικό όριο πρέπει να είναι μεγαλύτερο από μηδέν."
                         else -> null
                     }
                     if (validation == null) {
@@ -291,10 +346,13 @@ fun CanonicalCardCreateScreen(
                                 creditLimit = if (kind == "credit") limit else null,
                             ),
                         )
+                        // The pending profile is tracked by its stable ID, never by the secrets.
+                        pan = ""; expiry = ""; cvv = ""
+                        hadSensitiveInput = false
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = submittedId == null,
+                enabled = submittedId == null && !mutationInFlight && !mutationBlocked,
                 icon = null,
             )
         }
@@ -354,7 +412,7 @@ fun CanonicalCardCreateScreen(
             onDismiss = { activePicker = null },
             onSelect = { value ->
                 when (picker) {
-                    "provider" -> selectedProvider = cardProviders.firstOrNull { it.key == value }
+                    "provider" -> selectedProviderKey = value
                     "kind" -> kind = value
                     "network" -> network = value
                     "form_factor" -> formFactor = value
@@ -396,21 +454,38 @@ private fun CardCreateSelectionField(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    OutlinedButton(
+    Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().testTag(testTag),
         enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = MyFinHubDesignMetrics.textFieldMinHeight)
+            .testTag(testTag),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.padding(
+                horizontal = MyFinHubSpacing.md,
+                vertical = MyFinHubSpacing.xs,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             }
-            Text("Αλλαγή", style = MaterialTheme.typography.labelLarge)
+            Icon(
+                imageVector = MyFinHubIcons.ChevronDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -425,32 +500,96 @@ private fun CardCreatePickerSheet(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val searchable = picker == "provider" && options.size > 8
+    var query by rememberSaveable(picker) { mutableStateOf("") }
+    val filteredOptions = if (searchable && query.isNotBlank()) {
+        val normalized = query.trim()
+        options.filter { option ->
+            option.label.contains(normalized, ignoreCase = true) ||
+                option.value.contains(normalized, ignoreCase = true)
+        }
+    } else options
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(
-                start = MyFinHubSpacing.lg,
-                end = MyFinHubSpacing.lg,
-                bottom = MyFinHubSpacing.xl,
-            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MyFinHubSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs),
         ) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            options.forEach { option ->
-                val selected = option.value == selectedValue
-                Surface(
-                    onClick = { onSelect(option.value) },
-                    modifier = Modifier.fillMaxWidth().testTag("card_create_${picker}_${option.value}"),
-                    shape = MaterialTheme.shapes.small,
-                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(MyFinHubSpacing.md),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+            if (searchable) {
+                MyFinHubSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "Αναζήτηση τράπεζας ή εκδότη",
+                    modifier = Modifier.testTag("card_create_provider_search"),
+                )
+            }
+            if (filteredOptions.isEmpty()) {
+                Text(
+                    "Δεν βρέθηκε εκδότης.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("card_create_provider_search_empty"),
+                )
+            }
+            // Many certified providers can be returned from the session catalog.
+            // Keep every choice reachable on a small phone or with enlarged fonts.
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .testTag("card_create_${picker}_choices"),
+                contentPadding = PaddingValues(bottom = MyFinHubSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs),
+            ) {
+                items(filteredOptions, key = { it.value }) { option ->
+                    val isSelected = option.value == selectedValue
+                    Surface(
+                        onClick = { onSelect(option.value) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                            .semantics { selected = isSelected }
+                            .testTag("card_create_${picker}_${option.value}"),
+                        shape = MaterialTheme.shapes.small,
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surface,
                     ) {
-                        Text(option.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        if (selected) {
-                            Text("Επιλεγμένο", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        if (largeFont) {
+                            Column(
+                                modifier = Modifier.padding(MyFinHubSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
+                            ) {
+                                Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                                if (isSelected) {
+                                    Text(
+                                        "Επιλεγμένο",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.padding(MyFinHubSpacing.md),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    option.label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isSelected) {
+                                    Text(
+                                        "Επιλεγμένο",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

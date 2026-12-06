@@ -1,7 +1,5 @@
 package app.myfinhub.android
 
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -12,7 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import org.junit.Assert.assertTrue
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.junit.Rule
 import org.junit.Test
 
@@ -39,54 +39,129 @@ class ActivityQuickEntryTest {
             composeRule.onNodeWithText("Αναζήτηση κινήσεων", useUnmergedTree = true).assertIsDisplayed()
         }
 
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
         composeRule.onNodeWithText("Ποσό εξόδου").assertIsDisplayed()
-        composeRule.onNodeWithText("Περισσότερα").assertIsDisplayed()
-        composeRule.onNodeWithText("Ημερομηνία").assertIsDisplayed()
-
-        composeRule.onNodeWithText("Μεταφορά").performClick()
-        composeRule.onNodeWithText("Από λογαριασμό").assertIsDisplayed()
-        composeRule.onNodeWithText("Προς λογαριασμό").assertIsDisplayed()
+        composeRule.onNodeWithText("Περισσότεροι τύποι").assertIsDisplayed()
+        // Check the transfer journey independently of the calendar/IME animation.
+        // The shared date field is verified in DateEntryFieldTest and in its own
+        // integration test below.
+        composeRule.onNodeWithText("Μεταφορά").performScrollTo().performClick()
+        composeRule.onNodeWithText("Ποσό μεταφοράς").assertIsDisplayed()
+        // Fields are in a scrollable form; the destination can start offscreen
+        // after navigating through the date input on compact emulator viewports.
+        composeRule.onNodeWithText("Από λογαριασμό").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Προς λογαριασμό").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(
             "Η εσωτερική μεταφορά αλλάζει υπόλοιπα, όχι έσοδα ή έξοδα.",
-        ).assertIsDisplayed()
+        ).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun activityDatePicker_opensAndCancelsWithoutChangingQuickEntryKind() {
+        composeRule.onNodeWithText("Κινήσεις").performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
+        composeRule.onNodeWithText("Ποσό εξόδου").assertIsDisplayed()
+
+        // The amount editor auto-focuses, so the IME can obscure the date
+        // control on a compact emulator. Do not use Espresso.closeSoftKeyboard():
+        // its root-focus lookup can time out during the IME transition.
+        // Clear the Android focus and request IME dismissal on the UI thread
+        // without changing production auto-focus or skipping hit-target checks.
+        composeRule.runOnIdle {
+            val focusedView = composeRule.activity.currentFocus
+            focusedView?.clearFocus()
+            val token = focusedView?.windowToken
+                ?: composeRule.activity.window.decorView.windowToken
+            val inputManager = composeRule.activity.getSystemService(
+                android.content.Context.INPUT_METHOD_SERVICE,
+            ) as android.view.inputmethod.InputMethodManager
+            inputManager.hideSoftInputFromWindow(token, 0)
+        }
+        composeRule.onNodeWithTag("quick_entry_date_picker").performScrollTo()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            runCatching {
+                composeRule.onNodeWithTag("quick_entry_date_picker").assertIsDisplayed()
+            }.isSuccess
+        }
+        composeRule.onNodeWithTag("quick_entry_date_picker").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            runCatching {
+                composeRule.onNodeWithText("Επιλογή ημερομηνίας").assertIsDisplayed()
+            }.isSuccess
+        }
+        composeRule.onNodeWithText("Ακύρωση").performClick()
+        composeRule.onNodeWithText("Ποσό εξόδου").assertIsDisplayed()
     }
 
     @Test
     fun splitEditor_exposesAccountingPartsInsteadOfPeopleCount() {
         composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
 
-        composeRule.onNodeWithText("Περισσότερα").performClick()
+        composeRule.onNodeWithText("Περισσότεροι τύποι").performClick()
         composeRule.onNodeWithTag("quick_entry_kind_list")
             .performScrollToNode(hasText("Σύνθετη αγορά"))
         composeRule.onNodeWithText("Σύνθετη αγορά").performClick()
 
-        val splitAmountHeadings = composeRule
-            .onAllNodes(hasText("Συνολικό ποσό"))
-            .fetchSemanticsNodes()
-        assertTrue(
-            splitAmountHeadings.any { node ->
-                node.config.getOrNull(SemanticsProperties.Heading) != null
-            },
-        )
-        composeRule.onNodeWithText("Κατανομή ποσού").assertIsDisplayed()
-        composeRule.onNodeWithText("Ποσό μέρους 1").assertIsDisplayed()
-        composeRule.onNodeWithText("+ Προσθήκη μέρους")
+        // The total is derived and cannot be edited independently.
+        composeRule.onNodeWithTag("quick_entry_amount").assertDoesNotExist()
+        // Verify the accessible total label and actual accounting-part editor.
+        composeRule.onNodeWithText("Συνολικό ποσό")
+            .performScrollTo().assertIsDisplayed()
+        // Dismiss any remaining IME from the previous entry kind before
+        // navigating to the accounting parts; wait for actual window insets.
+        composeRule.runOnIdle {
+            val window = composeRule.activity.window
+            composeRule.activity.currentFocus?.clearFocus()
+            WindowCompat.getInsetsController(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.runOnIdle {
+                ViewCompat.getRootWindowInsets(composeRule.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+        }
+
+        // Match a user's scroll to each control, retaining visibility assertions.
+        composeRule.onNodeWithText("Κατανομή ποσού").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Ποσό μέρους 1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Προσθήκη μέρους")
             .performScrollTo()
             .assertIsDisplayed()
     }
 
     @Test
+    fun systemAndToolbarBackUseIdenticalDiscardActionsForAnUnsavedDraft() {
+        composeRule.onNodeWithText("Κινήσεις").performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
+        composeRule.onNodeWithText("Έσοδο").performClick()
+        // Exercise the Activity's registered system Back callback directly.
+        // Espresso root-focus lookup can time out during IME transitions on
+        // hosted emulators (observed in PR #499), independently of BackHandler.
+        composeRule.runOnIdle {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertIsDisplayed()
+        composeRule.onNodeWithText("Παραμονή στην επεξεργασία").performClick()
+        composeRule.onNodeWithText("Ποσό εσόδου").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Πίσω").performClick()
+        composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertIsDisplayed()
+        composeRule.onNodeWithText("Απόρριψη αλλαγών").performClick()
+        composeRule.onNodeWithText("Αναζήτηση κινήσεων", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
     fun dirtyTransactionDraft_requiresExplicitDiscardOnBack() {
         composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
 
         composeRule.onNodeWithText("Έσοδο").performClick()
         composeRule.onNodeWithContentDescription("Πίσω").performClick()
 
         composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertIsDisplayed()
-        composeRule.onNodeWithText("Συνέχεια").assertIsDisplayed()
-        composeRule.onNodeWithText("Απόρριψη").assertIsDisplayed()
+        composeRule.onNodeWithText("Παραμονή στην επεξεργασία").assertIsDisplayed()
+        composeRule.onNodeWithText("Απόρριψη αλλαγών").assertIsDisplayed()
     }
 }

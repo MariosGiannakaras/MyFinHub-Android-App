@@ -25,16 +25,11 @@ class AccessibilitySemanticsTest {
     fun criticalSurfaces_haveSpokenLabelsForClickableSemantics() {
         assertClickableNodesHaveSpokenLabels("Home")
 
-        listOf("Κινήσεις", "Πορτοφόλι", "Πλάνο").forEach { destination ->
+        listOf("Κινήσεις", "Κάρτες").forEach { destination ->
             composeRule.onNodeWithText(destination).performClick()
             composeRule.waitForIdle()
             assertClickableNodesHaveSpokenLabels(destination)
         }
-
-        composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithTag("activity_section_analysis").performClick()
-        composeRule.waitForIdle()
-        assertClickableNodesHaveSpokenLabels("Ανάλυση")
 
         openQuickEntryFromHome()
         assertClickableNodesHaveSpokenLabels("Quick Entry")
@@ -42,7 +37,7 @@ class AccessibilitySemanticsTest {
 
         composeRule.onNodeWithContentDescription("Ρυθμίσεις").performClick()
         composeRule.waitForIdle()
-        assertClickableNodesHaveSpokenLabels("Settings")
+        assertClickableNodesHaveSpokenLabels("Android Settings")
     }
 
     @Test
@@ -51,16 +46,11 @@ class AccessibilitySemanticsTest {
         composeRule.enableAccessibilityChecks()
         checkCurrentSurface()
 
-        listOf("Κινήσεις", "Πορτοφόλι", "Πλάνο").forEach { destination ->
+        listOf("Κινήσεις", "Κάρτες").forEach { destination ->
             composeRule.onNodeWithText(destination).performClick()
             composeRule.waitForIdle()
             checkCurrentSurface()
         }
-
-        composeRule.onNodeWithText("Κινήσεις").performClick()
-        composeRule.onNodeWithTag("activity_section_analysis").performClick()
-        composeRule.waitForIdle()
-        checkCurrentSurface()
 
         openQuickEntryFromHome()
         checkCurrentSurface()
@@ -73,7 +63,7 @@ class AccessibilitySemanticsTest {
 
     private fun openQuickEntryFromHome() {
         composeRule.onNodeWithText("Αρχική").performClick()
-        composeRule.onNodeWithText("Νέα κίνηση", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("home_global_quick_entry").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Ποσό εξόδου").assertIsDisplayed()
     }
@@ -82,7 +72,7 @@ class AccessibilitySemanticsTest {
         composeRule.onNodeWithText("Έσοδο").performClick()
         composeRule.onNodeWithContentDescription("Πίσω").performClick()
         composeRule.onNodeWithText("Απόρριψη νέας κίνησης;").assertIsDisplayed()
-        composeRule.onNodeWithText("Απόρριψη").performClick()
+        composeRule.onNodeWithText("Απόρριψη αλλαγών").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_list").assertIsDisplayed()
         composeRule.onNodeWithText("Διαθέσιμα τώρα").assertIsDisplayed()

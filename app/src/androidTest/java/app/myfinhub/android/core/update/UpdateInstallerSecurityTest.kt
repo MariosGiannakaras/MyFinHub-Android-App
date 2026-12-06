@@ -1,6 +1,8 @@
 package app.myfinhub.android.core.update
 
+import android.Manifest
 import android.content.ComponentName
+import android.content.pm.PackageInstaller
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -8,8 +10,11 @@ import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -43,6 +48,66 @@ class UpdateInstallerSecurityTest {
         assertFalse(info.exported)
     }
 
+
+    @Test
+    fun privateUpdaterKeepsUserInitiatedPackageInstallsButNoSilentUpdatePrivilege() {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        }
+        val requested = info.requestedPermissions.orEmpty().toSet()
+        assertTrue(Manifest.permission.REQUEST_INSTALL_PACKAGES in requested)
+        assertFalse(Manifest.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION in requested)
+    }
+
+    @Test
+    fun privateUpdaterSessionRequiresAndroidConfirmationBeforeAnyInstall() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        // No APK is staged or installed: inspect an abandoned session's
+        // policy directly instead of merely asserting a hard-coded constant.
+        val installer = context.packageManager.packageInstaller
+        val id = installer.createSession(userConfirmedUpdateSessionParams(context.packageName, 1024L))
+        try {
+            val info = requireNotNull(installer.getSessionInfo(id))
+            assertEquals(
+                PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
+                info.requireUserAction,
+            )
+        } finally {
+            installer.abandonSession(id)
+        }
+    }
+
+    @Test
+    fun modifiedCachedApkCannotPassVerificationAfterDownload() {
+        val file = File(context.cacheDir, "tampered-update-test.apk")
+        try {
+            file.writeText("tampered-cached-update")
+            val release = UpdateRelease(
+                versionCode = 999999L,
+                versionName = "synthetic",
+                downloadUrl = "https://storage.example.test/storage/v1/object/authenticated/android-releases/test.apk",
+                sha256 = "a".repeat(64),
+                sizeBytes = file.length(),
+                mandatory = false,
+                notes = "test",
+                publishedAt = "2026-11-14T12:00:00Z",
+            )
+            assertEquals(UpdateFailureKind.DOWNLOAD_DIGEST_MISMATCH, ApkVerifier(context).verify(file, release))
+            assertEquals(
+                UpdateFailureKind.DOWNLOAD_SIZE_MISMATCH,
+                ApkVerifier(context).verify(file, release.copy(sizeBytes = file.length() + 1)),
+            )
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test
     fun installedApkCannotBeAcceptedAsFakeNewerUpdate() {
         val installedApk = File(context.applicationInfo.sourceDir)
@@ -59,7 +124,9 @@ class UpdateInstallerSecurityTest {
             versionCode = installedInfo.longVersionCode + 1,
             versionName = "synthetic-newer",
             downloadUrl = "https://storage.example.test/storage/v1/object/authenticated/android-releases/new/MyFinHub.apk",
-            sha256 = "a".repeat(64),
+            sha256 = MessageDigest.getInstance("SHA-256")
+                .digest(installedApk.readBytes())
+                .joinToString("") { "%02x".format(it) },
             sizeBytes = installedApk.length(),
             mandatory = false,
             notes = "test",
@@ -67,6 +134,64 @@ class UpdateInstallerSecurityTest {
         )
 
         assertEquals(UpdateFailureKind.WRONG_VERSION, ApkVerifier(context).verify(installedApk, release))
+    }
+
+
+    @Test
+    fun packageVerifierBlockIsPersistedSeparatelyFromGenericInstallerFailure() {
+        val version = 10018L
+        UpdateInstallStatusStore.clear(context)
+        try {
+            UpdateInstallReceiver().onReceive(
+                context,
+                Intent(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_BLOCKED)
+                    .putExtra(UpdateInstallReceiver.EXTRA_VERSION_CODE, version),
+            )
+            assertEquals(InstallStatus.BLOCKED to version, UpdateInstallStatusStore.read(context))
+
+            // A late cancellation must not erase the earlier version's block.
+            UpdateInstallReceiver().onReceive(
+                context,
+                Intent(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
+                    .putExtra(UpdateInstallReceiver.EXTRA_VERSION_CODE, version),
+            )
+            assertEquals(InstallStatus.BLOCKED to version, UpdateInstallStatusStore.read(context))
+            UpdateInstallStatusStore.clearFailureForVersion(context, version)
+            assertEquals(InstallStatus.BLOCKED to version, UpdateInstallStatusStore.read(context))
+
+            // A new release's ordinary cancellation is distinct from a block.
+            UpdateInstallReceiver().onReceive(
+                context,
+                Intent(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
+                    .putExtra(UpdateInstallReceiver.EXTRA_VERSION_CODE, version + 1),
+            )
+            assertEquals(InstallStatus.FAILURE to version + 1, UpdateInstallStatusStore.read(context))
+            UpdateInstallStatusStore.clearFailureForVersion(context, version)
+            assertEquals(InstallStatus.FAILURE to version + 1, UpdateInstallStatusStore.read(context))
+            UpdateInstallStatusStore.clearFailureForVersion(context, version + 1)
+            assertEquals(InstallStatus.NONE to -1L, UpdateInstallStatusStore.read(context))
+        } finally {
+            UpdateInstallStatusStore.clear(context)
+        }
+    }
+
+    @Test
+    fun pendingActionWithoutConfirmation_isRecoverableFailure() {
+        UpdateInstallStatusStore.clear(context)
+        try {
+            UpdateInstallReceiver().onReceive(
+                context,
+                Intent(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+                    .putExtra(UpdateInstallReceiver.EXTRA_VERSION_CODE, 10020L),
+            )
+            assertEquals(InstallStatus.FAILURE to 10020L, UpdateInstallStatusStore.read(context))
+        } finally {
+            UpdateInstallStatusStore.clear(context)
+        }
     }
 
     @Test

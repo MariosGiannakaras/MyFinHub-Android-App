@@ -9,6 +9,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -76,8 +78,13 @@ class PrivateUpdateClient(
         }
 
         directory.mkdirs()
-        directory.listFiles()?.filter { it.name.endsWith(".part") || it.name.endsWith(".apk") }?.forEach(File::delete)
-        val part = File(directory, "MyFinHub-${release.versionCode}.apk.part")
+        val operation = currentCoroutineContext()
+        operation.ensureActive()
+        val part = try {
+            File.createTempFile("MyFinHub-${release.versionCode}-", ".apk.part", directory)
+        } catch (_: IOException) {
+            return@withContext UpdateDownloadResult.Failure(UpdateFailureKind.INSTALL_FAILED, retryable = true)
+        }
         val destination = File(directory, "MyFinHub-${release.versionCode}.apk")
         val request = Request.Builder()
             .url(release.downloadUrl)
@@ -97,6 +104,7 @@ class PrivateUpdateClient(
                         retryable = response.code == 429 || response.code in 500..599,
                     )
                 }
+                operation.ensureActive()
                 val body = response.body
                 val announcedLength = body.contentLength()
                 if (announcedLength > 0 && announcedLength != release.sizeBytes) {
@@ -108,7 +116,9 @@ class PrivateUpdateClient(
                     part.outputStream().buffered().use { output ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         while (true) {
+                            operation.ensureActive()
                             val read = input.read(buffer)
+                            operation.ensureActive()
                             if (read < 0) break
                             total += read
                             if (total > release.sizeBytes || total > MAX_APK_BYTES) {
@@ -130,9 +140,10 @@ class PrivateUpdateClient(
                     part.delete()
                     return@withContext UpdateDownloadResult.Failure(UpdateFailureKind.DOWNLOAD_DIGEST_MISMATCH)
                 }
+                operation.ensureActive()
                 if (!part.renameTo(destination)) {
                     part.delete()
-                    return@withContext UpdateDownloadResult.Failure(UpdateFailureKind.INSTALL_FAILED)
+                    return@withContext UpdateDownloadResult.Failure(UpdateFailureKind.INSTALL_FAILED, retryable = true)
                 }
                 UpdateDownloadResult.Success(destination)
             }
@@ -145,6 +156,8 @@ class PrivateUpdateClient(
         } catch (_: Exception) {
             part.delete()
             UpdateDownloadResult.Failure(UpdateFailureKind.SERVER, retryable = true)
+        } finally {
+            part.delete()
         }
     }
 

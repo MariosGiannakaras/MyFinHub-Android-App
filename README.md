@@ -13,13 +13,13 @@ This app is intentionally developed for **one physical device only: the owner's 
 
 ## Current state
 
-Phases 0–5, the full-app 2026 Android redesign, post-review reliability hardening and synchronized server card-vault integration are complete and physically accepted on the supported Galaxy S24 Ultra. Production-signed `1.0.0-rc11` / versionCode `10010` remains the last owner-accepted installation on the Samsung Galaxy S24 Ultra. The new PureVector Android branding is now published as same-signer signed `1.0.0-rc12` / versionCode `10011` through protected production workflow run #38552478100 (2026-10-14). The signed direct APK is published to the private production update channel and GitHub prerelease; an accompanying signed Play-compatible AAB is retained. The owner reported installation of rc12 on the supported physical Galaxy S24 Ultra on 2026-10-14; post-install functional/continuity checks and explicit product acceptance remain pending. No new package or signer identity is introduced. SMS/notification transaction import is deferred in issue #146 and must not begin without a new explicit owner request.
+Android uses the current three-destination native companion (Home, Activity, Cards), contextual Quick Entry and Android Settings. The latest signed physical-test prerelease is [1.0.0-rc30 / 10029](https://github.com/MariosGiannakaras/MyFinHub-Android-App/releases/tag/v1.0.0-rc30), published 2026-12-01 from exact PR #595 source `c36c2d698a546219b5f51fb66788b244ae2b63c5` after successful hosted checks. The APK uses the same enrolled signing identity according to published metadata; physical S24, Play Protect and data continuity for rc30 remain unverified. Stable promotion to `main` is separate. Receipt OCR and opt-in private-build bank SMS capture/recovery are implemented; each import requires explicit review before any financial write. See the current tracker and live CI for acceptance evidence.
 
 - Kotlin + Jetpack Compose
 - Material 3 + Material 3 Adaptive
 - Navigation 3
 - application id: `app.myfinhub.android`
-- compileSdk 37 / targetSdk 36 / minSdk 26
+- compileSdk 37 / targetSdk 37 / minSdk 26
 - AGP 9.3.0 / Gradle 9.7.0 / Java 17
 - no WebView/site wrapper
 - server-authoritative MyFinHub API/Supabase source of truth
@@ -27,14 +27,15 @@ Phases 0–5, the full-app 2026 Android redesign, post-review reliability harden
 
 Operational auth/session, finance-sync and secure card-secret failures use a shared safe error-notice contract. System/operation failures are surfaced through a global Snackbar with an optional safe-details dialog; field validation remains inline. User-visible diagnostics must never expose raw server bodies, credentials, tokens, PAN or CVV.
 
-See `STATUS.md`, `TODO.md`, `docs/SUPPORTED_DEVICE.md`, `docs/MOBILE_DESIGN_CONTRACT.md`, `docs/ANDROID_ARCHITECTURE.md` and the active phase issues for the exact implementation checkpoint.
+For the current implementation/agent handoff, start at `AGENTS.md` and the **only hand-edited tracker** `tracking/android-project-state.json`; `docs/CURRENT_HANDOFF.md` is its compact generated resume view. `STATUS.md` and `TODO.md` are derived detailed views, not separate status authorities. Use live GitHub `develop` and active PR/check results for changes newer than the tracker. Device/design/architecture references remain under `docs/`. Superseded checkpoint documents and original assets are recoverable from the immutable [rc30 source tree](https://github.com/MariosGiannakaras/MyFinHub-Android-App/tree/v1.0.0-rc30); historical branch heads are preserved by [`archive/2026-12-01-retained-branches`](https://github.com/MariosGiannakaras/MyFinHub-Android-App/tree/archive/2026-12-01-retained-branches).
 
 ## Branch model
 
 - `main`: release/promotion baseline
 - `develop`: normal integration branch
 - `extensions`: future/deferred expansion holding branch only
-- short-lived `feature/*`, `fix/*`, `research/*`, `chore/*`: issue-scoped work into `develop`
+- `android/protected-release-develop-trigger`: retained release automation branch; do not remove before the authorized, validated release migration
+- short-lived `android/*` (preferred for Android batches), `feature/*`, `fix/*`, `research/*`, `chore/*`: issue-scoped work into `develop`
 
 See `CONTRIBUTING.md` for the full workflow.
 
@@ -55,7 +56,7 @@ Normal CI also validates benchmark/profile tooling and the optimized unsigned re
 
 `.github/workflows/android-ci.yml` runs those checks and audits the processed release manifest plus unsigned-APK policy. `.github/workflows/android-ui-quality.yml` runs real screenshot regression and one representative compact-phone instrumentation suite for the S24 Ultra phone target.
 
-The completed redesign/hardening acceptance includes canonical screenshot regression, all 31 representative S24 Ultra-target phone instrumentation tests, benchmark/Baseline Profile tooling compilation, unit/instrumentation compile, lint, debug assembly, optimized unsigned release/R8 analysis and the unsigned-release policy audit.
+The completed redesign/hardening acceptance includes canonical screenshot regression, hosted S24-target instrumentation, benchmark/Baseline Profile tooling compilation, unit/instrumentation compile, lint, debug assembly, optimized unsigned release/R8 analysis and the unsigned-release policy audit. For current test counts and acceptance, consult the **exact-head** hosted CI jobs rather than historical README totals.
 
 Hosted-emulator Baseline Profile/Macrobenchmark runs remain available through the manual `.github/workflows/android-performance.yml` workflow as diagnostic evidence, but they are not treated as device-specific S24 Ultra performance acceptance.
 

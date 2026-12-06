@@ -52,8 +52,8 @@ fun AuthLockedPinFallbackCompactLightScreenshot() {
 }
 
 @Composable
-private fun AuthFixture(state: AuthShellUiState) {
-    MyFinHubTheme(darkTheme = false) {
+private fun AuthFixture(state: AuthShellUiState, darkTheme: Boolean = false) {
+    MyFinHubTheme(darkTheme = darkTheme) {
         AuthShellScreen(
             state = state,
             onSignIn = { _, password -> password.fill('\u0000') },

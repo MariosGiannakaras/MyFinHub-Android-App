@@ -6,15 +6,18 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -94,6 +97,71 @@ class CreditCardStackTest {
     }
 
     @Test
+    fun threeCardVerticalSwipesReverseDirectionAndKeepSingleSelection() {
+        var activeCardId: String? = null
+        composeRule.setContent {
+            MyFinHubTheme {
+                CreditCardStack(
+                    cards = testCards(3),
+                    secretState = CardSecretUiState.Hidden(),
+                    onActiveCardChanged = { activeCardId = it },
+                    onOpenCard = {},
+                    onDeleteCard = {},
+                )
+            }
+        }
+        composeRule.waitUntil { activeCardId == "card-a" }
+        composeRule.onNodeWithTag("credit_card_card-a").performTouchInput {
+            val inset = (bottom - top) * .18f
+            swipeUp(startY = bottom - inset, endY = top + inset, durationMillis = 400L)
+        }
+        composeRule.waitUntil(5_000) { activeCardId == "card-b" }
+        composeRule.onNodeWithTag("credit_card_card-b").performTouchInput {
+            val inset = (bottom - top) * .18f
+            swipeUp(startY = bottom - inset, endY = top + inset, durationMillis = 400L)
+        }
+        composeRule.waitUntil(5_000) { activeCardId == "card-c" }
+        composeRule.onNodeWithTag("credit_card_card-c").performTouchInput {
+            val inset = (bottom - top) * .18f
+            swipeDown(startY = top + inset, endY = bottom - inset, durationMillis = 400L)
+        }
+        composeRule.waitUntil(5_000) { activeCardId == "card-b" }
+        composeRule.onNodeWithContentDescription("Κάρτα 2 από 3: Premium Midnight, ενεργή")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun selectedCardSurvivesSavedInstanceStateAndReconcilesRemovedCards() {
+        val cards = mutableStateOf(testCards(3))
+        var activeCardId: String? = null
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            MyFinHubTheme {
+                CreditCardStack(
+                    cards = cards.value,
+                    secretState = CardSecretUiState.Hidden(),
+                    onActiveCardChanged = { activeCardId = it },
+                    onOpenCard = {},
+                    onDeleteCard = {},
+                )
+            }
+        }
+        composeRule.waitUntil { activeCardId == "card-a" }
+        composeRule.onNodeWithTag("credit_card_dot_card-c").performClick()
+        composeRule.waitUntil(5_000) { activeCardId == "card-c" }
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Κάρτα 3 από 3: Bonus Visa Gold, ενεργή")
+            .assertIsDisplayed()
+        composeRule.runOnIdle { cards.value = cards.value.filterNot { it.id == "card-c" } }
+        composeRule.waitUntil(5_000) { activeCardId == "card-a" }
+        composeRule.onNodeWithContentDescription("Κάρτα 1 από 2: Visa Classic, ενεργή")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("credit_card_dot_card-b").performClick()
+        composeRule.waitUntil(5_000) { activeCardId == "card-b" }
+    }
+
+    @Test
     fun paginationDot_selectsCardByStableId() {
         var activeCardId: String? = null
         composeRule.setContent {
@@ -115,7 +183,44 @@ class CreditCardStackTest {
     }
 
     @Test
-    fun deleteCancel_restoresNormalCardState() {
+    fun twelveCardsKeepAll48dpPaginationTargetsReachableOnPhoneWidth() {
+        val cards = (0 until 12).map { index ->
+            MoneyCard(
+                id = "card-many-$index",
+                nickname = "Card ${index + 1}",
+                last4 = index.toString().padStart(4, '0'),
+                kind = if (index % 2 == 0) "Χρεωστική" else "Πιστωτική",
+                currentBalance = 0.0,
+                limit = if (index % 2 == 0) null else 1000.0,
+                vaultState = VaultState.AVAILABLE,
+                network = "VISA",
+                bankId = "piraeus",
+            )
+        }
+        var active: String? = null
+        composeRule.setContent {
+            MyFinHubTheme {
+                CreditCardStack(
+                    cards = cards,
+                    secretState = CardSecretUiState.Hidden(),
+                    onActiveCardChanged = { active = it },
+                    onOpenCard = {},
+                    onDeleteCard = {},
+                )
+            }
+        }
+        composeRule.waitUntil { active == "card-many-0" }
+        composeRule.onNodeWithTag("credit_card_dot_card-many-11")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitUntil(5_000) { active == "card-many-11" }
+        composeRule.onNodeWithContentDescription("Κάρτα 12 από 12: Card 12, ενεργή")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun archiveCancel_restoresNormalCardState() {
         composeRule.setContent {
             MyFinHubTheme {
                 CreditCardStack(
@@ -128,8 +233,9 @@ class CreditCardStackTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("Διαγραφή κάρτας").performClick()
+        composeRule.onNodeWithContentDescription("Αρχειοθέτηση κάρτας").performClick()
         composeRule.onNodeWithTag("card_delete_slider").assertIsDisplayed()
+        composeRule.onNodeWithText("ΣΥΡΕ ΓΙΑ ΑΡΧΕΙΟΘΕΤΗΣΗ").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Ακύρωση").performClick()
         assertTrue(
             runCatching { composeRule.onNodeWithTag("card_delete_slider").fetchSemanticsNode() }.isFailure,
@@ -138,7 +244,35 @@ class CreditCardStackTest {
     }
 
     @Test
-    fun deleteAboveThreshold_requestsStableId_andParentCommitAllowsEmptyStack() {
+    fun archiveHasAccessibleTwoTapConfirmationWithoutSwipe() {
+        val archived = mutableListOf<String>()
+        composeRule.setContent {
+            MyFinHubTheme {
+                CreditCardStack(
+                    cards = testCards(1),
+                    secretState = CardSecretUiState.Hidden(),
+                    onActiveCardChanged = {},
+                    onOpenCard = {},
+                    onDeleteCard = { archived += it },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("Επιβεβαίωση αρχειοθέτησης")
+            .assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Αρχειοθέτηση κάρτας").performClick()
+        composeRule.onNodeWithTag("card_delete_slider").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Επιβεβαίωση αρχειοθέτησης")
+            .assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue("First tap must not archive", archived.isEmpty()) }
+        composeRule.onNodeWithContentDescription("Επιβεβαίωση αρχειοθέτησης")
+            .performClick()
+        composeRule.runOnIdle { assertEquals(listOf("card-a"), archived) }
+    }
+
+    @Test
+    fun archiveAboveThreshold_requestsStableId_andParentCommitAllowsEmptyStack() {
+        // Use normal motion: the canonical write must not wait for decoration.
+        setAnimatorDurationScale(1f)
         val deleted = mutableListOf<String>()
         val cards = mutableStateOf(testCards(1))
 
@@ -157,11 +291,16 @@ class CreditCardStackTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("Διαγραφή κάρτας").performClick()
+        composeRule.onNodeWithContentDescription("Αρχειοθέτηση κάρτας").performClick()
+        composeRule.onNodeWithText("Δεν ακυρώνεται η τραπεζική κάρτα", substring = true)
+            .assertIsDisplayed()
         val slider = composeRule.onNodeWithTag("card_delete_slider")
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(.91f) }
         slider.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         slider.performKeyInput { pressKey(Key.Enter) }
+        composeRule.runOnIdle {
+            assertEquals("Archive must not wait for animation", listOf("card-a"), deleted)
+        }
 
         composeRule.waitUntil(timeoutMillis = TimeUnit.SECONDS.toMillis(5)) {
             deleted == listOf("card-a") && cards.value.isEmpty()

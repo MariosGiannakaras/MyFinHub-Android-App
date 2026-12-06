@@ -9,11 +9,25 @@ data class HomeUiState(
     val monthFlow: HomeMonthFlow,
     val quickEntryOpen: Boolean = false,
     val selectedQuickEntryType: HomeQuickEntryType? = null,
+    /** Full canonical source counts, including rows not shown as Home accounts. */
+    val accountSourceIdCounts: Map<String, Int>? = null,
+    /** All canonical scheduled IDs, including obligations hidden by Home's top-three cutoff. */
+    val attentionSourceIdCounts: Map<String, Int>? = null,
 ) {
+    /** Resolve exactly one current Home alert, never the first matching source row. */
+    fun uniqueAttention(id: String): HomeAttentionItem? {
+        if (id.isBlank() || id != id.trim()) return null
+        val counts = attentionSourceIdCounts
+            ?: attentionItems.groupingBy(HomeAttentionItem::id).eachCount()
+        if (counts[id] != 1) return null
+        return attentionItems.singleOrNull { it.id == id }
+    }
+
+    /** Owner-defined Home headline, not the portfolio's available-money balance. */
     val liquidTotal: Double
-        get() = accounts
-            .filter { account -> account.group == HomeAccountGroup.LIQUID }
-            .sumOf(HomeAccount::balance)
+        get() = accounts.filter {
+            it.primaryRole == HomePrimaryRole.CASH || it.primaryRole == HomePrimaryRole.PAYROLL
+        }.sumOf(HomeAccount::balance)
 }
 
 data class HomeAccount(
@@ -25,7 +39,16 @@ data class HomeAccount(
     val isPrimary: Boolean = false,
     val balanceTrend: List<Double> = listOf(balance, balance),
     val institution: String? = null,
+    val providerId: String? = null,
+    val primaryRole: HomePrimaryRole? = null,
+    val balanceChange30d: Double? = null,
+    val monthBoundaryIndex: Int = 0,
+    val previousMonthTrend: List<Double> = emptyList(),
+    val savingsTarget: Double? = null,
+    val savingsTargetRate: Double? = null,
 )
+
+enum class HomePrimaryRole { CASH, PAYROLL, SAVINGS }
 
 enum class HomeAccountGroup {
     LIQUID,
@@ -106,9 +129,8 @@ fun reduceHomeState(state: HomeUiState, action: HomeAction): HomeUiState = when 
     HomeAction.OpenQuickEntry -> state.copy(quickEntryOpen = true, selectedQuickEntryType = null)
     HomeAction.CloseQuickEntry -> state.copy(quickEntryOpen = false, selectedQuickEntryType = null)
     is HomeAction.SelectQuickEntry -> state.copy(selectedQuickEntryType = action.type)
-    is HomeAction.DismissAttention -> state.copy(
-        attentionItems = state.attentionItems.filterNot { it.id == action.id },
-    )
+    is HomeAction.DismissAttention -> if (state.uniqueAttention(action.id) == null) state
+        else state.copy(attentionItems = state.attentionItems.filterNot { it.id == action.id })
 }
 
 /** Explicit preview/test fixture. Production state is always projected from the canonical document. */
@@ -121,7 +143,10 @@ fun syntheticHomeUiState(): HomeUiState = HomeUiState(
             balance = 185.40,
             group = HomeAccountGroup.LIQUID,
             isPrimary = true,
+            primaryRole = HomePrimaryRole.CASH,
             balanceTrend = listOf(164.20, 176.80, 153.40, 194.10, 188.60, 181.20, 185.40),
+            balanceChange30d = 21.20,
+            monthBoundaryIndex = 3,
         ),
         HomeAccount(
             id = "piraeus-payroll",
@@ -130,7 +155,10 @@ fun syntheticHomeUiState(): HomeUiState = HomeUiState(
             balance = 2_465.80,
             group = HomeAccountGroup.LIQUID,
             isPrimary = true,
+            primaryRole = HomePrimaryRole.PAYROLL,
             balanceTrend = listOf(2_128.40, 2_094.20, 2_028.70, 1_962.10, 1_884.00, 2_512.30, 2_465.80),
+            balanceChange30d = -45.80,
+            monthBoundaryIndex = 3,
             institution = "Τράπεζα Πειραιώς",
         ),
         HomeAccount(
@@ -140,8 +168,19 @@ fun syntheticHomeUiState(): HomeUiState = HomeUiState(
             balance = 6_240.00,
             group = HomeAccountGroup.SAVINGS,
             isPrimary = true,
+            primaryRole = HomePrimaryRole.SAVINGS,
             balanceTrend = listOf(5_940.00, 5_940.00, 6_040.00, 6_040.00, 6_140.00, 6_140.00, 6_240.00),
+            balanceChange30d = 300.0,
+            monthBoundaryIndex = 3,
             institution = "Τράπεζα Πειραιώς",
+            savingsTarget = 7_000.0,
+            savingsTargetRate = 0.2,
+            previousMonthTrend = listOf(
+                5_840.0, 5_860.0, 5_850.0, 5_885.0, 5_900.0, 5_940.0, 5_975.0,
+                6_000.0, 5_985.0, 6_030.0, 6_050.0, 6_040.0, 6_070.0, 6_100.0,
+                6_120.0, 6_130.0, 6_150.0, 6_140.0, 6_170.0, 6_200.0, 6_215.0,
+                6_220.0, 6_240.0,
+            ),
         ),
         HomeAccount(
             id = "revolut-main",
@@ -171,7 +210,7 @@ fun syntheticHomeUiState(): HomeUiState = HomeUiState(
         HomeAttentionItem(
             id = "transaction-review",
             title = "2 κινήσεις για κατηγοριοποίηση",
-            reason = "Ολοκλήρωσε το Smart Review όταν έχεις χρόνο.",
+            reason = "Έλεγξε τις κινήσεις όταν έχεις χρόνο.",
             dueLabel = "Όποτε θέλεις",
             tone = HomeAttentionTone.INFO,
             action = HomeAttentionAction.ACTIVITY,

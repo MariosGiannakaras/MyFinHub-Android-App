@@ -32,6 +32,34 @@ class DataStoreEncryptedCvvVaultTest {
     }
 
     @Test
+    fun unreadableLegacyCvvKeepsCiphertextForLaterValidRead() = runBlocking {
+        val original = "321".toCharArray()
+        vault.save(cardId, original)
+        original.fill('\u0000')
+
+        val unavailable = DataStoreEncryptedCvvVault(context, object : SecureValueCipher {
+            override fun encrypt(plaintext: ByteArray): EncryptedPayload =
+                error("Unexpected encryption")
+            override fun decrypt(payload: EncryptedPayload): ByteArray =
+                error("Simulated transient Keystore failure")
+        })
+        assertNull(unavailable.load(cardId))
+
+        val invalidPlaintext = DataStoreEncryptedCvvVault(context, object : SecureValueCipher {
+            override fun encrypt(plaintext: ByteArray): EncryptedPayload =
+                error("Unexpected encryption")
+            override fun decrypt(payload: EncryptedPayload): ByteArray =
+                byteArrayOf(0, 1, 2)
+        })
+        assertNull(invalidPlaintext.load(cardId))
+
+        val restored = vault.load(cardId)
+        assertNotNull(restored)
+        assertArrayEquals("321".toCharArray(), restored!!)
+        restored.fill('\u0000')
+    }
+
+    @Test
     fun saveLoadDelete_roundTripsThroughKeystoreWithoutPlaintextAtRest() = runBlocking {
         val cvv = charArrayOf('1', '2', '3')
 
@@ -45,7 +73,15 @@ class DataStoreEncryptedCvvVaultTest {
 
         val dataStoreFile = context.filesDir.resolve("datastore/cvv_vault.preferences_pb")
         if (dataStoreFile.exists()) {
-            assertFalse(dataStoreFile.readBytes().containsSubsequence(byteArrayOf('1'.code.toByte(), '2'.code.toByte(), '3'.code.toByte())))
+            // Preferences DataStore stores string values as protobuf field 1
+            // (0x0A) with a length prefix. A bare "123" occurrence anywhere in
+            // random Base64 ciphertext is NOT evidence that CVV was persisted
+            // as a plaintext value; that probabilistic test was flaky on AVD.
+            val encodedPlaintextValue = byteArrayOf(0x0A, 0x03, 0x31, 0x32, 0x33)
+            assertFalse(
+                "CVV must not be persisted as a plaintext protobuf string value",
+                dataStoreFile.readBytes().containsSubsequence(encodedPlaintextValue),
+            )
         }
 
         vault.delete(cardId)

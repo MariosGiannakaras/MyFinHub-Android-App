@@ -7,22 +7,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 
-/** Desktop-equivalent outstanding balance for one lending person. */
-internal fun CanonicalFinanceDocument.lendingOutstandingForPerson(person: String): Double {
+/** Web lendingOutstandingFor(data, person, asOf): exclude future/undated events for dated validation. */
+internal fun CanonicalFinanceDocument.lendingOutstandingForPerson(
+    person: String, asOf: String? = null,
+): Double {
     val target = person.trim()
-    if (target.isBlank()) return 0.0
-
-    var outstanding = seed.entryArray("lending")
-        .mapNotNull { it as? JsonObject }
-        .filter { it.entryString("person")?.trim() == target }
-        .sumOf { it.entryNumber("outstanding") ?: 0.0 }
-
-    state.entryArray("events")
-        .mapNotNull { it as? JsonObject }
-        .filter { it.entryString("person")?.trim() == target }
-        .forEach { event -> outstanding += event.entryNumber("receivableDelta") ?: 0.0 }
-
-    return outstanding
+    if (target.isEmpty()) return 0.0
+    return canonicalLendingPersonRows(asOf).firstOrNull { it.person == target }?.outstanding ?: 0.0
 }
 
 /**
@@ -37,11 +28,20 @@ internal fun CanonicalFinanceDocument.creditDebtForCardAt(cardId: String, asOf: 
     var debt = 0.0
     state.entryArray("events").mapNotNull { it as? JsonObject }.forEach { event ->
         val kind = event.entryString("kind").orEmpty()
-        if (kind != "card_purchase" && kind != "card_payment") return@forEach
+        val creditParts = (event["funding"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.filter { it.entryString("kind") == "credit" }
+            .orEmpty()
+        if (kind != "card_purchase" && kind != "card_payment" &&
+            !(kind == "expense" && creditParts.isNotEmpty())
+        ) return@forEach
         if (event.entryString("date").orEmpty() > asOf) return@forEach
 
-        val explicitCardId = event.entryString("cardId")?.trim().orEmpty()
-        val belongsToTarget = if (explicitCardId.isNotBlank()) {
+        // Web cards.ts uses event.cardId truthiness, not trimmed validity:
+        // whitespace is an explicit (orphan) identity and must not become
+        // legacy debt on the oldest card.
+        val explicitCardId = event.entryString("cardId").orEmpty()
+        val belongsToTarget = if (explicitCardId.isNotEmpty()) {
             explicitCardId == target
         } else {
             legacyOwnerId == target
@@ -49,7 +49,14 @@ internal fun CanonicalFinanceDocument.creditDebtForCardAt(cardId: String, asOf: 
         if (!belongsToTarget) return@forEach
 
         val amount = event.entryNumber("amount") ?: 0.0
-        debt += if (kind == "card_purchase") amount else -amount
+        debt += when (kind) {
+            "card_purchase" -> amount
+            "card_payment" -> -amount
+            // Web cards.ts sums each actual credit-funded part, not the cash-funded
+            // component or the full split purchase price.
+            "expense" -> creditParts.sumOf { it.entryNumber("amount") ?: 0.0 }
+            else -> 0.0
+        }
     }
     return max(0.0, debt)
 }

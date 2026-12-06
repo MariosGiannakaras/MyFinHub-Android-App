@@ -22,6 +22,8 @@ fun ApiResult.Failure.toUserNotice(operation: String): UserNotice = UserNotice(
         kind = kind.name,
         statusCode = statusCode,
         retryable = retryable,
+        serverCode = serverCode,
+        requestId = requestId,
     ),
     diagnosticCode = diagnosticCode("API", kind.name, statusCode),
 )
@@ -77,6 +79,9 @@ fun apiFailureMessage(kind: ApiFailureKind): String = when (kind) {
     ApiFailureKind.BUILD_NOT_CONFIGURED -> "Η εφαρμογή δεν έχει έγκυρη ρύθμιση σύνδεσης με το MyFinHub."
     ApiFailureKind.AUTH_REQUIRED -> "Η συνεδρία έληξε. Χρειάζεται νέα σύνδεση."
     ApiFailureKind.MFA_REQUIRED -> "Χρειάζεται ξανά επαλήθευση δύο παραγόντων."
+    ApiFailureKind.APP_LOCK_REQUIRED -> "Απαιτείται νέο τοπικό ξεκλείδωμα του MyFinHub."
+    ApiFailureKind.FORBIDDEN -> "Δεν επιτρέπεται η πρόσβαση σε αυτή τη λειτουργία του MyFinHub."
+    ApiFailureKind.CARD_CLEANUP_REQUIRED -> "Εκκρεμεί ασφαλής διαγραφή στοιχείων κάρτας. Φόρτωσε ξανά τα δεδομένα και ολοκλήρωσε τη διαγραφή πριν από νέα αποθήκευση."
     ApiFailureKind.REVISION_CONFLICT -> "Τα δεδομένα άλλαξαν αλλού και χρειάζονται συγχρονισμό."
     ApiFailureKind.PRECONDITION_REQUIRED -> "Δεν υπάρχει έγκυρη έκδοση δεδομένων για ασφαλή αποθήκευση."
     ApiFailureKind.INVALID_DATA -> "Τα δεδομένα δεν έγιναν δεκτά από το MyFinHub."
@@ -105,6 +110,8 @@ private fun buildSafeDetails(
     kind: String,
     statusCode: Int?,
     retryable: Boolean,
+    serverCode: String? = null,
+    requestId: String? = null,
 ): String = buildString {
     append("Ενέργεια: ")
     append(operation)
@@ -112,6 +119,14 @@ private fun buildSafeDetails(
     append(kind)
     statusCode?.let {
         append("\nHTTP: ")
+        append(it)
+    }
+    serverCode?.let {
+        append("\nΚωδικός server: ")
+        append(it)
+    }
+    requestId?.let {
+        append("\nΑναγνωριστικό αιτήματος: ")
         append(it)
     }
     append("\nΕπανάληψη: ")

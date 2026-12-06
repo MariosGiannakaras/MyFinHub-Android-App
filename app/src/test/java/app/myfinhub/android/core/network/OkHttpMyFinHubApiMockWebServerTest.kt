@@ -149,6 +149,91 @@ class OkHttpMyFinHubApiMockWebServerTest {
     }
 
     @Test
+    fun cardSecretNewWritesRejectInvalidValuesBeforeAnyHttpRequest() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+            val invalidUpdates = listOf(
+                CardSecretUpdate(),
+                CardSecretUpdate(pan = "123456789012345"),
+                CardSecretUpdate(pan = "12345678901234567"),
+                CardSecretUpdate(pan = ""),
+                CardSecretUpdate(expiry = "01/2020"),
+                CardSecretUpdate(expiry = "13/2099"),
+                CardSecretUpdate(cvv = "1234"),
+                CardSecretUpdate(cvv = "  "),
+                CardSecretUpdate(cvv = "１２３"),
+                CardSecretUpdate(pan = "4242424242424242", cvv = "1234"),
+                CardSecretUpdate(pan = "4242424242424242", expiry = "01/2020"),
+            )
+
+            invalidUpdates.forEach { update ->
+                val result = api.saveCardSecrets(session, "card-1", update)
+                assertTrue("Invalid new card-vault write must fail: $update", result is ApiResult.Failure)
+                assertEquals(ApiFailureKind.INVALID_DATA, (result as ApiResult.Failure).kind)
+                assertEquals("No HTTP for rejected card-secret write", 0, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun cardSecretValidPartialNewWriteKeepsOnlySuppliedFieldAndOwnerBearer() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).body(
+                """{"saved":true,"last4":null}""",
+            ).build())
+            val api = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+
+            val result = api.saveCardSecrets(session, "card-1", CardSecretUpdate(cvv = "123"))
+            val request = server.takeRequest()
+            val payload = Json.parseToJsonElement(request.body!!.utf8()).jsonObject
+
+            assertTrue(result is ApiResult.Success)
+            assertEquals("PUT", request.method)
+            assertEquals("/api/card-secrets", request.url.encodedPath)
+            assertEquals("Bearer synthetic-bearer", request.headers["Authorization"])
+            assertFalse(request.headers.names().contains("Cookie"))
+            assertEquals(setOf("cardId", "cvv"), payload.keys)
+            assertEquals("123", payload["cvv"]?.toString()?.trim('"'))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun permanentCardCleanupUsesAtomicServerCommittedDeletionGuard() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).body("""{"deleted":true}""").build())
+            val api = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+
+            val result = api.deleteCommittedCardSecrets(session, "deleted-visa")
+            val request = server.takeRequest()
+            val body = Json.parseToJsonElement(request.body!!.utf8()).jsonObject
+
+            assertTrue(result is ApiResult.Success)
+            assertEquals("DELETE", request.method)
+            assertEquals("/api/card-secrets", request.url.encodedPath)
+            assertEquals("Bearer synthetic-bearer", request.headers["Authorization"])
+            assertFalse(request.headers.names().contains("Cookie"))
+            assertEquals(setOf("cardId", "requireCommittedDeletion"), body.keys)
+            assertEquals("true", body["requireCommittedDeletion"].toString())
+        }
+    }
+
+    @Test
+    fun permanentCardCleanupFailsClosedForAal1BeforeHttp() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val api = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+            val result = api.deleteCommittedCardSecrets(
+                session.copy(assuranceLevel = AssuranceLevel.AAL1), "deleted-visa")
+            assertTrue(result is ApiResult.Failure)
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    @Test
     fun cardSecret404_failsClosedAndPreservesStatus() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -163,6 +248,110 @@ class OkHttpMyFinHubApiMockWebServerTest {
             val failure = result as ApiResult.Failure
             assertEquals(ApiFailureKind.INVALID_DATA, failure.kind)
             assertEquals(404, failure.statusCode)
+            assertEquals("CARD_SECRET_NOT_FOUND", failure.serverCode)
+        }
+    }
+
+    @Test
+    fun cardSecretValidationErrorsAndOther404NeverClaimMissingVault() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(404).body(
+                """{"code":"API_NOT_FOUND","requestId":"unsafe","error":"secret"}""",
+            ).build())
+            server.enqueue(MockResponse.Builder().code(400).body(
+                """{"code":"INVALID_CARD_SECRET_REQUEST"}""",
+            ).build())
+            server.enqueue(MockResponse.Builder().code(422).body(
+                """{"code":"INVALID_DATA"}""",
+            ).build())
+            val api = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+            val unrelated404 = api.loadCardSecrets(session, "card-1") as ApiResult.Failure
+            assertEquals(ApiFailureKind.INVALID_DATA, unrelated404.kind)
+            assertEquals(404, unrelated404.statusCode)
+            assertEquals(null, unrelated404.serverCode)
+            assertEquals(null, unrelated404.requestId)
+            for (status in listOf(400, 422)) {
+                val failure = api.loadCardSecrets(session, "card-1") as ApiResult.Failure
+                assertEquals(ApiFailureKind.INVALID_DATA, failure.kind)
+                assertEquals(status, failure.statusCode)
+                assertTrue(failure.serverCode != "CARD_SECRET_NOT_FOUND")
+            }
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    fun financeInvalidData_retainsOnlyValidatedCorrelationFields() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val secret = "PAN 4242424242424242 CVV 999"
+            val id = "123e4567-e89b-42d3-a456-426614174000"
+            server.enqueue(MockResponse.Builder().code(400).body(
+                """{"code":"INVALID_DATA","requestId":"$id","error":"$secret"}""",
+            ).build())
+            val failure = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+                .loadFinanceData(session) as ApiResult.Failure
+            assertEquals(ApiFailureKind.INVALID_DATA, failure.kind)
+            assertFalse(failure.retryable)
+            assertEquals(400, failure.statusCode)
+            assertEquals("INVALID_DATA", failure.serverCode)
+            assertEquals(id, failure.requestId)
+            assertFalse(failure.toString().contains(secret))
+        }
+    }
+
+    @Test
+    fun financeGet400DeviceSessionTouchRace_isSafeRetryableServerErrorWithBoundedMetadata() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val requestId = "123e4567-e89b-42d3-a456-426614174000"
+            val secret = "token=synthetic-secret PAN 4242424242424242"
+            server.enqueue(MockResponse.Builder().code(400).body(
+                """{"code":"DEVICE_REGISTRY_UNAVAILABLE","requestId":"$requestId","error":"$secret"}""",
+            ).build())
+            // An attacker-controlled or mismatched HTTP status cannot grant
+            // the retry policy, even with an otherwise allowlisted code.
+            server.enqueue(MockResponse.Builder().code(422).body(
+                """{"code":"DEVICE_REGISTRY_UNAVAILABLE","requestId":"$requestId"}""",
+            ).build())
+            val api = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+
+            val first = api.loadFinanceData(session) as ApiResult.Failure
+            assertEquals(ApiFailureKind.SERVER, first.kind)
+            assertTrue(first.retryable)
+            assertEquals(400, first.statusCode)
+            assertEquals("DEVICE_REGISTRY_UNAVAILABLE", first.serverCode)
+            assertEquals(requestId, first.requestId)
+            assertFalse(first.toString().contains(secret))
+            assertEquals("GET", server.takeRequest().method)
+
+            val unexpected422 = api.loadFinanceData(session) as ApiResult.Failure
+            assertEquals(ApiFailureKind.INVALID_DATA, unexpected422.kind)
+            assertFalse(unexpected422.retryable)
+            assertEquals(422, unexpected422.statusCode)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun financeInvalidData_discardsUntrustedAndMalformedErrorMetadata() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(422).body(
+                """{"code":"TOKEN_SECRET_123","requestId":"token=user@example.com","error":"secret"}""",
+            ).build())
+            server.enqueue(MockResponse.Builder().code(400).body("not-json").build())
+            val api = OkHttpMyFinHubApi(configuration(server), OkHttpClient())
+            for (expectedStatus in listOf(422, 400)) {
+                val failure = api.loadFinanceData(session) as ApiResult.Failure
+                assertEquals(ApiFailureKind.INVALID_DATA, failure.kind)
+                assertEquals(expectedStatus, failure.statusCode)
+                assertEquals(null, failure.serverCode)
+                assertEquals(null, failure.requestId)
+                assertFalse(failure.toString().contains("secret"))
+                assertFalse(failure.toString().contains("user@example.com"))
+            }
         }
     }
 

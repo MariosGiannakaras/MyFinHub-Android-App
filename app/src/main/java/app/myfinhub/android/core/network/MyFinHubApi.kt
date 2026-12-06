@@ -8,6 +8,60 @@ import app.myfinhub.android.core.data.CanonicalWriteReceipt
 interface MyFinHubApi {
     suspend fun loadFinanceData(session: AuthSession): ApiResult<CanonicalFinanceEnvelope>
 
+    /** Owner-scoped read-only account metadata: IBAN is never part of FinanceData or on-disk cache. */
+    suspend fun loadAccountMetadata(session: AuthSession): ApiResult<Map<String, AccountMetadataRecord>> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Owner+AAL2 Web IBAN metadata write, conditional on the exact server record revision.
+     * Separate from finance JSON, never queued offline or logged as an ordinary mutation.
+     */
+    suspend fun updateAccountIban(
+        session: AuthSession,
+        accountId: String,
+        iban: String?,
+        expectedRevision: Long,
+    ): ApiResult<AccountMetadataRecord> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Owner+AAL2 PATCH Web /api/auth/account; never queued or persisted locally. */
+    suspend fun changeAccountSecurity(
+        session: AuthSession,
+        change: WebAccountSecurityChange,
+    ): ApiResult<WebAccountSecurityReceipt> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Only GET /api/history. No snapshot download, POST undo/redo or offline history cache. */
+    suspend fun loadServerFinanceHistory(
+        session: AuthSession,
+    ): ApiResult<ServerFinanceHistorySummary> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Authenticated owner+AAL2 read of the Web dynamic provider catalog, no asset fetches. */
+    suspend fun loadFinancialProviders(session: AuthSession): ApiResult<List<FinancialProviderRecord>> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Owner+AAL2 service artwork metadata only, strictly scoped to the configured origin. */
+    suspend fun loadRecurringServiceAssets(
+        session: AuthSession,
+    ): ApiResult<List<RecurringServiceAssetRecord>> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Owner+AAL2 read-only Web GET /api/auth/devices, no secret caching. */
+    suspend fun loadDeviceSessions(session: AuthSession): ApiResult<List<DeviceSessionRecord>> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** One explicitly confirmed remote device; neither current-session nor revoke-all. */
+    suspend fun revokeOtherDeviceSession(
+        session: AuthSession, targetSessionId: String,
+    ): ApiResult<List<DeviceSessionRecord>> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Set or clear a nickname for an explicitly selected owner device. */
+    suspend fun renameDeviceSession(
+        session: AuthSession, targetSessionId: String, nickname: String,
+    ): ApiResult<List<DeviceSessionRecord>> =
+        ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
     suspend fun saveMutableState(
         session: AuthSession,
         document: CanonicalFinanceDocument,
@@ -26,6 +80,12 @@ interface MyFinHubApi {
     ): ApiResult<CardSecretWriteReceipt> = ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
 
     suspend fun deleteCardSecrets(
+        session: AuthSession,
+        cardId: String,
+    ): ApiResult<CardSecretDeleteReceipt> = ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
+
+    /** Vault deletion conditioned on a server-confirmed finance profile deletion. */
+    suspend fun deleteCommittedCardSecrets(
         session: AuthSession,
         cardId: String,
     ): ApiResult<CardSecretDeleteReceipt> = ApiResult.Failure(ApiFailureKind.UNSUPPORTED_IN_SYNTHETIC_MODE)
@@ -65,6 +125,10 @@ sealed interface ApiResult<out T> {
         val kind: ApiFailureKind,
         val retryable: Boolean = false,
         val statusCode: Int? = null,
+        /** Allowlisted server error code; never raw error body. */
+        val serverCode: String? = null,
+        /** Strict UUID server request ID for safe support correlation. */
+        val requestId: String? = null,
     ) : ApiResult<Nothing>
 }
 
@@ -72,6 +136,9 @@ enum class ApiFailureKind {
     BUILD_NOT_CONFIGURED,
     AUTH_REQUIRED,
     MFA_REQUIRED,
+    FORBIDDEN,
+    APP_LOCK_REQUIRED,
+    CARD_CLEANUP_REQUIRED,
     REVISION_CONFLICT,
     PRECONDITION_REQUIRED,
     INVALID_DATA,

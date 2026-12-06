@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +31,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -38,10 +43,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -64,9 +71,11 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -80,7 +89,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -91,8 +99,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.myfinhub.android.R
 import app.myfinhub.android.core.ui.FinancialProvider
-import app.myfinhub.android.core.ui.financialProvider
+import app.myfinhub.android.core.ui.financialProviderForCard
 import app.myfinhub.android.designsystem.MyFinHubProviderMark
+import app.myfinhub.android.designsystem.MyFinHubCertifiedProviderMark
+import app.myfinhub.android.designsystem.LocalFinancialProviderCatalog
+import app.myfinhub.android.core.network.certifiedCardMarkForSurface
 import kotlin.math.absoluteValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,6 +111,39 @@ import kotlinx.coroutines.launch
 private const val REFERENCE_CARD_ASPECT_RATIO = 1.586f
 private const val DELETE_THRESHOLD = .90f
 private const val MAX_VISIBLE_LAYERS = 4
+
+/**
+ * Vertical stack behavior is symmetric: upward swipe opens the next card,
+ * downward swipe returns to the previous card (wrapping at both ends).
+ * Both accessibility navigation and touch gestures must use this same rule.
+ */
+internal fun referenceCardOrderAfterSwipe(order: List<String>, direction: Int): List<String> =
+    when {
+        order.size < 2 || direction == 0 -> order
+        direction < 0 -> order.drop(1) + order.first()
+        else -> listOf(order.last()) + order.dropLast(1)
+    }
+
+/** Preserve the user's current top card while the canonical card roster changes. */
+internal fun referenceReconcileCardOrder(order: List<String>, ids: List<String>): List<String> {
+    val liveIds = ids.toSet()
+    val preserved = order.filter(liveIds::contains).distinct()
+    return preserved + ids.filterNot(preserved.toSet()::contains).distinct()
+}
+
+/** Keep a 48dp card selector centered in a bounded, horizontally scrollable indicator strip. */
+internal fun referenceCardDotOffset(
+    activeIndex: Int,
+    stridePx: Int,
+    itemWidthPx: Int,
+    viewportPx: Int,
+    maxScrollPx: Int,
+): Int {
+    if (activeIndex < 0 || stridePx <= 0 || viewportPx <= 0 || maxScrollPx <= 0) return 0
+    val desired = activeIndex.toLong() * stridePx.toLong() -
+        (viewportPx.toLong() - itemWidthPx.toLong()) / 2L
+    return desired.coerceIn(0L, maxScrollPx.toLong()).toInt()
+}
 
 private data class ReferenceStackLayout(
     val y: Dp,
@@ -193,21 +237,92 @@ fun CreditCardStack(
     onOpenCard: (String) -> Unit,
     onDeleteCard: (String) -> Unit,
     modifier: Modifier = Modifier,
+    allowArchive: Boolean = true,
+    unsafeCardIds: Set<String> = emptySet(),
 ) {
+    val idCounts = cards.groupingBy(MoneyCard::id).eachCount()
+    val ambiguousIds = cards.filter { card ->
+        card.id.isBlank() || card.id != card.id.trim() ||
+            idCounts[card.id] != 1 || card.id in unsafeCardIds
+    }.mapTo(mutableSetOf(), MoneyCard::id)
+    if (ambiguousIds.isNotEmpty()) {
+        // The animated stack maps source cards by ID. With duplicate IDs it would
+        // silently collapse rows and could show another card's private face.
+        // Keep every imported card visible, but make only unique identities navigable.
+        Column(
+            modifier = modifier.fillMaxWidth().testTag("credit_card_ambiguous_roster"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Εντοπίστηκαν μη μοναδικές ταυτότητες καρτών. Τα στοιχεία και οι " +
+                    "ενέργειες είναι διαθέσιμα μόνο για κάρτες με μοναδικό ID.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            cards.forEachIndexed { index, card ->
+                val safe = card.id !in ambiguousIds
+                Surface(
+                    modifier = Modifier.fillMaxWidth()
+                        .testTag("credit_card_ambiguous_row_$index"),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(card.nickname, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${canonicalCardMaskedLastFour(card.last4) ?: "••••"} · ${card.kind}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!safe) {
+                            Text(
+                                "Μη μοναδική ή κενή ταυτότητα · μόνο προβολή.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (safe) {
+                                    onActiveCardChanged(card.id)
+                                    onOpenCard(card.id)
+                                }
+                            },
+                            enabled = safe,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Άνοιγμα κάρτας") }
+                    }
+                }
+            }
+        }
+        return
+    }
     val ids = cards.map(MoneyCard::id)
-    var order by remember { mutableStateOf(ids) }
+    // Retain the active card and physical stack order across activity recreation.
+    // ArrayList<String> is supported by Android Bundle's saveable-state registry.
+    var order by rememberSaveable { mutableStateOf(ArrayList(ids)) }
     var deleteArmedId by remember { mutableStateOf<String?>(null) }
     var deleteProgress by remember { mutableFloatStateOf(0f) }
     var deletingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
+    val dotScrollState = rememberScrollState()
     var stackFocused by remember { mutableStateOf(false) }
     val settleOffset = remember { Animatable(0f) }
+    val restackOpacity = remember { Animatable(1f) }
+    var restacking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val providedClipboard = LocalSensitiveClipboardController.current
+    val clipboard = remember(context, providedClipboard) {
+        providedClipboard ?: SensitiveCardClipboard(context.applicationContext)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val reducedMotion = remember(context) {
         runCatching {
             Settings.Global.getFloat(
@@ -221,7 +336,7 @@ fun CreditCardStack(
     val restackDistance = with(density) { 92.dp.toPx() }
 
     LaunchedEffect(ids) {
-        order = order.filter { it in ids } + ids.filterNot(order::contains)
+        order = ArrayList(referenceReconcileCardOrder(order, ids))
     }
 
     val cardById = remember(cards) { cards.associateBy(MoneyCard::id) }
@@ -232,26 +347,51 @@ fun CreditCardStack(
     LaunchedEffect(activeId) {
         deleteArmedId = null
         deleteProgress = 0f
+        statusMessage = ""
         onActiveCardChanged(activeId)
     }
 
     val revealed = (secretState as? CardSecretUiState.Revealed)?.takeIf { it.cardId == activeId }
 
+    // The stack shows owner+AAL2 card secrets just like the secure detail screen.
+    // Never bypass its 30-second, ownership-aware clipboard policy with Compose's
+    // unrestricted LocalClipboardManager. Dispose the copy on card change, reveal
+    // revocation, screen disposal or app backgrounding; leave foreign clips alone.
+    DisposableEffect(clipboard, lifecycleOwner, activeId, revealed != null) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) clipboard.clear()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            clipboard.clear()
+        }
+    }
+
+    // Match uploaded HTML: 150ms departure, 320ms tuck-behind, reduced-motion fallback.
     fun restack(direction: Int) {
-        if (order.size < 2 || deletingId != null || deleteArmedId != null) return
+        if (order.size < 2 || restacking || deletingId != null || deleteArmedId != null) return
+        restacking = true
         val start = dragOffset
         dragOffset = 0f
         dragging = false
         scope.launch {
-            settleOffset.snapTo(start)
-            if (!reducedMotion) {
-                settleOffset.animateTo(
-                    direction.coerceIn(-1, 1) * restackDistance,
-                    animationSpec = tween(150),
-                )
+            try {
+                settleOffset.snapTo(start)
+                restackOpacity.snapTo(1f)
+                if (!reducedMotion) {
+                    settleOffset.animateTo(
+                        direction.coerceIn(-1, 1) * with(density) { 58.dp.toPx() },
+                        animationSpec = tween(150),
+                    )
+                    restackOpacity.animateTo(0f, animationSpec = tween(320))
+                }
+                order = ArrayList(referenceCardOrderAfterSwipe(order, direction))
+                settleOffset.snapTo(0f)
+                restackOpacity.snapTo(1f)
+            } finally {
+                restacking = false
             }
-            order = order.drop(1) + order.first()
-            settleOffset.snapTo(0f)
         }
     }
 
@@ -274,35 +414,44 @@ fun CreditCardStack(
     }
 
     fun copySecret(label: String, value: String?) {
-        if (value.isNullOrBlank()) return
-        clipboard.setText(AnnotatedString(value))
-        statusMessage = "$label αντιγράφηκε"
+        if (value.isNullOrBlank() || revealed == null) return
+        statusMessage = if (clipboard.copy(value)) {
+            "$label αντιγράφηκε προσωρινά"
+        } else {
+            "Δεν ήταν δυνατή η ασφαλής αντιγραφή"
+        }
     }
 
     fun selectCard(cardId: String) {
         val index = order.indexOf(cardId)
-        if (index <= 0 || deletingId != null || deleteArmedId != null) return
+        if (index <= 0 || restacking || deletingId != null || deleteArmedId != null) return
+        // Dot tapping and vertical dragging share the same motion lock; without it
+        // two rapid selections can reorder the original stack twice out of order.
+        restacking = true
         scope.launch {
-            if (!reducedMotion) {
+            try {
+                if (!reducedMotion) {
+                    settleOffset.snapTo(0f)
+                    settleOffset.animateTo(restackDistance * .55f, tween(140))
+                }
+                order = ArrayList(order.drop(index) + order.take(index))
                 settleOffset.snapTo(0f)
-                settleOffset.animateTo(restackDistance * .55f, tween(140))
+            } finally {
+                restacking = false
             }
-            order = order.drop(index) + order.take(index)
-            settleOffset.snapTo(0f)
         }
     }
 
     fun commitDelete(cardId: String) {
-        if (deletingId != null) return
+        if (deletingId != null || activeId != cardId) return
         deleteArmedId = null
         deleteProgress = 0f
-        statusMessage = "Η διαγραφή της κάρτας ξεκίνησε"
+        statusMessage = "Η αρχειοθέτηση της κάρτας ξεκίνησε"
         deletingId = cardId
+        // Confirmation is complete: dispatch the guarded canonical mutation
+        // immediately; visual decoration must never defer an online write.
+        onDeleteCard(cardId)
         scope.launch {
-            // Keep the canonical card in the projected list until the approved shred/collapse
-            // transition has actually been visible. Reduced-motion users skip decoration.
-            if (!reducedMotion) delay(620)
-            onDeleteCard(cardId)
             if (!reducedMotion) delay(80)
             if (deletingId == cardId) deletingId = null
         }
@@ -330,8 +479,8 @@ fun CreditCardStack(
                     contentDescription = "Στοίβα καρτών. Χρησιμοποίησε τα πλήκτρα πάνω και κάτω για αλλαγή κάρτας."
                     customActions = activeCard?.let { card ->
                         listOf(
-                            CustomAccessibilityAction("Προηγούμενη κάρτα") { restack(-1); true },
-                            CustomAccessibilityAction("Επόμενη κάρτα") { restack(1); true },
+                            CustomAccessibilityAction("Προηγούμενη κάρτα") { restack(1); true },
+                            CustomAccessibilityAction("Επόμενη κάρτα") { restack(-1); true },
                             CustomAccessibilityAction("Άνοιγμα λεπτομερειών") { onOpenCard(card.id); true },
                         )
                     }.orEmpty()
@@ -341,8 +490,8 @@ fun CreditCardStack(
                         return@onPreviewKeyEvent false
                     }
                     when (event.key) {
-                        Key.DirectionUp -> { restack(-1); true }
-                        Key.DirectionDown -> { restack(1); true }
+                        Key.DirectionUp -> { restack(1); true }
+                        Key.DirectionDown -> { restack(-1); true }
                         Key.Enter, Key.Spacebar -> {
                             activeCard?.let { onOpenCard(it.id) }
                             activeCard != null
@@ -392,11 +541,11 @@ fun CreditCardStack(
                             rotationZ = layout.rotation
                             rotationX = if (isTop) tiltX else 0f
                             rotationY = if (isTop) tiltY else 0f
-                            alpha = layoutAlpha
+                            alpha = layoutAlpha * (if (isTop) restackOpacity.value else 1f)
                             cameraDistance = 18f * density.density
                         }
                         .then(
-                            if (isTop && deleteArmedId == null && deletingId == null) {
+                            if (isTop && deleteArmedId == null && deletingId == null && !restacking) {
                                 Modifier.pointerInput(card.id) {
                                     detectDragGestures(
                                         onDragStart = {
@@ -447,20 +596,25 @@ fun CreditCardStack(
 
                     ReferenceCardFace(
                         card = card,
-                        visual = remember(card.id, card.bankId, card.nickname) { visualForReferenceCard(card) },
+                        visual = remember(card.id, card.bankId, card.nickname, card.designId, card.canonicalKind, card.formFactor, card.network) {
+                            visualForReferenceCard(card)
+                        },
                         revealed = revealed?.takeIf { isTop },
                         isTop = isTop,
                         deleteArmed = deleteArmedId == card.id,
                         deleteProgress = deleteProgress,
                         deleting = deletingId == card.id,
                         reducedMotion = reducedMotion,
+                        allowArchive = allowArchive,
                         onCopyNumber = { copySecret("Ο αριθμός", revealed?.pan) },
                         onCopyExpiry = { copySecret("Η λήξη", revealed?.expiry) },
                         onCopyCvv = { copySecret("Το CVV", revealed?.cvv) },
                         onOpen = { onOpenCard(card.id) },
                         onDeleteRequested = {
-                            deleteArmedId = card.id
-                            deleteProgress = 0f
+                            if (allowArchive) {
+                                deleteArmedId = card.id
+                                deleteProgress = 0f
+                            }
                         },
                         onDeleteCancelled = {
                             deleteArmedId = null
@@ -485,39 +639,80 @@ fun CreditCardStack(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.testTag("credit_card_stack_dots"),
+        // Keep the original compact, centered dots with few cards. Only when 48dp
+        // accessible targets exceed the phone width does the indicator strip scroll.
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
-            ids.forEachIndexed { index, cardId ->
-                val card = cardById[cardId] ?: return@forEachIndexed
-                if (card.id != deletingId) {
-                    val active = card.id == activeId
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clickable(
-                                enabled = !active && deletingId == null && deleteArmedId == null,
-                                role = Role.Button,
-                                onClick = { selectCard(card.id) },
-                            )
-                            .semantics {
-                                contentDescription = "Κάρτα ${index + 1} από ${ids.size}: ${card.nickname}${if (active) ", ενεργή" else ""}"
-                            }
-                            .testTag("credit_card_dot_${card.id}"),
-                        contentAlignment = Alignment.Center,
-                    ) {
+            val dotStride = 49.dp
+            val overflow = dotStride * ids.size > maxWidth
+            LaunchedEffect(
+                activeId, overflow, dotScrollState.maxValue, dotScrollState.viewportSize,
+            ) {
+                if (overflow && dotScrollState.viewportSize > 0) {
+                    val index = ids.indexOf(activeId)
+                    val offset = referenceCardDotOffset(
+                        activeIndex = index,
+                        stridePx = with(density) { dotStride.roundToPx() },
+                        itemWidthPx = with(density) { 48.dp.roundToPx() },
+                        viewportPx = dotScrollState.viewportSize,
+                        maxScrollPx = dotScrollState.maxValue,
+                    )
+                    if (reducedMotion) dotScrollState.scrollTo(offset)
+                    else dotScrollState.animateScrollTo(offset)
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .then(if (overflow) Modifier.fillMaxWidth().horizontalScroll(dotScrollState) else Modifier)
+                    .testTag("credit_card_stack_dots"),
+            ) {
+                ids.forEachIndexed { index, cardId ->
+                    val card = cardById[cardId] ?: return@forEachIndexed
+                    if (card.id != deletingId) {
+                        val active = card.id == activeId
                         Box(
-                            Modifier
-                                .width(if (active) 22.dp else 7.dp)
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) Color(0xFF4777D6) else Color(0xFFBDC9DB)),
-                        )
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable(
+                                    enabled = !active && !restacking &&
+                                        deletingId == null && deleteArmedId == null,
+                                    role = Role.Button,
+                                    onClick = { selectCard(card.id) },
+                                )
+                                .semantics {
+                                    contentDescription = "Κάρτα ${index + 1} από ${ids.size}: ${card.nickname}${if (active) ", ενεργή" else ""}"
+                                }
+                                .testTag("credit_card_dot_${card.id}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(if (active) 22.dp else 7.dp)
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) Color(0xFF4777D6) else Color(0xFFBDC9DB)),
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        // The artwork uses tiny fixed-size card text. At enlarged system fonts,
+        // expose the active card name separately without revealing secret values.
+        if (density.fontScale >= 1.3f && activeCard != null) {
+            Text(
+                "Ενεργή κάρτα: ${activeCard.nickname}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().testTag("credit_card_active_label"),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         Text(
@@ -540,6 +735,7 @@ private fun ReferenceCardFace(
     deleteProgress: Float,
     deleting: Boolean,
     reducedMotion: Boolean,
+    allowArchive: Boolean,
     onCopyNumber: () -> Unit,
     onCopyExpiry: () -> Unit,
     onCopyCvv: () -> Unit,
@@ -603,9 +799,9 @@ private fun ReferenceCardFace(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (isTop) {
+                if (isTop && allowArchive) {
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        ReferenceActionButton(label = "Διαγραφή κάρτας", onClick = onDeleteRequested) {
+                        ReferenceActionButton(label = "Αρχειοθέτηση κάρτας", onClick = onDeleteRequested) {
                             ReferenceTrashGlyph(visual.text)
                         }
                     }
@@ -614,7 +810,7 @@ private fun ReferenceCardFace(
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ReferenceSecretLine(
-                    text = revealed?.pan?.let(::referenceFormatPan) ?: "—",
+                    text = revealed?.pan?.let(::referenceFormatPan) ?: ("•••• •••• •••• " + (canonicalCardDisplayLastFour(card.last4) ?: "••••")),
                     color = visual.text,
                     copyLabel = "Αντιγραφή αριθμού",
                     copyEnabled = revealed?.pan != null,
@@ -627,7 +823,7 @@ private fun ReferenceCardFace(
                 ) {
                     ReferenceSecretField(
                         label = "VALID THRU",
-                        value = revealed?.expiry ?: "—",
+                        value = revealed?.expiry ?: "••/••",
                         color = visual.text,
                         muted = visual.muted,
                         copyLabel = "Αντιγραφή λήξης",
@@ -637,7 +833,7 @@ private fun ReferenceCardFace(
                     )
                     ReferenceSecretField(
                         label = "CVV",
-                        value = revealed?.cvv ?: "—",
+                        value = revealed?.cvv ?: "•••",
                         color = visual.text,
                         muted = visual.muted,
                         copyLabel = "Αντιγραφή CVV",
@@ -696,7 +892,23 @@ private fun ReferenceSurfaceDecoration(visual: ReferenceCardVisual) {
 
 @Composable
 private fun ReferenceBrandMark(visual: ReferenceCardVisual, card: MoneyCard) {
-    val provider = financialProvider(card.bankId, visual.label)
+    // Per Web, card-mark tone is the CARD'S own surface, not the application theme.
+    val record = LocalFinancialProviderCatalog.current.firstOrNull { it.id == card.bankId }
+    val certified = certifiedCardMarkForSurface(
+        catalog = LocalFinancialProviderCatalog.current,
+        bankId = card.bankId,
+        surfaceLuminance = visual.colors.firstOrNull()?.luminance() ?: 1f,
+    )
+    if (record != null && certified != null) {
+        MyFinHubCertifiedProviderMark(
+            providerId = record.id, asset = certified,
+            fallbackLabel = record.shortName,
+            modifier = Modifier.height(27.dp).widthIn(max = 92.dp),
+            contentDescription = record.displayName,
+        )
+        return
+    }
+    val provider = financialProviderForCard(card.bankId, visual.label)
     if (provider == null) {
         Text(
             visual.label,
@@ -757,13 +969,14 @@ private fun ReferenceSecretLine(
             maxLines = 1,
             modifier = Modifier.weight(1f),
         )
-        ReferenceActionButton(
-            label = copyLabel,
-            enabled = copyEnabled,
-            compactVisual = true,
-            onClick = onCopy,
-        ) {
-            ReferenceCopyGlyph(color.copy(alpha = if (copyEnabled) 1f else .45f))
+        if (copyEnabled) {
+            ReferenceActionButton(
+                label = copyLabel,
+                compactVisual = true,
+                onClick = onCopy,
+            ) {
+                ReferenceCopyGlyph(color)
+            }
         }
     }
 }
@@ -789,13 +1002,14 @@ private fun ReferenceSecretField(
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
             )
-            ReferenceActionButton(
-                label = copyLabel,
-                enabled = copyEnabled,
-                compactVisual = true,
-                onClick = onCopy,
-            ) {
-                ReferenceCopyGlyph(color.copy(alpha = if (copyEnabled) 1f else .45f))
+            if (copyEnabled) {
+                ReferenceActionButton(
+                    label = copyLabel,
+                    compactVisual = true,
+                    onClick = onCopy,
+                ) {
+                    ReferenceCopyGlyph(color)
+                }
             }
         }
     }
@@ -887,12 +1101,18 @@ private fun ReferenceDeleteConfirmation(
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Διαγραφή κάρτας;", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Αρχειοθέτηση κάρτας;", color = Color.White, fontWeight = FontWeight.Bold)
                 Text(
-                    "Σύρε το κόκκινο χειριστήριο μέχρι τέρμα δεξιά. Η ενέργεια δεν αναιρείται.",
+                    "Σύρε δεξιά ή πάτησε ✓ για αρχειοθέτηση. Οι κινήσεις και οι οφειλές διατηρούνται. Δεν ακυρώνεται η τραπεζική κάρτα.",
                     color = Color.White.copy(alpha = .76f),
-                    fontSize = 9.sp,
+                    fontSize = 12.sp,
                 )
+            }
+            // The first tap arms this confirmation. An explicit accessible
+            // second tap avoids requiring a horizontal drag on a touch screen.
+            // Keep the existing swipe and keyboard confirmation paths intact.
+            ReferenceActionButton(label = "Επιβεβαίωση αρχειοθέτησης", onClick = onCommit) {
+                Text("✓", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             ReferenceActionButton(label = "Ακύρωση", onClick = onCancel) {
                 ReferenceCloseGlyph(Color.White)
@@ -912,7 +1132,7 @@ private fun ReferenceDeleteConfirmation(
                         onProgress(requested.coerceIn(0f, 1f))
                         true
                     }
-                    contentDescription = "Σύρε για οριστική διαγραφή"
+                    contentDescription = "Σύρε για αρχειοθέτηση κάρτας"
                 }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -961,7 +1181,7 @@ private fun ReferenceDeleteConfirmation(
                     .background(Brush.horizontalGradient(listOf(Color(0x55FF5469), Color(0xCCFF3552)))),
             )
             Text(
-                "ΣΥΡΕ ΓΙΑ ΔΙΑΓΡΑΦΗ",
+                "ΣΥΡΕ ΓΙΑ ΑΡΧΕΙΟΘΕΤΗΣΗ",
                 color = Color.White.copy(alpha = .82f - progress * .35f),
                 fontSize = 9.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -1072,36 +1292,43 @@ private fun ReferenceCloseGlyph(color: Color) {
 private fun referenceFormatPan(value: String): String =
     value.filter(Char::isDigit).chunked(4).joinToString(" ")
 
-private fun visualForReferenceCard(card: MoneyCard): ReferenceCardVisual {
-    val bank = card.bankId.trim().lowercase()
-    val searchable = "${card.id} ${card.nickname}".lowercase()
-    val variants = when {
-        bank == "piraeus" || (bank.isBlank() && ("piraeus" in searchable || "πειρ" in searchable)) -> piraeusVisuals
-        bank == "revolut" || (bank.isBlank() && "revolut" in searchable) -> revolutVisuals
-        bank == "alpha" || bank == "alpha-bank" || (bank.isBlank() && "alpha" in searchable) -> alphaVisuals
-        bank == "payzy" || (bank.isBlank() && "payzy" in searchable) -> payzyVisuals
-        bank == "viva" || bank == "viva-wallet" || (bank.isBlank() && "viva" in searchable) -> vivaVisuals
-        else -> null
-    }
-    if (variants != null) {
-        return variants[stableReferenceHash(card.id).absoluteValue % variants.size]
-    }
+/**
+ * Native mapping for the authoritative Web defaultDesignForCard (cardDesigns.ts).
+ * Design choice uses persisted designId and semantic card attributes, never card.id hash.
+ */
+internal fun referenceVisualTemplateId(card: MoneyCard): String {
+    val known = (piraeusVisuals + revolutVisuals + alphaVisuals + payzyVisuals + vivaVisuals)
+        .map(ReferenceCardVisual::templateId).toSet() + "custom"
+    card.designId?.takeIf(known::contains)?.let { return it }
 
-    val hue = (stableReferenceHash(card.id).absoluteValue % 360).toFloat()
-    return ReferenceCardVisual(
-        templateId = "custom",
-        brand = ReferenceBrand.CUSTOM,
-        label = card.nickname.ifBlank { card.bankId.ifBlank { "Card" } },
-        colors = listOf(
-            Color.hsv(hue, .68f, .72f),
-            Color.hsv((hue + 28f) % 360f, .62f, .52f),
-        ),
-        text = Color.White,
-    )
+    val bank = card.bankId.trim().lowercase()
+    val kind = card.canonicalKind.ifBlank {
+        if (card.kind.contains("Πιστω", ignoreCase = true)) "credit" else "debit"
+    }
+    val form = card.formFactor?.takeIf(String::isNotBlank) ?: "physical"
+    return when (bank) {
+        "piraeus" -> when {
+            kind == "credit" -> "piraeus-green"
+            form == "virtual" -> "piraeus-virtual"
+            else -> "piraeus-yellow"
+        }
+        "revolut" -> "revolut"
+        "alpha", "alpha-bank" -> if (kind == "credit") "alpha-bonus" else "alpha"
+        "payzy" -> if (form == "virtual") "payzy" else "payzy-physical"
+        "viva", "viva-wallet" -> if (form == "virtual") "viva-digital" else "viva"
+        else -> "custom"
+    }
 }
 
-private fun stableReferenceHash(value: String): Int {
-    var hash = 0
-    value.forEach { character -> hash = hash * 31 + character.code }
-    return if (hash == Int.MIN_VALUE) 0 else hash
+private fun visualForReferenceCard(card: MoneyCard): ReferenceCardVisual {
+    val template = referenceVisualTemplateId(card)
+    return (piraeusVisuals + revolutVisuals + alphaVisuals + payzyVisuals + vivaVisuals)
+        .firstOrNull { it.templateId == template }
+        ?: ReferenceCardVisual(
+            templateId = "custom",
+            brand = ReferenceBrand.CUSTOM,
+            label = card.nickname.ifBlank { card.bankId.ifBlank { "Card" } },
+            colors = listOf(Color(0xFF3C78CE), Color(0xFF4B4DB8)),
+            text = Color.White,
+        )
 }

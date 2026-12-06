@@ -1,6 +1,7 @@
 package app.myfinhub.android.core.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -28,6 +29,49 @@ class OfflinePendingMutationSemanticsTest {
         }
     }
 
+
+    @Test
+    fun fullHistoricalOverrideRoundTripsThroughEncryptedOfflineIntentWithoutEventExtras() {
+        val legacy = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[
+              {"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}],
+              "transactions":[{"id":"old","date":"2026-09-17","type":"expense",
+                "amount":15,"accountId":"cash","note":"Import"}]},
+             "state":{"events":[]}}
+        """.trimIndent()).jsonObject)
+        val mutation = EditCanonicalActivity(
+            "old", "New note", "Άλλο", NOW,
+            date = "2026-09-19", subcategory = "",
+            legacyType = "transfer", legacyAmount = 99.75,
+            legacyFromAccountId = "cash", legacyToAccountId = "bank",
+        )
+        val intent = PendingCanonicalMutationIntent.fromMutation(mutation, "legacy-override")
+        assertEquals(PendingMutationKind.EDIT_ACTIVITY, intent.kind)
+        assertEquals("transfer", intent.payload.string("legacyType"))
+        assertEquals(99.75, intent.payload.number("legacyAmount")!!, 0.001)
+        assertEquals(mutation, intent.asMutation())
+        assertEquals(mutation.apply(legacy).raw, intent.asMutation().apply(legacy).raw)
+        assertEquals(legacy.seed, intent.asMutation().apply(legacy).seed)
+    }
+
+    @Test
+    fun restoreCardIntent_roundTripsAndReconcilesAgainstLatestServerCardState() {
+        val archived = DeactivateCanonicalCard("card-1", NOW).apply(document())
+        val intent = PendingCanonicalMutationIntent.fromMutation(
+            RestoreCanonicalCard("card-1", "2026-10-14T19:00:00Z"),
+            "restore-card",
+        )
+        assertEquals(PendingMutationKind.RESTORE_CARD, intent.kind)
+        assertEquals("card-1", intent.affectedCardId)
+        assertFalse(intent.isSatisfiedBy(archived))
+        val restored = intent.asMutation().apply(archived)
+        val active = restored.state.array("cards").single() as JsonObject
+        assertTrue(active.bool("active") == true)
+        assertEquals(null, active.string("archivedAt"))
+        assertTrue(intent.isSatisfiedBy(restored))
+        assertTrue(reconcileSatisfiedPendingMutations(restored, listOf(intent)).isEmpty())
+    }
+
     @Test
     fun stableEventIdReplay_isIdempotentAndCannotCreateDuplicateEvent() {
         val pending = PendingCanonicalMutationIntent.fromMutation(
@@ -42,6 +86,71 @@ class OfflinePendingMutationSemanticsTest {
             1,
             twice.state.array("events").count { (it as? JsonObject)?.string("id") == "evt-stable" },
         )
+    }
+
+    @Test
+    fun appendReceiptRejectsConflictingOrDuplicateIdsWithoutDroppingUncertainWork() {
+        val mutation = AppendCanonicalEvent(event("evt-stable", "Offline"), NOW)
+        val pending = PendingCanonicalMutationIntent.fromMutation(
+            mutation, "append-conflict", PendingMutationSyncState.NEEDS_REVIEW,
+        )
+        val committed = mutation.apply(document())
+        val original = committed.state.array("events").last() as JsonObject
+        fun replace(vararg rows: JsonObject) = committed.withMutableState(
+            committed.state.updated("events", JsonArray(committed.state.array("events").dropLast(1) + rows)), NOW)
+        val normalized = replace(original.updated("amount", JsonPrimitive(5)))
+        assertTrue(pending.isSatisfiedBy(normalized))
+        assertEquals(normalized.raw, pending.asMutation().apply(normalized).raw)
+        assertTrue(reconcileSatisfiedPendingMutations(normalized, listOf(pending)).isEmpty())
+
+        val legacy = Json.parseToJsonElement(
+            """{"id":"evt-stable","date":"2026-09-04","type":"expense","amount":5,"accountId":"cash"}"""
+        ).jsonObject
+        val collision = committed.withMutableState(
+            committed.state.updated("customTransactions", JsonArray(listOf(legacy))), NOW)
+        listOf(
+            replace(original.updated("note", JsonPrimitive("Different"))),
+            replace(original.updated("amount", JsonPrimitive(6))),
+            replace(original, original),
+            collision,
+        ).forEach { conflicting ->
+            assertFalse(pending.isSatisfiedBy(conflicting))
+            assertEquals(listOf(pending), reconcileSatisfiedPendingMutations(conflicting, listOf(pending)))
+            assertTrue(runCatching { pending.asMutation().apply(conflicting) }.isFailure)
+        }
+
+        val legacyOnly = document().withMutableState(
+            document().state.updated("customTransactions", JsonArray(listOf(legacy))), NOW)
+        assertFalse(pending.isSatisfiedBy(legacyOnly))
+        assertTrue(runCatching { mutation.apply(legacyOnly) }.isFailure)
+    }
+
+    @Test
+    fun conflictProjectionKeepsServerAndValidPrefixWithoutApplyingDependentTail() {
+        val first = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-prefix", "Valid"), NOW), "prefix")
+        val conflicting = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-existing", "Different"), NOW),
+            "conflict", PendingMutationSyncState.NEEDS_REVIEW)
+        val tail = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("evt-existing", NOW), "tail")
+        val server = document()
+        val queue = listOf(first, conflicting, tail)
+        val projection = projectPendingMutationPrefix(server, queue)
+        assertEquals("conflict", projection.blockedIntentId)
+        assertEquals(1, projection.appliedCount)
+        assertEquals(first.asMutation().apply(server).raw, projection.document.raw)
+        assertTrue(projection.document.state.array("events").any {
+            (it as? JsonObject)?.string("id") == "evt-existing"
+        })
+        assertEquals(queue, reconcileSatisfiedPendingMutations(server, queue))
+        assertTrue(runCatching {
+            queue.fold(server) { current, intent -> intent.asMutation().apply(current) }
+        }.isFailure)
+        val healthy = projectPendingMutationPrefix(server, listOf(first))
+        assertEquals(null, healthy.blockedIntentId)
+        assertEquals(1, healthy.appliedCount)
+        assertEquals(first.asMutation().apply(server).raw, healthy.document.raw)
     }
 
     @Test
@@ -243,7 +352,7 @@ class OfflinePendingMutationSemanticsTest {
 
 
     @Test
-    fun neverSentCardCreateThenDeactivate_compactsToNothing() {
+    fun neverSentCardCreateThenArchive_keepsCausalIdentityForFutureRestore() {
         val create = PendingCanonicalMutationIntent.fromMutation(
             CreateCanonicalCard("card-local", "issuer", "Local", "debit", "visa", "physical", null, null, NOW),
             "create-card",
@@ -254,7 +363,32 @@ class OfflinePendingMutationSemanticsTest {
         )
         val afterCreate = compactPendingMutationIntents(emptyList(), create)
         val afterDelete = compactPendingMutationIntents(afterCreate, deactivate)
-        assertTrue(afterDelete.isEmpty())
+        assertEquals(listOf("create-card", "delete-card"), afterDelete.map { it.intentId })
+        // The archive must reach the server even if creation was still unsent,
+        // otherwise an eventual restore could silently lose the card identity.
+        val restored = PendingCanonicalMutationIntent.fromMutation(
+            RestoreCanonicalCard("card-local", NOW), "restore-card",
+        )
+        val afterRestore = compactPendingMutationIntents(afterDelete, restored)
+        assertEquals(3, afterRestore.size)
+        val replay = afterRestore.fold(document()) { result, intent ->
+            intent.asMutation().apply(result)
+        }
+        val card = replay.state.array("cards").mapNotNull { it as? JsonObject }
+            .single { it.string("id") == "card-local" }
+        assertTrue(card.bool("active") == true)
+        assertEquals(null, card.string("archivedAt"))
+        val archiveAgain = PendingCanonicalMutationIntent.fromMutation(
+            DeactivateCanonicalCard("card-local", NOW), "archive-again",
+        )
+        val finalQueue = compactPendingMutationIntents(afterRestore, archiveAgain)
+        assertEquals(4, finalQueue.size)
+        val finalDoc = finalQueue.fold(document()) { result, intent ->
+            intent.asMutation().apply(result)
+        }
+        val finalCard = finalDoc.state.array("cards").mapNotNull { it as? JsonObject }
+            .single { it.string("id") == "card-local" }
+        assertFalse(finalCard.bool("active") ?: true)
     }
 
     @Test

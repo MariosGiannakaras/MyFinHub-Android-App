@@ -1,6 +1,9 @@
 package app.myfinhub.android.core.security
 
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +34,20 @@ class PinAttemptLimiterTest {
         assertFalse(locked.allowed)
         assertEquals(0, locked.attemptsRemaining)
         assertEquals(30_000L, locked.retryAfterMillis)
+    }
+
+    @Test
+    fun concurrentExpiredPenaltyRefreshCannotEraseNewFailure() = runBlocking {
+        val start = 10_000L
+        repeat(5) { limiter.recordFailure(start) }
+        val expired = start + 30_000L
+        coroutineScope {
+            val readers = List(12) { async { limiter.status(expired) } }
+            val failure = async { limiter.recordFailure(expired) }
+            readers.awaitAll()
+            failure.await()
+        }
+        assertEquals(4, limiter.status(expired).attemptsRemaining)
     }
 
     @Test

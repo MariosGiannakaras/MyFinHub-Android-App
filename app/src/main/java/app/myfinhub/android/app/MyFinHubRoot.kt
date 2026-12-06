@@ -1,6 +1,11 @@
 package app.myfinhub.android.app
 
+import android.app.Activity
+import app.myfinhub.android.core.network.reviewableAccountIbanRevision
+import app.myfinhub.android.feature.utilities.AmountVisibilityPreference
+import app.myfinhub.android.feature.receipt.ReceiptImportHost
 import android.content.Context
+import androidx.compose.foundation.background
 import android.os.SystemClock
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -28,10 +33,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,8 +50,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.myfinhub.android.BuildConfig
+import app.myfinhub.android.core.auth.AuthSession
+import app.myfinhub.android.core.auth.matchesSensitiveUiSession
 import app.myfinhub.android.core.config.AppConfiguration
 import app.myfinhub.android.core.network.NetworkStatus
+import app.myfinhub.android.core.network.NetworkClientFactory
+import app.myfinhub.android.core.network.OkHttpMyFinHubApi
+import app.myfinhub.android.core.network.productionNativeAppLockAuthority
+import app.myfinhub.android.core.network.AccountMetadataRecord
+import app.myfinhub.android.core.network.ApiResult
+import app.myfinhub.android.core.network.WebAccountSecurityChange
 import app.myfinhub.android.core.ui.PrivacySafeNoticeHistoryStore
 import app.myfinhub.android.core.ui.PrivacySafeNoticeRecord
 import app.myfinhub.android.core.ui.UserNotice
@@ -65,8 +82,23 @@ import app.myfinhub.android.feature.utilities.AppAppearance
 import app.myfinhub.android.feature.utilities.AppAppearancePreference
 import app.myfinhub.android.feature.utilities.AppDiagnosticsSnapshot
 import java.net.URI
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.merge
+
+/**
+ * A server read started for one owner/bearer may only publish into that same online
+ * authenticated session. The network call may complete after Compose effect cancellation;
+ * checking the ViewModel's live state avoids using the stale snapshot captured by the effect.
+ */
+internal fun mayPublishRootServerSnapshot(
+    expectedSession: AuthSession,
+    currentAuth: AuthShellUiState,
+): Boolean {
+    val ready = currentAuth as? AuthShellUiState.Ready ?: return false
+    return !ready.offline && matchesSensitiveUiSession(expectedSession, ready.session)
+}
 
 /**
  * Production application root.
@@ -82,6 +114,8 @@ fun MyFinHubRoot(
     financeViewModel: FinanceProductViewModel = viewModel(),
     cardSecretViewModel: CardSecretViewModel = viewModel(),
     updateViewModel: UpdateViewModel = viewModel(),
+    bankInboxRequested: Boolean = false,
+    onBankInboxOpened: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -98,11 +132,26 @@ fun MyFinHubRoot(
         appearancePreferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { appearancePreferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    DisposableEffect(lifecycleOwner, updateViewModel) {
+    DisposableEffect(lifecycleOwner, authViewModel, financeViewModel, cardSecretViewModel, updateViewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) updateViewModel.onAppResumed()
+            when (event) {
+                Lifecycle.Event.ON_START -> authViewModel.onAppForegrounded()
+                Lifecycle.Event.ON_RESUME -> updateViewModel.onAppResumed()
+                Lifecycle.Event.ON_STOP -> {
+                    authViewModel.onAppBackgrounded()
+                    // ON_STOP also stops collection; capture/clear immediately rather than
+                    // relying on a later auth recomposition after returning to the foreground.
+                    authViewModel.productContinuationOwner()?.let(financeViewModel::suspendForLock)
+                    cardSecretViewModel.clear()
+                    updateViewModel.clearSession()
+                }
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            authViewModel.onAppForegrounded()
+        }
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             updateViewModel.onAppResumed()
         }
@@ -114,13 +163,79 @@ fun MyFinHubRoot(
         AppAppearance.LIGHT -> false
         AppAppearance.DARK -> true
     }
+    // The manual appearance preference must control system-bar glyph contrast as well as Compose.
+    // enableEdgeToEdge() by itself only reacts to the phone's system theme.
+    SideEffect {
+        (context as? Activity)?.let { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                .isAppearanceLightStatusBars = !darkTheme
+        }
+    }
 
-    val authState by authViewModel.state.collectAsStateWithLifecycle()
-    val financeState by financeViewModel.state.collectAsStateWithLifecycle()
-    val cardSecretState by cardSecretViewModel.state.collectAsStateWithLifecycle()
-    val cardSecretCleanupState by cardSecretViewModel.cleanupState.collectAsStateWithLifecycle()
-    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    val accountMetadataScope = rememberCoroutineScope()
+    var accountMetadataWriteJob by remember { mutableStateOf<Job?>(null) }
+    var accountMetadataSaving by remember { mutableStateOf(false) }
+    val accountMetadataApi = remember {
+        OkHttpMyFinHubApi(AppConfiguration.fromBuildConfig(), NetworkClientFactory.create(), productionNativeAppLockAuthority)
+    }
+    var accountMetadata by remember { mutableStateOf<Map<String, AccountMetadataRecord>>(emptyMap()) }
+    var accountMetadataLoaded by remember { mutableStateOf(false) }
+    var metadataSessionKey by remember { mutableStateOf<AuthSession?>(null) }
+    var serverHistory by remember {
+        mutableStateOf<app.myfinhub.android.core.network.ServerFinanceHistorySummary?>(null)
+    }
+    var serverHistoryLoaded by remember { mutableStateOf(false) }
+    var serverHistorySessionKey by remember { mutableStateOf<AuthSession?>(null) }
+    var serverHistoryRefresh by remember { mutableStateOf(0) }
+    var securityWriteJob by remember { mutableStateOf<Job?>(null) }
+    var securitySaving by remember { mutableStateOf(false) }
+    var securityFeedback by remember { mutableStateOf<String?>(null) }
+
+    val observedAuthState by authViewModel.state.collectAsStateWithLifecycle()
+    val nativeLockRevision by authViewModel.nativeLockRevision.collectAsStateWithLifecycle()
+    // Observe the request authority independently of the asynchronous auth ViewModel
+    // transition so revoked credentials cannot paint another finance frame.
+    val authState = remember(observedAuthState, nativeLockRevision) {
+        val ready = observedAuthState as? AuthShellUiState.Ready
+        if (ready != null && !authViewModel.canPresentNativeLock(ready.session)) {
+            AuthShellUiState.NativeUnavailable(ready.session, message = "Απαιτείται νέο τοπικό ξεκλείδωμα.")
+        } else observedAuthState
+    }
+    val continuationOwner = authViewModel.productContinuationOwner(authState)
+    val productStateHolder = rememberOwnerProductStateHolder(continuationOwner)
     val networkStatus by financeViewModel.networkStatus.collectAsStateWithLifecycle()
+    val observedFinanceState by financeViewModel.state.collectAsStateWithLifecycle()
+    val attachedFinanceOnlineAuthority by financeViewModel.presentationOnlineAuthority.collectAsStateWithLifecycle()
+    val financialProviderCatalog by financeViewModel.financialProviderCatalog.collectAsStateWithLifecycle()
+    val recurringServiceAssets by financeViewModel.recurringServiceAssets.collectAsStateWithLifecycle()
+    val deviceSessions by financeViewModel.deviceSessions.collectAsStateWithLifecycle()
+    val observedCardSecretState by cardSecretViewModel.state.collectAsStateWithLifecycle()
+    val observedCardSecretCleanupState by cardSecretViewModel.cleanupState.collectAsStateWithLifecycle()
+    // LaunchedEffect(session) attaches ViewModels AFTER this frame was composed.
+    // Do not expose the old owner's finance, PAN/CVV or pending vault cleanup
+    // even for one frame while a new owner/bearer/AAL has become authenticated.
+    val activeAuthenticatedSession = (authState as? AuthShellUiState.Ready)?.session
+    val financeSessionAuthorized = (authState as? AuthShellUiState.Ready)?.let { ready ->
+        // Attached online/offline authority is observable separately: if the
+        // cache was already offline, attaching the same bearer must still
+        // recompose this gate after failed online session revalidation.
+        attachedFinanceOnlineAuthority == !ready.offline &&
+            financeViewModel.matchesSensitivePresentationSession(
+                ready.session, allowAutomaticSync = !ready.offline,
+            )
+    } == true
+    val vaultSessionAuthorized = cardVaultServerAccessAllowed(authState, networkStatus) &&
+        cardVaultPresentationAllowed(
+            authState,
+            activeAuthenticatedSession != null &&
+                cardSecretViewModel.matchesSensitivePresentationSession(activeAuthenticatedSession),
+        )
+    val financeState = visibleFinanceStateForSession(financeSessionAuthorized, observedFinanceState)
+    val cardSecretState = visibleCardSecretsForSession(vaultSessionAuthorized, observedCardSecretState)
+    val cardSecretCleanupState = visibleCardCleanupForSession(
+        vaultSessionAuthorized, observedCardSecretCleanupState,
+    )
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     val lastSuccessfulSync by financeViewModel.lastSuccessfulSync.collectAsStateWithLifecycle()
     val latestFinanceState by rememberUpdatedState(financeState)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -136,6 +251,57 @@ fun MyFinHubRoot(
         authState is AuthShellUiState.Ready && financeState is FinanceProductState.Ready
     ) MyFinHubDesignMetrics.productSnackbarBottomClearance else MyFinHubSpacing.sm
 
+    // No disk/cache persistence. A changed, offline or locked session instantly clears values.
+    // LaunchedEffect cancels stale network work on session changes.
+    LaunchedEffect(authState) {
+        securityWriteJob?.cancel()
+        securityWriteJob = null
+        securitySaving = false
+        securityFeedback = null
+        accountMetadataWriteJob?.cancel()
+        accountMetadataWriteJob = null
+        accountMetadataSaving = false
+        accountMetadata = emptyMap()
+        accountMetadataLoaded = false
+        metadataSessionKey = null
+        val ready = authState as? AuthShellUiState.Ready
+        if (ready != null && !ready.offline) {
+            when (val result = accountMetadataApi.loadAccountMetadata(ready.session)) {
+                is ApiResult.Success -> {
+                    if (authViewModel.canPresentNativeLock(ready.session) &&
+                        mayPublishRootServerSnapshot(ready.session, authViewModel.state.value)) {
+                        accountMetadata = result.value
+                        metadataSessionKey = ready.session
+                        accountMetadataLoaded = true
+                    }
+                }
+                is ApiResult.Failure -> Unit
+            }
+        }
+    }
+
+    // This history is an owner+AAL2 read-only server snapshot; never persisted, and
+    // cancellation on auth/session change prevents cross-account display of history.
+    LaunchedEffect(authState, serverHistoryRefresh) {
+        serverHistory = null
+        serverHistoryLoaded = false
+        serverHistorySessionKey = null
+        val ready = authState as? AuthShellUiState.Ready
+        if (ready != null && !ready.offline) {
+            when (val result = accountMetadataApi.loadServerFinanceHistory(ready.session)) {
+                is ApiResult.Success -> {
+                    if (authViewModel.canPresentNativeLock(ready.session) &&
+                        mayPublishRootServerSnapshot(ready.session, authViewModel.state.value)) {
+                        serverHistory = result.value
+                        serverHistorySessionKey = ready.session
+                        serverHistoryLoaded = true
+                    }
+                }
+                is ApiResult.Failure -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(authState) {
         when (val state = authState) {
             is AuthShellUiState.Ready -> {
@@ -143,7 +309,6 @@ fun MyFinHubRoot(
                     session = state.session,
                     allowAutomaticSync = !state.offline,
                 )
-                cardSecretViewModel.attachSession(state.session)
                 if (state.offline) {
                     updateViewModel.clearSession()
                 } else {
@@ -151,18 +316,54 @@ fun MyFinHubRoot(
                 }
             }
             else -> {
-                // Finance clear is intentionally volatile-only; encrypted offline cache survives lock.
-                financeViewModel.clear()
-                cardSecretViewModel.clear()
+                // A lock retains owner-scoped UI inputs only; logout/auth rejection discards them.
+                if (continuationOwner != null) financeViewModel.suspendForLock(continuationOwner)
+                else financeViewModel.clear()
                 updateViewModel.clearSession()
             }
         }
     }
-    LaunchedEffect(financeViewModel, cardSecretViewModel) {
-        financeViewModel.committedCardDeletions.collect { cardId ->
-            cardSecretViewModel.purgeCard(cardId)
+    // Network loss can occur while the auth shell remains online Ready. Independently
+    // revoke the remote vault and any revealed PAN/CVV when connectivity is not
+    // validated; reconnect never auto-reveals the old card.
+    LaunchedEffect(authState, networkStatus) {
+        when (val state = authState) {
+            is AuthShellUiState.Ready -> cardSecretViewModel.attachSession(
+                state.session,
+                allowServerAccess = cardVaultServerAccessAllowed(state, networkStatus),
+            )
+            else -> cardSecretViewModel.clear()
         }
     }
+    // The server-saved finance marker survives process death. Resume vault cleanup only with
+    // an online authenticated session and a freshly confirmed profile deletion.
+    LaunchedEffect(
+        authState, financeState, cardSecretCleanupState,
+        financeSessionAuthorized, vaultSessionAuthorized,
+    ) {
+        // The auth shell can advance before either ViewModel attachment effect.
+        // Never initiate cleanup using a prior owner's server-confirmed marker.
+        if (mayRunCardVaultCleanupForAuth(
+                authState, financeSessionAuthorized, vaultSessionAuthorized,
+            )
+        ) {
+            val pendingIds = financeViewModel.serverConfirmedPendingSecretCleanupIds()
+            when (val cleanup = cardSecretCleanupState) {
+                is CardSecretCleanupUiState.Complete -> {
+                    if (cleanup.cardId in pendingIds) {
+                        financeViewModel.acknowledgeCompletedCardSecretCleanup(cleanup.cardId)
+                    } else {
+                        pendingIds.firstOrNull()?.let(cardSecretViewModel::purgeCard)
+                    }
+                }
+                CardSecretCleanupUiState.Idle ->
+                    pendingIds.firstOrNull()?.let(cardSecretViewModel::purgeCard)
+                is CardSecretCleanupUiState.Cleaning,
+                is CardSecretCleanupUiState.Failure -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(financeState, cardSecretState) {
         if (shouldLogoutForProductAuthRejection(financeState, cardSecretState)) {
             financeViewModel.clear()
@@ -205,72 +406,313 @@ fun MyFinHubRoot(
         networkStatus = networkStatusLabel(networkStatus),
         apiStatus = financeDiagnosticStatus(financeState),
         sessionStatus = authDiagnosticStatus(authState),
-        lastSuccessfulSync = lastSuccessfulSync,
+        lastSuccessfulSync = if (financeSessionAuthorized) lastSuccessfulSync else null,
         lastDiagnosticCode = lastDiagnosticCode,
     )
+    fun currentUpdateSession() = authViewModel.currentNativeReady()
+        ?.takeUnless { it.offline }?.session
+    fun updateActionAuthorized() = currentUpdateSession()?.let(updateViewModel::matchesSession) == true
     val updateController = UpdateController(
         state = updateState,
-        check = { updateViewModel.checkForUpdates() },
-        download = updateViewModel::downloadAvailableUpdate,
-        install = updateViewModel::installReadyUpdate,
+        check = { if (updateActionAuthorized()) updateViewModel.checkForUpdates() },
+        download = { if (updateActionAuthorized()) updateViewModel.downloadAvailableUpdate() },
+        install = {
+            val authorized = currentUpdateSession()
+            if (authorized != null && updateViewModel.matchesSession(authorized)) {
+                updateViewModel.installReadyUpdate { currentUpdateSession() == authorized }
+            }
+        },
         openInstallPermission = {
-            updateViewModel.installPermissionIntent()?.let { intent -> context.startActivity(intent) }
+            if (updateActionAuthorized()) {
+                updateViewModel.installPermissionIntent()?.let { intent -> context.startActivity(intent) }
+            }
         },
     )
 
+    // An account switch or token refresh must never render a previous session's private IBAN,
+    // including the single Compose frame before LaunchedEffect clears the stale response.
+    val activeMetadataSession = authState as? AuthShellUiState.Ready
+    val metadataAuthorized = metadataSessionKey?.let {
+        mayPublishRootServerSnapshot(it, authState)
+    } == true
+    val historyEnabled = activeMetadataSession != null && !activeMetadataSession.offline
+    val historyAuthorized = serverHistorySessionKey?.let {
+        mayPublishRootServerSnapshot(it, authState)
+    } == true
+
+    val bankSmsOwner = (authState as? AuthShellUiState.Ready)?.session?.userId
+        ?.takeIf { financeSessionAuthorized && financeState is FinanceProductState.Ready }
+    val confirmedBankSmsIds = bankSmsOwner?.let(financeViewModel::confirmedBankSmsEvents).orEmpty()
+    LaunchedEffect(bankSmsOwner, confirmedBankSmsIds) {
+        val owner = bankSmsOwner
+        if (owner != null && confirmedBankSmsIds.isNotEmpty()) {
+            val confirmed = confirmedBankSmsIds
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.myfinhub.android.feature.bankalert.BankSmsInboxStore(context).reconcileConfirmed(owner, confirmed)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { /* Still visible, but event ID prevents duplicate creation. */ }
+        }
+    }
+
     MyFinHubTheme(darkTheme = darkTheme) {
         CompositionLocalProvider(LocalUpdateController provides updateController) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                AuthShellScreen(
-                    state = authState,
-                    onSignIn = authViewModel::signIn,
-                    onSubmitTotp = authViewModel::submitTotp,
-                    onEnrollPin = authViewModel::enrollPin,
-                    onVerifyPin = authViewModel::verifyPin,
-                    onBiometricSuccess = authViewModel::biometricSucceeded,
-                    onPinFallbackRequested = authViewModel::requestPinFallback,
-                    readyContent = {
-                        FinanceProductSurface(
-                            state = financeState,
-                            cardSecretState = cardSecretState,
-                            cardSecretCleanupState = cardSecretCleanupState,
-                            onRetryLoad = financeViewModel::retryLoad,
-                            onRetryMutation = financeViewModel::retryPendingMutation,
-                            onUndoPendingChange = financeViewModel::undoLatestPendingMutation,
-                            onLogout = authViewModel::logout,
-                            onHomeAction = financeViewModel::onHomeAction,
-                            onActivityAction = financeViewModel::onActivityAction,
-                            onQuickEntryAction = financeViewModel::onQuickEntryAction,
-                            onSaveBudget = financeViewModel::saveOverallBudget,
-                            onCardDetailOpened = cardSecretViewModel::openCard,
-                            onCardDetailClosed = cardSecretViewModel::closeCard,
-                            onRevealCardSecrets = cardSecretViewModel::reveal,
-                            onHideCardSecrets = cardSecretViewModel::hideSecrets,
-                            onSaveServerCardSecrets = cardSecretViewModel::saveServerSecrets,
-                            onSaveCvv = cardSecretViewModel::saveCvv,
-                            onSaveCardDetails = cardSecretViewModel::saveCardDetailsForCard,
-                            onRetryCardSecretCleanup = cardSecretViewModel::retryPurgeCard,
-                            onDeleteCard = financeViewModel::deleteCard,
-                            onCreateCard = financeViewModel::createCard,
-                            diagnostics = diagnostics,
-                            noticeHistory = noticeHistory,
+            ReceiptImportHost(
+                auth = authState,
+                continuationOwner = continuationOwner,
+                bankInboxRequested = bankInboxRequested,
+                onBankInboxOpened = onBankInboxOpened,
+                existingBankEventIds = (financeState as? FinanceProductState.Ready)?.projection?.document
+                    ?.financeEvents()?.map { it.id }?.toSet().orEmpty(),
+                activeBankDraftId = (financeState as? FinanceProductState.Ready)?.projection
+                    ?.quickEntryState?.activeBankSmsDraftId,
+                currentBankSmsMayHandle = { pending ->
+                    val finance = financeViewModel.state.value as? FinanceProductState.Ready
+                    finance != null && finance.projection.quickEntryState.activeBankSmsDraftId != pending.id &&
+                        finance.projection.document.financeEvents().none { it.id == pending.eventId }
+                },
+                authorized = financeSessionAuthorized && (financeState as? FinanceProductState.Ready)?.let {
+                    !it.saving && it.issue == null
+                } == true,
+                activityItems = (financeState as? FinanceProductState.Ready)?.projection?.activityState?.items.orEmpty(),
+                categoryOptions = (financeState as? FinanceProductState.Ready)?.projection?.activityState?.expenseCategories.orEmpty(),
+                currentReceiptPurchaseMayAssociate = { anchor ->
+                    val finance = financeViewModel.state.value as? FinanceProductState.Ready
+                    finance != null && !finance.saving && finance.issue == null &&
+                        app.myfinhub.android.feature.receipt.receiptAssociationMatches(anchor, finance.projection.activityState.items)
+                },
+                currentOwnerMayEdit = { owner ->
+                    val current = authViewModel.currentNativeReady()
+                    val finance = financeViewModel.state.value as? FinanceProductState.Ready
+                    current != null && current.session.userId == owner &&
+                        finance != null && !finance.saving && finance.issue == null &&
+                        financeViewModel.matchesSensitivePresentationSession(
+                            current.session, allowAutomaticSync = !current.offline,
                         )
-                    },
-                )
-                SnackbarHost(
-                    hostState = snackbarHostState,
+                },
+            ) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = MyFinHubSpacing.md)
-                        .padding(bottom = snackbarBottomPadding),
-                )
-            }
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .statusBarsPadding(),
+                ) {
+                    // Capture the rendered challenge, never the current VM state
+                    // at the later time when a platform callback arrives.
+                    val localLockChallenge = (authState as? AuthShellUiState.Locked)?.challengeId
+                    AuthShellScreen(
+                        state = authState,
+                        onSignIn = authViewModel::signIn,
+                        onSubmitTotp = authViewModel::submitTotp,
+                        onEnrollPin = authViewModel::enrollPin,
+                        onVerifyPin = { pin ->
+                            if (localLockChallenge != null) authViewModel.verifyPin(localLockChallenge, pin)
+                            else pin.fill('\u0000')
+                        },
+                        onBiometricSuccess = {
+                            localLockChallenge?.let(authViewModel::biometricSucceeded)
+                        },
+                        onPinFallbackRequested = {
+                            localLockChallenge?.let(authViewModel::requestPinFallback)
+                        },
+                        onRetryLocalUnlock = authViewModel::retryLocalUnlock,
+                        onLogout = authViewModel::logout,
+                        onResetLocalPin = authViewModel::resetLocalPin,
+                        readyContent = {
+                            FinanceProductSurface(
+                                state = financeState,
+                                productStateHolder = productStateHolder,
+                                accountMetadata = if (metadataAuthorized) accountMetadata else emptyMap(),
+                                accountMetadataLoaded = metadataAuthorized && accountMetadataLoaded,
+                                financialProviderCatalog = if (metadataAuthorized)
+                                    financialProviderCatalog else emptyList(),
+                                recurringServiceAssets = if (metadataAuthorized)
+                                    recurringServiceAssets else emptyList(),
+                                deviceSessions = if (metadataAuthorized) deviceSessions
+                                    else DeviceSessionsUiSnapshot(),
+                                serverHistory = if (historyAuthorized) serverHistory else null,
+                                serverHistoryEnabled = historyEnabled,
+                                serverHistoryLoaded = historyAuthorized && serverHistoryLoaded,
+                                onRefreshServerHistory = { serverHistoryRefresh += 1 },
+                                accountSecurityEnabled = historyEnabled &&
+                                    activeMetadataSession?.session?.assuranceLevel ==
+                                        app.myfinhub.android.core.auth.AssuranceLevel.AAL2,
+                                accountSecuritySaving = securitySaving,
+                                accountSecurityFeedback = securityFeedback,
+                                onChangeAccountSecurity = { change ->
+                                    val authorized = authViewModel.currentNativeReady()
+                                    if (!securitySaving && authorized != null && !authorized.offline &&
+                                        authorized.session.assuranceLevel ==
+                                            app.myfinhub.android.core.auth.AssuranceLevel.AAL2) {
+                                        val original = authorized.session
+                                        securitySaving = true
+                                        securityFeedback = null
+                                        securityWriteJob = accountMetadataScope.launch {
+                                            val reply = accountMetadataApi.changeAccountSecurity(original, change)
+                                            val active = authViewModel.currentNativeReady()
+                                                ?: return@launch
+                                            if (active.offline || active.session.userId != original.userId ||
+                                                active.session.accessToken != original.accessToken) return@launch
+                                            securitySaving = false
+                                            securityFeedback = when (reply) {
+                                                is ApiResult.Success -> when (change) {
+                                                    is WebAccountSecurityChange.Email ->
+                                                        if (reply.value.emailPendingConfirmation)
+                                                            "Ζητήθηκε αλλαγή email. Ελέγξτε το νέο email για επιβεβαίωση."
+                                                        else "Το email ενημερώθηκε στον server."
+                                                    is WebAccountSecurityChange.Password ->
+                                                        "Ο κωδικός ενημερώθηκε στον server. Συνδεθείτε ξανά αν ζητηθεί."
+                                                }
+                                                is ApiResult.Failure ->
+                                                    "Η υπηρεσία δεν επιβεβαίωσε την αλλαγή. Επαληθεύστε τη συνεδρία και δοκιμάστε ξανά."
+                                            }
+                                        }
+                                    }
+                                },
+                                onRevokeDeviceSession = financeViewModel::revokeConfirmedOtherDeviceSession,
+                                onRenameDeviceSession = financeViewModel::renameConfirmedDeviceSession,
+                                cardSecretState = cardSecretState,
+                                cardSecretAccessAllowed = vaultSessionAuthorized,
+                                cardSecretCleanupState = cardSecretCleanupState,
+                                onRetryLoad = financeViewModel::retryLoad,
+                                onRetryMutation = financeViewModel::retryPendingMutation,
+                                onUndoPendingChange = financeViewModel::undoLatestPendingMutation,
+                                onLogout = authViewModel::logout,
+                                onHomeAction = financeViewModel::onHomeAction,
+                                onActivityAction = financeViewModel::onActivityAction,
+                                onQuickEntryAction = financeViewModel::onQuickEntryAction,
+                                onSaveBudget = financeViewModel::saveOverallBudget,
+                                onPlanAction = financeViewModel::onPlanAction,
+                                onSaveCategoryBudget = financeViewModel::saveCategoryBudget,
+                                onDeleteCategoryBudget = financeViewModel::deleteCategoryBudget,
+                                onSaveSubcategoryBudget = financeViewModel::saveSubcategoryBudget,
+                                onDeleteSubcategoryBudget = financeViewModel::deleteSubcategoryBudget,
+                                onDeleteOverallBudget = financeViewModel::deleteOverallBudget,
+                                onSaveMonthlySavingsRate = financeViewModel::saveMonthlySavingsRate,
+                                onToggleTransactionRule = financeViewModel::setTransactionRuleEnabled,
+                                onSaveTransactionRule = financeViewModel::saveTransactionRule,
+                                onSaveCounterparty = financeViewModel::saveCounterparty,
+                                onSaveManagedAccount = financeViewModel::saveManagedAccount,
+                                onDeleteUnusedCustomCashAccount = financeViewModel::deleteUnusedCustomCashAccount,
+                                onReorderCategoryTaxonomy = financeViewModel::reorderCategoryTaxonomy,
+                                onAddCategoryTaxonomy = financeViewModel::addCategoryTaxonomy,
+                                onRenameCategoryTaxonomy = financeViewModel::renameCategoryTaxonomy,
+                                onMoveSubcategoryTaxonomy = financeViewModel::moveSubcategoryTaxonomy,
+                                onRetireCategoryTaxonomy = financeViewModel::retireCategoryTaxonomy,
+                                onSetCategoryIconColor = financeViewModel::setCategoryIconColor,
+                                onSetCategoryIconPack = financeViewModel::setCategoryIconPack,
+                                onSetCategoryIconGlyph = financeViewModel::setCategoryIconGlyph,
+                                onSetDefaultManagedAccount = financeViewModel::setDefaultManagedAccount,
+                                onLinkActivityCounterparty = financeViewModel::linkActivityCounterparty,
+                                onDeleteTransactionRule = financeViewModel::deleteTransactionRule,
+                                onReorderTransactionRule = financeViewModel::reorderTransactionRule,
+                                onSetRecurringStatus = financeViewModel::setRecurringStatus,
+                                onCreateRecurring = financeViewModel::createRecurring,
+                                onEditRecurring = financeViewModel::editRecurring,
+                                onCreateScheduled = financeViewModel::createScheduled,
+                                onCompleteScheduled = financeViewModel::completeScheduled,
+                                onCloseScheduled = financeViewModel::closeScheduled,
+                                onRecordLoanPayment = financeViewModel::recordLoanPayment,
+                                onSaveLoanMetadata = financeViewModel::saveLoanMetadata,
+                                onConfirmLendingPlan = financeViewModel::confirmLendingPlan,
+                                onWriteOffLending = financeViewModel::writeOffLending,
+                                onSaveSavingsGoal = financeViewModel::saveSavingsGoal,
+                                onDeleteSavingsGoal = financeViewModel::deleteSavingsGoal,
+                                onSaveAccountIban = { id, rawIban, reviewedRevision ->
+                                    val sessionReady = authViewModel.currentNativeReady()
+                                    val ready = financeViewModel.state.value as? FinanceProductState.Ready
+                                    val account = ready?.projection?.moneyState?.accounts?.singleOrNull { it.id == id }
+                                    val sessionAuthorized = sessionReady != null && !sessionReady.offline &&
+                                        metadataSessionKey?.let {
+                                            mayPublishRootServerSnapshot(it, sessionReady)
+                                        } == true
+                                    val currentRevision = reviewableAccountIbanRevision(
+                                        account?.id, account?.canonicalKind, accountMetadata[id],
+                                        accountMetadataLoaded, AmountVisibilityPreference.read(context),
+                                        sessionAuthorized, accountMetadataSaving,
+                                    )
+                                    if (sessionReady != null && currentRevision == reviewedRevision) {
+                                        val session = sessionReady.session
+                                        accountMetadataSaving = true
+                                        accountMetadataWriteJob = accountMetadataScope.launch {
+                                            val response = accountMetadataApi.updateAccountIban(
+                                                session, id, rawIban, reviewedRevision,
+                                            )
+                                            val fresh = authViewModel.currentNativeReady()
+                                                ?: return@launch
+                                            if (!mayPublishRootServerSnapshot(session, fresh) ||
+                                                metadataSessionKey?.let {
+                                                    matchesSensitiveUiSession(it, session)
+                                                } != true) return@launch
+                                            accountMetadataSaving = false
+                                            when (response) {
+                                                is ApiResult.Success -> {
+                                                    accountMetadata = accountMetadata + (id to response.value)
+                                                    snackbarHostState.showSnackbar("Το IBAN ενημερώθηκε με επιβεβαίωση server.")
+                                                }
+                                                is ApiResult.Failure -> {
+                                                    // Revision conflict or ambiguous write: no optimistic value.
+                                                    accountMetadataLoaded = false
+                                                    accountMetadata = emptyMap()
+                                                    val reload = accountMetadataApi.loadAccountMetadata(session)
+                                                    val check = authViewModel.currentNativeReady()
+                                                    if (check != null &&
+                                                        mayPublishRootServerSnapshot(session, check)) {
+                                                        if (reload is ApiResult.Success) {
+                                                            accountMetadata = reload.value
+                                                            accountMetadataLoaded = true
+                                                            snackbarHostState.showSnackbar(
+                                                                "Η αλλαγή δεν επιβεβαιώθηκε. Τα στοιχεία ανανεώθηκαν.")
+                                                        } else {
+                                                            snackbarHostState.showSnackbar(
+                                                                "Η αλλαγή δεν επιβεβαιώθηκε και τα στοιχεία δεν ανανεώθηκαν. Δοκίμασε ξανά μετά την επανασύνδεση.")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if (sessionAuthorized) {
+                                        accountMetadataScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Τα στοιχεία ή η πρόσβαση άλλαξαν. Άνοιξε ξανά τη φόρμα IBAN.")
+                                        }
+                                    }
+                                },
+                                accountMetadataSaving = accountMetadataSaving,
+                                onCardDetailOpened = cardSecretViewModel::openCard,
+                                onCardDetailClosed = cardSecretViewModel::closeCard,
+                                onRevealCardSecrets = cardSecretViewModel::reveal,
+                                onHideCardSecrets = cardSecretViewModel::hideSecrets,
+                                onSaveEditedCardSecrets = cardSecretViewModel::saveEditedSecrets,
+                                onSaveCardDetails = cardSecretViewModel::saveCardDetailsForCard,
+                                onRetryCardSecretCleanup = cardSecretViewModel::retryPurgeCard,
+                                onDeleteCard = financeViewModel::deleteCard,
+                                onRestoreCard = financeViewModel::restoreCard,
+                                onCreateCard = financeViewModel::createCard,
+                                onSaveCardProfile = financeViewModel::saveCardProfile,
+                                onSaveCreditBillingSettings = financeViewModel::saveCreditBillingSettings,
+                                onAddCreditRateVersion = financeViewModel::addCreditRateVersion,
+                                diagnostics = diagnostics,
+                                noticeHistory = noticeHistory,
+                            )
+                        },
+                    )
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = MyFinHubSpacing.md)
+                            .padding(bottom = snackbarBottomPadding),
+                    )
+                }
 
-            detailNotice?.let { notice ->
-                UserNoticeDetailsDialog(
-                    notice = notice,
-                    onDismiss = { detailNotice = null },
-                )
+                detailNotice?.let { notice ->
+                    UserNoticeDetailsDialog(
+                        notice = notice,
+                        onDismiss = { detailNotice = null },
+                    )
+                }
             }
         }
     }
@@ -304,7 +746,24 @@ internal fun UserNoticeDetailsDialog(
 @Composable
 private fun FinanceProductSurface(
     state: FinanceProductState,
+    productStateHolder: SaveableStateHolder,
+    accountMetadata: Map<String, AccountMetadataRecord>,
+    accountMetadataLoaded: Boolean,
+    financialProviderCatalog: List<app.myfinhub.android.core.network.FinancialProviderRecord>,
+    recurringServiceAssets: List<app.myfinhub.android.core.network.RecurringServiceAssetRecord>,
+    deviceSessions: DeviceSessionsUiSnapshot,
+    serverHistory: app.myfinhub.android.core.network.ServerFinanceHistorySummary?,
+    serverHistoryEnabled: Boolean,
+    serverHistoryLoaded: Boolean,
+    onRefreshServerHistory: () -> Unit,
+    accountSecurityEnabled: Boolean,
+    accountSecuritySaving: Boolean,
+    accountSecurityFeedback: String?,
+    onChangeAccountSecurity: (WebAccountSecurityChange) -> Unit,
+    onRevokeDeviceSession: (String) -> Unit,
+    onRenameDeviceSession: (String, String) -> Unit,
     cardSecretState: CardSecretUiState,
+    cardSecretAccessAllowed: Boolean,
     cardSecretCleanupState: CardSecretCleanupUiState,
     onRetryLoad: () -> Unit,
     onRetryMutation: () -> Unit,
@@ -314,16 +773,57 @@ private fun FinanceProductSurface(
     onActivityAction: (app.myfinhub.android.feature.activity.ActivityAction) -> Unit,
     onQuickEntryAction: (app.myfinhub.android.feature.quickentry.QuickEntryAction) -> Unit,
     onSaveBudget: (String, String) -> Unit,
+    onPlanAction: (app.myfinhub.android.feature.plan.PlanAction) -> Unit,
+    onSaveCategoryBudget: (app.myfinhub.android.feature.plan.CategoryBudgetEditRequest) -> Unit,
+    onDeleteCategoryBudget: (String) -> Unit,
+    onSaveSubcategoryBudget: (app.myfinhub.android.feature.plan.SubcategoryBudgetEditRequest) -> Unit,
+    onDeleteSubcategoryBudget: (String) -> Unit,
+    onDeleteOverallBudget: (String) -> Unit,
+    onSaveMonthlySavingsRate: (String) -> Unit,
+    onToggleTransactionRule: (String, Boolean) -> Unit,
+    onSaveTransactionRule: (app.myfinhub.android.feature.utilities.TransactionRuleEditRequest) -> Unit,
+    onSaveCounterparty: (app.myfinhub.android.feature.utilities.CanonicalCounterpartyEditRequest) -> Unit,
+    onSaveManagedAccount: (app.myfinhub.android.feature.utilities.ManagedAccountEditRequest) -> Unit,
+    onDeleteUnusedCustomCashAccount: (String) -> Unit,
+    onReorderCategoryTaxonomy: (String, String, String?, Int) -> Unit,
+    onAddCategoryTaxonomy: (String, String, String?) -> Unit,
+    onRenameCategoryTaxonomy: (String, String, String?, String) -> Unit,
+    onMoveSubcategoryTaxonomy: (String, String, String, String) -> Unit,
+    onRetireCategoryTaxonomy: (String, String, String?) -> Unit,
+    onSetCategoryIconColor: (String, String, String?, String?) -> Unit,
+    onSetCategoryIconPack: (String) -> Unit,
+    onSetCategoryIconGlyph: (String, String, String?, String?) -> Unit,
+    onSetDefaultManagedAccount: (String, String) -> Unit,
+    onLinkActivityCounterparty: (String, String?) -> Unit,
+    onDeleteTransactionRule: (String) -> Unit,
+    onReorderTransactionRule: (String, Int) -> Unit,
+    onSetRecurringStatus: (String, String) -> Unit,
+    onCreateRecurring: (app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit,
+    onEditRecurring: (String, app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit,
+    onCreateScheduled: (app.myfinhub.android.feature.plan.ScheduledCreateRequest) -> Unit,
+    onCompleteScheduled: (app.myfinhub.android.feature.plan.ScheduledCompletionRequest) -> Unit,
+    onCloseScheduled: (String, String) -> Unit,
+    onRecordLoanPayment: (String, String, String, Int, Double?, String?) -> Unit,
+    onSaveLoanMetadata: (app.myfinhub.android.feature.money.LoanMetadataEditRequest) -> Unit,
+    onConfirmLendingPlan: (app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit,
+    onWriteOffLending: (app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit,
+    onSaveSavingsGoal: (String?, String, String, String?) -> Unit,
+    onDeleteSavingsGoal: (String) -> Unit,
+    onSaveAccountIban: (String, String?, Long) -> Unit,
+    accountMetadataSaving: Boolean,
     onCardDetailOpened: (String) -> Unit,
     onCardDetailClosed: (String) -> Unit,
     onRevealCardSecrets: () -> Unit,
     onHideCardSecrets: () -> Unit,
-    onSaveServerCardSecrets: (CharArray, CharArray) -> Unit,
-    onSaveCvv: (CharArray) -> Unit,
+    onSaveEditedCardSecrets: (String, CharArray?, CharArray?, CharArray?) -> Unit,
     onSaveCardDetails: (String, CharArray, CharArray, CharArray) -> Unit,
     onRetryCardSecretCleanup: (String) -> Unit,
     onDeleteCard: (String) -> Unit,
+    onRestoreCard: (String) -> Unit,
     onCreateCard: (CardCreateRequest) -> Unit,
+    onSaveCardProfile: (app.myfinhub.android.feature.money.CardProfileEditRequest) -> Unit,
+    onSaveCreditBillingSettings: (app.myfinhub.android.feature.money.CreditBillingSettingsRequest) -> Unit,
+    onAddCreditRateVersion: (app.myfinhub.android.feature.money.CreditRateVersionRequest) -> Unit,
     diagnostics: AppDiagnosticsSnapshot,
     noticeHistory: List<PrivacySafeNoticeRecord>,
 ) {
@@ -342,38 +842,106 @@ private fun FinanceProductSurface(
         is FinanceProductState.Ready -> {
             val projection = state.projection
             Box(modifier = Modifier.fillMaxSize()) {
-                MyFinHubAppContent(
-                    homeState = projection.homeState,
-                    onHomeAction = onHomeAction,
-                    activityState = projection.activityState,
-                    onActivityAction = onActivityAction,
-                    activityMutationInFlight = state.saving,
-                    activityMutationBlocked = state.saving || state.issue != null,
-                    quickEntryState = projection.quickEntryState,
-                    onQuickEntryAction = onQuickEntryAction,
-                    quickEntryMutationInFlight = state.saving,
-                    moneyState = projection.moneyState,
-                    cardSecretState = cardSecretState,
-                    cardSecretCleanupState = cardSecretCleanupState,
-                    onCardDetailOpened = onCardDetailOpened,
-                    onCardDetailClosed = onCardDetailClosed,
-                    onRevealCardSecrets = onRevealCardSecrets,
-                    onHideCardSecrets = onHideCardSecrets,
-                    onSaveServerCardSecrets = onSaveServerCardSecrets,
-                    onSaveCvv = onSaveCvv,
-                    onSaveCardDetails = onSaveCardDetails,
-                    onRetryCardSecretCleanup = onRetryCardSecretCleanup,
-                    onDeleteCard = onDeleteCard,
-                    onCreateCard = onCreateCard,
-                    planState = projection.planState,
-                    onSaveBudget = onSaveBudget,
-                    planMutationInFlight = state.saving,
-                    planMutationBlocked = state.issue != null,
-                    insightsState = projection.insightsState,
-                    diagnostics = diagnostics,
-                    noticeHistory = noticeHistory,
-                    onLogout = onLogout,
-                )
+                productStateHolder.SaveableStateProvider("product") {
+                    MyFinHubAppContent(
+                        homeState = projection.homeState,
+                        accountMetadata = accountMetadata,
+                        accountMetadataLoaded = accountMetadataLoaded,
+                        onSaveAccountIban = onSaveAccountIban,
+                        accountMetadataSaving = accountMetadataSaving,
+                        financialProviderCatalog = financialProviderCatalog,
+                        recurringServiceAssets = recurringServiceAssets,
+                        backupFinanceDocument = projection.document.raw,
+                        backupPendingChangeCount = state.backupPendingChangeCount,
+                        backupMutationBlocked = state.saving || state.issue != null,
+                        backupOffline = state.offline,
+                        deviceSessions = deviceSessions,
+                        serverHistory = serverHistory,
+                        serverHistoryEnabled = serverHistoryEnabled,
+                        serverHistoryLoaded = serverHistoryLoaded,
+                        onRefreshServerHistory = onRefreshServerHistory,
+                        accountSecurityEnabled = accountSecurityEnabled,
+                        accountSecuritySaving = accountSecuritySaving,
+                        accountSecurityFeedback = accountSecurityFeedback,
+                        onChangeAccountSecurity = onChangeAccountSecurity,
+                        onRevokeDeviceSession = onRevokeDeviceSession,
+                        onRenameDeviceSession = onRenameDeviceSession,
+                        onHomeAction = onHomeAction,
+                        activityState = projection.activityState,
+                        activityHistoricalBalance = { item ->
+                            canonicalActivityBalanceAtDate(projection.document, item)
+                        },
+                        onActivityAction = onActivityAction,
+                        activityMutationInFlight = state.saving,
+                        activityMutationBlocked = state.saving || state.issue != null,
+                        expenseCorrectionCompletion = state.expenseCorrectionCompletion,
+                        quickEntryState = projection.quickEntryState,
+                        onQuickEntryAction = onQuickEntryAction,
+                        quickEntryMutationInFlight = state.saving,
+                        quickEntryMutationBlocked = state.issue != null,
+                        moneyState = projection.moneyState,
+                        cardSecretState = cardSecretState,
+                        cardSecretAccessAllowed = cardSecretAccessAllowed,
+                        cardSecretCleanupState = cardSecretCleanupState,
+                        onCardDetailOpened = onCardDetailOpened,
+                        onCardDetailClosed = onCardDetailClosed,
+                        onRevealCardSecrets = onRevealCardSecrets,
+                        onHideCardSecrets = onHideCardSecrets,
+                        onSaveEditedCardSecrets = onSaveEditedCardSecrets,
+                        onSaveCardDetails = onSaveCardDetails,
+                        onRetryCardSecretCleanup = onRetryCardSecretCleanup,
+                        onDeleteCard = onDeleteCard,
+                        onRestoreCard = onRestoreCard,
+                        onCreateCard = onCreateCard,
+                        onSaveCardProfile = onSaveCardProfile,
+                        onSaveCreditBillingSettings = onSaveCreditBillingSettings,
+                        onAddCreditRateVersion = onAddCreditRateVersion,
+                        planState = projection.planState,
+                        onSaveBudget = onSaveBudget,
+                        onPlanAction = onPlanAction,
+                        onSaveCategoryBudget = onSaveCategoryBudget,
+                        onDeleteCategoryBudget = onDeleteCategoryBudget,
+                        onSaveSubcategoryBudget = onSaveSubcategoryBudget,
+                        onDeleteSubcategoryBudget = onDeleteSubcategoryBudget,
+                        onDeleteOverallBudget = onDeleteOverallBudget,
+                        onSaveMonthlySavingsRate = onSaveMonthlySavingsRate,
+                        onToggleTransactionRule = onToggleTransactionRule,
+                        onSaveTransactionRule = onSaveTransactionRule,
+                        onSaveCounterparty = onSaveCounterparty,
+                        onSaveManagedAccount = onSaveManagedAccount,
+                        onDeleteUnusedCustomCashAccount = onDeleteUnusedCustomCashAccount,
+                        onReorderCategoryTaxonomy = onReorderCategoryTaxonomy,
+                        onAddCategoryTaxonomy = onAddCategoryTaxonomy,
+                        onRenameCategoryTaxonomy = onRenameCategoryTaxonomy,
+                        onMoveSubcategoryTaxonomy = onMoveSubcategoryTaxonomy,
+                        onRetireCategoryTaxonomy = onRetireCategoryTaxonomy,
+                        onSetCategoryIconColor = onSetCategoryIconColor,
+                        onSetCategoryIconPack = onSetCategoryIconPack,
+                        onSetCategoryIconGlyph = onSetCategoryIconGlyph,
+                        onSetDefaultManagedAccount = onSetDefaultManagedAccount,
+                        onLinkActivityCounterparty = onLinkActivityCounterparty,
+                        onDeleteTransactionRule = onDeleteTransactionRule,
+                        onReorderTransactionRule = onReorderTransactionRule,
+                        onSetRecurringStatus = onSetRecurringStatus,
+                        onCreateRecurring = onCreateRecurring,
+                        onEditRecurring = onEditRecurring,
+                        onCreateScheduled = onCreateScheduled,
+                        onCompleteScheduled = onCompleteScheduled,
+                        onCloseScheduled = onCloseScheduled,
+                        onRecordLoanPayment = onRecordLoanPayment,
+                        onSaveLoanMetadata = onSaveLoanMetadata,
+                        onConfirmLendingPlan = onConfirmLendingPlan,
+                        onWriteOffLending = onWriteOffLending,
+                        onSaveSavingsGoal = onSaveSavingsGoal,
+                        onDeleteSavingsGoal = onDeleteSavingsGoal,
+                        planMutationInFlight = state.saving,
+                        planMutationBlocked = state.issue != null,
+                        insightsState = projection.insightsState,
+                        diagnostics = diagnostics,
+                        noticeHistory = noticeHistory,
+                        onLogout = onLogout,
+                    )
+                }
                 if (state.saving) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).statusBarsPadding(),
@@ -522,6 +1090,7 @@ private fun authDiagnosticStatus(state: AuthShellUiState): String = when (state)
     is AuthShellUiState.Mfa -> "Απαιτεί επαλήθευση λογαριασμού"
     is AuthShellUiState.PinEnrollment -> "Ρύθμιση τοπικού PIN"
     is AuthShellUiState.Locked -> "Η εφαρμογή είναι κλειδωμένη"
+    is AuthShellUiState.NativeUnavailable -> "Απαιτείται ασφαλής πρόσβαση Android"
     is AuthShellUiState.Ready -> if (state.offline) {
         "Τοπικά διαθέσιμη · αναμονή επαλήθευσης σύνδεσης"
     } else {

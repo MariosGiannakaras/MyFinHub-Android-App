@@ -131,3 +131,33 @@ private fun CanonicalMoneyScreenshotFixture(darkTheme: Boolean) {
         )
     }
 }
+
+
+@PreviewTest
+@Preview(name = "canonical_loan_actual_payment_light", widthDp = 412, heightDp = 915,
+    showBackground = true)
+@Composable
+fun CanonicalLoanActualPaymentLightScreenshot() = LoanActualPaymentFixture(false)
+
+@PreviewTest
+@Preview(name = "canonical_loan_actual_payment_dark_large_font", widthDp = 412, heightDp = 915,
+    fontScale = 1.5f, showBackground = true)
+@Composable
+fun CanonicalLoanActualPaymentDarkLargeFontScreenshot() = LoanActualPaymentFixture(true)
+
+@Composable
+private fun LoanActualPaymentFixture(darkTheme: Boolean) {
+    MyFinHubTheme(darkTheme = darkTheme) {
+        CanonicalLoanPaymentDialog(
+            loan = LoanItem("demo-loan","Ενδεικτική αγορά","",180.0,100.0,"",300.0,
+                remainingInstallments = 2, totalInstallments = 3, defaultAccountId = "demo-source",
+                expenseCategory = "Τεχνολογία", expenseSubcategory = "Υπολογιστές"),
+            accounts = listOf(
+                MoneyAccount("demo-source","Κύριος λογαριασμός",900.0,"Τράπεζα",canonicalKind="bank"),
+                MoneyAccount("demo-cash","Μετρητά",100.0,"Μετρητά",canonicalKind="cash"),
+            ),
+            onDismiss = {}, onConfirm = { _,_,_,_,_ -> }, amountsVisible = true,
+            initialDate = "2026-09-04",
+        )
+    }
+}

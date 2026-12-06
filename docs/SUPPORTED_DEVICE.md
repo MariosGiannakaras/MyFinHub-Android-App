@@ -29,6 +29,27 @@ Automated merge validation should focus on:
 
 Do not run automatic tablet/foldable device matrices for ordinary Android work.
 
+The owner uses current Android and Samsung One UI. The application and benchmark target
+Android 17 (API 37), while retaining minSdk 26. The full representative merge suite
+uses its previously proven API 35 AVD runtime (both complete shards), with an explicit
+runtime SDK check and an installed application target-SDK-37 assertion. The hosted
+API 37.0 images repeatedly crashed Android system services during instrumentation
+across AOSP/Google APIs and software renderers, including both shards in
+run #46038475571; this is not successful API 37 execution. A separate manual
+`Android API 37 Runtime Diagnostic` workflow retains the full two-shard API 37 run
+for when the host is viable. Actual Android 17 / One UI acceptance on the owner's S24
+is mandatory before stable release. An explicitly authorized, protected signed
+physical-test candidate may follow the existing six complete source checks and audit;
+this does not waive the physical acceptance requirement. No
+additional device classes or OEM-only APIs are required. Android 17's platform privacy
+and security defaults remain enabled; the app already uses explicit receipt-camera URI
+grants, user-selected Photo Picker, biometric authentication, private update confirmation,
+Recents protection, and FLAG_SECURE for revealed card secrets. Physical acceptance still
+must verify actual One UI behavior, public HTTPS, receipt capture/import, security, and
+same-signer update confirmation on the owner's phone; an emulator is not Samsung firmware.
+See [Android 17 behavior changes](https://developer.android.com/about/versions/17/behavior-changes-17)
+and [migration guidance](https://developer.android.com/about/versions/17/migration).
+
 Hosted-emulator Macrobenchmark/Baseline Profile runs are optional diagnostic tools rather than a device-specific acceptance result. The benchmark/profile tooling must continue to compile, but actual device-specific performance acceptance belongs to the physical Galaxy S24 Ultra handoff.
 
 ## Physical-device authority
@@ -41,3 +62,30 @@ The owner's physical Samsung Galaxy S24 Ultra remains the final authority for:
 - physical-device Auth/API smoke validation.
 
 Production signing is already enrolled and protected. Ordinary implementation work must still not create, rotate or expose signing material or publish signed releases. Each new production candidate requires an explicit release checkpoint and physical S24 Ultra acceptance before stable promotion.
+
+## D7 physical-device read-only preflight
+
+For owner-supervised physical acceptance, connect the **actual S24 Ultra via USB** with authorized ADB access, then run:
+
+```sh
+python3 scripts/s24_physical_preflight.py --json
+```
+
+When a **newer, owner-authorized same-signer candidate** has actually been published and its
+exact versionCode is known from verified release metadata, the same read-only tool may
+enforce that the installed package matches that candidate, for example:
+
+```sh
+python3 scripts/s24_physical_preflight.py --json --expected-version-code 10029
+```
+
+**10029 is the published rc30 versionCode** (immutable GitHub prerelease v1.0.0-rc30, 2026-12-01), not an illustrative number. A newer acceptance candidate needs separate owner release authorization. Rc12/10011 or older codes are rejected in this mode. A missing/mismatched installed candidate exits nonzero without exposing
+package paths or raw ADB diagnostics. A matching code **does not verify the signing
+certificate, source provenance, that the update happened in place, account/session
+continuity, or owner acceptance**. Those remain separate D7 checks.
+
+This is an optional, reproducible **read-only inspection**, not an installation or acceptance test. It queries only the Samsung SM-S928 model family, Android release, font scale and the installed `app.myfinhub.android` package/version. It does not retrieve the USB serial, account identifiers, finance data, session tokens, card secrets, app files or APK; it never modifies device settings, requests permissions or installs an update. All ADB failures are summarized without printing raw device diagnostics. The script requires a single authorized physical **USB** phone, not an emulator or a Wi-Fi ADB endpoint.
+
+Installed-version checks fail closed unless `pm path` returns an empty absent-result or valid APK paths and `dumpsys package` contains exactly one matching `Package [app.myfinhub.android]` section with a single valid version code and name. Unrelated package version records, duplicate records and malformed package output are never treated as the target build; raw output remains private.
+
+A reported `older_than_published_rc30` build is insufficient for post-D6 acceptance. Even a `published_rc30_version_only_requires_signer_and_owner_verification` result is only a metadata match, never proof of the installed signer or physical acceptance of rc30. A higher version code still requires independent release-source and **same-signer** verification, an in-place installation/continuity check and explicit owner acceptance of the real user journeys. For any known published code, mismatched versionName fails an explicit expected-code check. A matching name/code can still be spoofed; only independently verified package signer, source and owner observations can establish continuity. The script always reports `physical_acceptance: not_assessed`. Never expose account details, PAN/CVV or unmasked balances in issue screenshots or logs. The current required checklist and blocked release-source gate remain in the active release issue #594 and canonical tracker; owner authorization is required for a new signed candidate.

@@ -1,6 +1,12 @@
 import com.android.build.api.artifact.SingleArtifact
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.CacheableTask
+import java.net.URI
+import java.security.MessageDigest
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
@@ -53,6 +59,61 @@ abstract class InjectBenchmarkHostManifestTask : DefaultTask() {
     }
 }
 
+/**
+ * Models are bundled into every APK/AAB, never downloaded at runtime. Pin the
+ * upstream signed release commit AND Git blob identity/length, failing closed.
+ */
+@CacheableTask
+abstract class StageReceiptModelsTask : DefaultTask() {
+    @get:Input
+    val upstreamCommit = "65727574dfcd264acbb0c3e07860e4e9e9b22185"
+
+    @get:Input
+    val modelPins = mapOf(
+        "ell.traineddata" to "1419514:ed98ae1a88d84414da316e6eeab3232f2c68639b",
+        "eng.traineddata" to "4113088:bbef4675053b5b468cdb477053e28b1c698ba08e",
+    )
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val directory = outputDirectory.get().asFile.resolve("receipt-tessdata")
+        check(directory.isDirectory || directory.mkdirs())
+        for ((name, pin) in modelPins) {
+            val (size, expected) = pin.split(":")
+            val length = size.toInt()
+            fun verified(bytes: ByteArray): Boolean {
+                if (bytes.size != length) return false
+                val digest = MessageDigest.getInstance("SHA-1")
+                digest.update("blob $size\u0000".toByteArray(Charsets.UTF_8))
+                val hash = digest.digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                return hash == expected
+            }
+            val target = directory.resolve(name)
+            if (target.isFile && target.length() == length.toLong() && verified(target.readBytes())) continue
+            val url = URI("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$upstreamCommit/$name").toURL()
+            val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 45_000
+            connection.instanceFollowRedirects = false
+            val bytes = try {
+                check(connection.responseCode == 200) { "Unable to stage pinned OCR model $name" }
+                connection.inputStream.use { it.readNBytes(length + 1) }
+            } finally {
+                connection.disconnect()
+            }
+            check(verified(bytes)) { "Incorrect pinned OCR model bytes: $name" }
+            target.writeBytes(bytes)
+        }
+    }
+}
+
+val stageReceiptModels = tasks.register<StageReceiptModelsTask>("stageReceiptModels") {
+    outputDirectory.set(layout.buildDirectory.dir("generated/receipt-models"))
+}
+
 private fun String.asBuildConfigString(): String = "\"" +
     replace("\\", "\\\\").replace("\"", "\\\"") +
     "\""
@@ -75,11 +136,24 @@ android {
     defaultConfig {
         applicationId = "app.myfinhub.android"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Use DSL runner arguments rather than CLI -P flags, preserving Gradle
+        // configuration caching while sharding the hosted S24 test suite.
+        val shardCountRaw = providers.environmentVariable("MYFINHUB_ANDROID_TEST_SHARD_COUNT").orNull
+        val shardIndexRaw = providers.environmentVariable("MYFINHUB_ANDROID_TEST_SHARD_INDEX").orNull
+        if (shardCountRaw != null || shardIndexRaw != null) {
+            val count = shardCountRaw?.toIntOrNull()
+            val index = shardIndexRaw?.toIntOrNull()
+            require(count != null && count in 1..8 && index != null && index in 0 until count) {
+                "Invalid Android instrumentation shard; both count and 0-based index are required."
+            }
+            testInstrumentationRunnerArguments["numShards"] = count.toString()
+            testInstrumentationRunnerArguments["shardIndex"] = index.toString()
+        }
         vectorDrawables.useSupportLibrary = true
 
         buildConfigField("String", "MYFINHUB_API_BASE_URL", myFinHubApiBaseUrl.get().asBuildConfigString())
@@ -87,6 +161,7 @@ android {
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey.get().asBuildConfigString())
         buildConfigField("String", "ANDROID_UPDATE_CHANNEL", androidUpdateChannel.get().asBuildConfigString())
         buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
+        buildConfigField("boolean", "BANK_SMS_CAPTURE_ENABLED", "true")
     }
 
     buildTypes {
@@ -103,6 +178,7 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
             buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
+            buildConfigField("boolean", "BANK_SMS_CAPTURE_ENABLED", "false")
         }
 
         // These names are owned by the Baseline Profile Gradle plugin for the release variant.
@@ -139,6 +215,7 @@ android {
 
 androidComponents {
     onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(stageReceiptModels, StageReceiptModelsTask::outputDirectory)
         if (variant.name == "benchmarkRelease" || variant.name == "nonMinifiedRelease") {
             val taskName = "inject" + variant.name.replaceFirstChar { it.uppercase() } + "BenchmarkHostManifest"
             val manifestUpdater = tasks.register<InjectBenchmarkHostManifestTask>(taskName)
@@ -171,6 +248,15 @@ dependencies {
     testImplementation(okhttpBom)
 
     implementation("androidx.activity:activity-compose:1.13.0")
+    // Biometric 1.1.0 brings a pre-ActivityResult FragmentActivity transitively.
+    // Pin a compatible stable Fragment: the old host rejects registry request codes > 16 bits.
+    implementation("androidx.fragment:fragment:1.9.1")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    // Bundled, on-device receipt QR decoding and explicitly opened rear-camera preview.
+    implementation("com.google.zxing:core:3.5.4")
+    implementation("androidx.camera:camera-camera2:1.6.2")
+    implementation("androidx.camera:camera-lifecycle:1.6.2")
+    implementation("androidx.camera:camera-view:1.6.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.navigation3:navigation3-runtime:1.1.6")
@@ -198,6 +284,7 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver3")
 
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
