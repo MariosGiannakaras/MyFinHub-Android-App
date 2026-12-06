@@ -1,5 +1,7 @@
 # Protected Phase 6 private release publisher
 
+> Historical Phase 6 test-release procedure; not the active production publisher. The owner selected the normal signed production candidate on the common backend on 2026-12-06. The old develop-only test lane intentionally remains disabled on main, with historical code and tests retained. Do not retarget or invoke it. See `.github/workflows/production-private-release.yml` and the canonical tracker for the current production flow.
+
 Tracker: #63.
 
 ## Purpose

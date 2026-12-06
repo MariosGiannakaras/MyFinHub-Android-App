@@ -3,7 +3,6 @@ name: Release Publisher Tests
 on:
   pull_request:
     branches:
-      - develop
       - main
     paths:
       - scripts/phase6_release_publisher.py
@@ -22,7 +21,6 @@ on:
       - .github/workflows/release-publisher-tests.yml
   push:
     branches:
-      - develop
       - main
     paths:
       - scripts/phase6_release_publisher.py

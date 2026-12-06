@@ -13,7 +13,7 @@ This app is intentionally developed for **one physical device only: the owner's 
 
 ## Current state
 
-Android uses the current three-destination native companion (Home, Activity, Cards), contextual Quick Entry and Android Settings. The latest signed physical-test prerelease is [1.0.0-rc30 / 10029](https://github.com/MariosGiannakaras/MyFinHub-Android-App/releases/tag/v1.0.0-rc30), published 2026-12-01 from exact PR #595 source `c36c2d698a546219b5f51fb66788b244ae2b63c5` after successful hosted checks. The APK uses the same enrolled signing identity according to published metadata; physical S24, Play Protect and data continuity for rc30 remain unverified. Stable promotion to `main` is separate. Receipt OCR and opt-in private-build bank SMS capture/recovery are implemented; each import requires explicit review before any financial write. See the current tracker and live CI for acceptance evidence.
+Android uses the current three-destination native companion (Home, Activity, Cards), contextual Quick Entry and Android Settings. The latest signed physical-test prerelease is [1.0.0-rc34 / 10033](https://github.com/MariosGiannakaras/MyFinHub-Android-App/releases/tag/v1.0.0-rc34), published 2026-12-06 from exact PR #632 source `88b7b4384aeeb352aabafe3ceaabf1f493643f60` after the six required hosted checks and protected production publisher. The enrolled signer, production updater readback, APK size and SHA-256 were verified; physical S24, Play Protect and data continuity for rc34 remain unverified. Android uses its independent device-local PIN and native strong biometric/fallback on the same production backend as Web/Windows. Stable publication is separate from integration on main. Receipt OCR and opt-in private-build bank SMS capture/recovery are implemented; each import requires explicit review before any financial write. See the current tracker and live CI for acceptance evidence.
 
 - Kotlin + Jetpack Compose
 - Material 3 + Material 3 Adaptive
@@ -27,15 +27,13 @@ Android uses the current three-destination native companion (Home, Activity, Car
 
 Operational auth/session, finance-sync and secure card-secret failures use a shared safe error-notice contract. System/operation failures are surfaced through a global Snackbar with an optional safe-details dialog; field validation remains inline. User-visible diagnostics must never expose raw server bodies, credentials, tokens, PAN or CVV.
 
-For the current implementation/agent handoff, start at `AGENTS.md` and the **only hand-edited tracker** `tracking/android-project-state.json`; `docs/CURRENT_HANDOFF.md` is its compact generated resume view. `STATUS.md` and `TODO.md` are derived detailed views, not separate status authorities. Use live GitHub `develop` and active PR/check results for changes newer than the tracker. Device/design/architecture references remain under `docs/`. Superseded checkpoint documents and original assets are recoverable from the immutable [rc30 source tree](https://github.com/MariosGiannakaras/MyFinHub-Android-App/tree/v1.0.0-rc30); historical branch heads are preserved by [`archive/2026-12-01-retained-branches`](https://github.com/MariosGiannakaras/MyFinHub-Android-App/tree/archive/2026-12-01-retained-branches).
+For the current implementation/agent handoff, start at `AGENTS.md` and the **only hand-edited tracker** `tracking/android-project-state.json`; `docs/CURRENT_HANDOFF.md` is its compact generated resume view. `STATUS.md` and `TODO.md` are derived detailed views, not separate status authorities. Use live GitHub `main` and active PR/check results for changes newer than the tracker. Device/design/architecture references remain under `docs/`. Superseded checkpoint documents and original assets are recoverable from the immutable [rc30 source tree](https://github.com/MariosGiannakaras/MyFinHub-Android-App/tree/v1.0.0-rc30); historical branch heads are preserved by [`archive/2026-12-01-retained-branches`](https://github.com/MariosGiannakaras/MyFinHub-Android-App/tree/archive/2026-12-01-retained-branches).
 
 ## Branch model
 
-- `main`: release/promotion baseline
-- `develop`: normal integration branch
-- `extensions`: future/deferred expansion holding branch only
-- `android/protected-release-develop-trigger`: retained release automation branch; do not remove before the authorized, validated release migration
-- short-lived `android/*` (preferred for Android batches), `feature/*`, `fix/*`, `research/*`, `chore/*`: issue-scoped work into `develop`
+- `main`: sole permanent branch and integration/source baseline; stable publication still requires its separate explicit release gate.
+- Short-lived `android/*` (preferred for Android batches), `feature/*`, `fix/*`, `research/*`, `chore/*`: issue-scoped work into `main`; remove after verified integration and preservation of unique history.
+- Deferred extensions remain in Issues/documentation, not a long-lived branch. Historical branch heads and immutable release assets are retained independently.
 
 See `CONTRIBUTING.md` for the full workflow.
 

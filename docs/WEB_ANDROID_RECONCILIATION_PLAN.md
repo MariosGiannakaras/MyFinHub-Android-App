@@ -1,6 +1,6 @@
 # Android mobile-first feature completion — canonical execution plan
 
-Owner original approval: 2026-10-14. **Owner implementation update: 2026-10-30 — mobile-first Android, consolidated feature batches, one final full test suite per batch.** Web `MariosGiannakaras/MyFinHub/develop` is the canonical financial data/API/security reference, **not an Android interface blueprint**. Android target: `MyFinHub-Android-App/develop`. Work issue: #155; live draft PR is held only in the canonical tracker. This file defines **stable scope only**. Changing status, blockers, exact PR and next action live exclusively in `tracking/android-project-state.json → reconciliation_workstream`; the generated STATUS, TODO and CURRENT_HANDOFF must match.
+Owner original approval: 2026-10-14. **Owner implementation update: 2026-10-30 — mobile-first Android, consolidated feature batches, one final full test suite per batch.** Web `MariosGiannakaras/MyFinHub/develop` is the canonical financial data/API/security reference, **not an Android interface blueprint**. Android target: `MyFinHub-Android-App/main`. Work issue: #155; live draft PR is held only in the canonical tracker. This file defines **stable scope only**. Changing status, blockers, exact PR and next action live exclusively in `tracking/android-project-state.json → reconciliation_workstream`; the generated STATUS, TODO and CURRENT_HANDOFF must match.
 
 ## Android product delivery rules (supersede web-UI replication wording)
 
@@ -92,8 +92,8 @@ Owner original approval: 2026-10-14. **Owner implementation update: 2026-10-30 �
 ## Exact completion and resumption rules
 
 - Always report **Web parity X/6 implementations · Y/24 subtasks** from evidence-backed completed statuses in the canonical JSON; phase counts from all four subtasks. Do not count source-only draft PR progress as completed. Historical redesign 10/10 and 40/40 stays separate.
-- Resume from `AGENTS.md`, this plan, the canonical state, generated handoff, permanent issue #27, issue #155, live Android/Web develop and relevant PR/checks. Inspect only direct paths and dependencies, never infer current state from old chats or restart completed audits.
-- Each verified coherent checkpoint should update the canonical JSON, regenerate docs, run targeted/broader checks appropriately, commit and push, and merge to Android develop only when gates pass. Completed tasks must have test/merge/visual evidence; blocked tasks need explicit cause. Keep current_subtask and next_action accurate so another chat/agent can continue immediately.
+- Resume from `AGENTS.md`, this plan, the canonical state, generated handoff, permanent issue #27, issue #155, live Android main/Web develop and relevant PR/checks. Inspect only direct paths and dependencies, never infer current state from old chats or restart completed audits.
+- Each verified coherent checkpoint should update the canonical JSON, regenerate docs, run targeted/broader checks appropriately, commit and push, and merge to Android main only when gates pass. Completed tasks must have test/merge/visual evidence; blocked tasks need explicit cause. Keep current_subtask and next_action accurate so another chat/agent can continue immediately.
 - Web FinanceData, Supabase/private ledger, owner+AAL2, security/RLS, optimistic revision/history, encrypted offline pending intent, server card vault and release signing are invariants. Kotlin/Jetpack Compose is native; no mechanical desktop cloning, WebView, competing Android DB or unapproved backend API edits.
 - No new production release or physical acceptance may be assumed. Existing rc12 physical follow-up #149 is independent. SMS/notification import #146 excluded. No real finance data/secrets committed.
 

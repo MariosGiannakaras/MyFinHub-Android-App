@@ -3,19 +3,15 @@
 ## Branches
 
 ### `main`
-Release/promotion baseline. Do not develop directly on `main`.
+The sole permanent Android branch: integration and protected release baseline. Do not develop directly on main. Integration does not imply stable publication or physical device acceptance. Use short-lived review branches and preserve all required CI/release gates.
 
-### `develop`
-Primary integration branch. Completed Android implementation/research batches arrive through PRs after their tracked issue acceptance criteria pass.
-
-### `extensions`
-Long-lived holding branch for future/deferred expansion specifications, experiments and prototypes that are intentionally outside the current product delivery path. Do not merge unfinished extension code into `develop`. When an extension is approved for product work, create/update a dedicated Issue and implement it from a fresh branch based on current `develop`; promote only the validated delta through PR review. Keep `extensions` periodically synchronized enough to avoid misleading stale documentation, but do not use it as a second integration branch.
+Deferred extensions are tracked in Issues/documentation, not a separate permanent branch. Keep experiments synthetic and free of real finance data, credentials, signing material or weakened security contracts; promote only accepted deltas through reviewed PRs.
 
 ### Short-lived Android-repository work branches
 - `android/<coherent-scope>` (current Android convention)
 - `feature/<scope>`, `fix/<scope>`, `research/<scope>`, `docs/<scope>` (also accepted)
 
-Default base: `develop` unless the issue explicitly documents another base.
+Default base: `main` unless the issue explicitly documents another base.
 
 ## Main MyFinHub cross-repository rule
 
@@ -55,7 +51,7 @@ Update issue checkboxes when work actually completes. Do not mark future intent 
 
 ## Pull requests
 
-PRs normally target `develop`, link the owning Issue and contain:
+PRs normally target `main`, link the owning Issue and contain:
 
 - outcome;
 - changed surfaces/files;
@@ -91,4 +87,3 @@ Use the narrowest relevant checks first. The baseline Android project gate is:
 ./gradlew test lint assembleDebug
 ```
 
-Instrumented and screenshot validation run when affected paths require them; device-specific acceptance remains tied to the supported Galaxy S24 Ultra. Routine development does not publish signed artifacts. Production signing/publication happens only through the protected release workflow at an explicit release checkpoint.
