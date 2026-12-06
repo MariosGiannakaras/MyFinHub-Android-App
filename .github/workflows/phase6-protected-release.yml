@@ -1,4 +1,6 @@
 name: Protected Phase 6 Test Release
+# Historical phase6-test lane, not a production or physical-test release path.
+# Keep its original develop-only trust boundary; do not retarget to main.
 
 on:
   workflow_dispatch:

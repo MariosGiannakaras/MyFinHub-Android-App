@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-EXPECTED_BASE = "develop"
+EXPECTED_BASE = "main"
 EXPECTED_BRANCH_PREFIX = "android/"
 REQUIRED_CHECKS = (
     "android-verify",
@@ -36,7 +36,7 @@ def validate_source_pr(repo: str, requested_pr: int, payload: dict[str, Any]) ->
     head = payload.get("head") or {}
     head_repo = head.get("repo") or {}
     if base.get("ref") != EXPECTED_BASE:
-        raise SourceGateError("Release source PR must target Android develop.")
+        raise SourceGateError("Release source PR must target Android main.")
     if head_repo.get("full_name") != repo:
         raise SourceGateError("Release source PR must come from the same Android repository.")
 

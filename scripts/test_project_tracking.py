@@ -137,9 +137,17 @@ class CurrentAgentHandoffTests(unittest.TestCase):
         self.assertNotIn("## Active Web parity progress", handoff)
         self.assertNotIn("## Android redesign progress", handoff)
         self.assertNotIn("### Subtasks", handoff)
-        self.assertIn("Verify live `develop`, the active PR exact head", handoff)
+        self.assertIn(f"Verify live `{self.state['authoritative_branch']}`, the active PR exact head", handoff)
         self.assertIn("avoid idle polling", handoff)
         self.assertNotIn("recent merged PRs and relevant workflow results", handoff)
+
+    def test_main_only_branch_model_keeps_stable_acceptance_independent(self):
+        self.state["authoritative_branch"] = "main"
+        self.state["release_branch"] = "main"
+        handoff = tracking.rendered(self.state)[tracking.ROOT / "docs/CURRENT_HANDOFF.md"]
+        self.assertIn("Verify live `main`", handoff)
+        self.assertIn("`main` is the sole permanent implementation/release branch", handoff)
+        self.assertIn("stable acceptance remains a separate explicit release gate", handoff)
 
     def test_native_software_acceptance_leaves_physical_gates_open(self):
         # Native integration is synthetic here; actual owner acceptance may advance

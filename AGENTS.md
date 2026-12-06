@@ -1,6 +1,6 @@
 # MyFinHub Android repository instructions
 
-> **Mandatory start:** Read this file and `tracking/android-project-state.json`; consult the relevant portion of generated `docs/CURRENT_HANDOFF.md` and the permanent issue #27 as an evergreen index. Verify live `develop` plus the active PR/CI before acting. Do not treat issue bodies, dated handoffs, prior chats or cached counters as current state. Read only paths needed by the active workstream; do not repeat completed audits without new evidence.
+> **Mandatory start:** Read this file and `tracking/android-project-state.json`; consult the relevant portion of generated `docs/CURRENT_HANDOFF.md` and the permanent issue #27 as an evergreen index. Verify live `main` plus the active PR/CI before acting. Do not treat issue bodies, dated handoffs, prior chats or cached counters as current state. Read only paths needed by the active workstream; do not repeat completed audits without new evidence.
 
 ## Agent/chat execution contract — 2026-11-09
 
@@ -49,7 +49,7 @@
 
 ## Web parity active workstream — mandatory for every future chat/agent
 
-- Stable scope reference: `docs/WEB_ANDROID_RECONCILIATION_PLAN.md`, subject to the **newer owner-approved mobile-first and batched implementation direction above**. Current Web `MyFinHub/develop` is finance/backend reference ONLY, Android `develop` is integration authority. The old `https://github.com/MariosGiannakaras/MyFinHub-Android-App/blob/v1.0.0-rc30/docs/UI_2026_REDESIGN_HANDOFF.md` is historical September redesign context, **not** a substitute for this plan.
+- Stable scope reference: `docs/WEB_ANDROID_RECONCILIATION_PLAN.md`, subject to the **newer owner-approved mobile-first and batched implementation direction above**. Current Web `MyFinHub/develop` is finance/backend reference ONLY, Android `main` is integration authority. The old `https://github.com/MariosGiannakaras/MyFinHub-Android-App/blob/v1.0.0-rc30/docs/UI_2026_REDESIGN_HANDOFF.md` is historical September redesign context, **not** a substitute for this plan.
 - Current progress authority: `tracking/android-project-state.json` → `reconciliation_workstream.stages` (W1–W6, four subtasks each). `STATUS.md`, `TODO.md`, `docs/CURRENT_HANDOFF.md` are generated only by `python3 scripts/render_project_tracking.py`. Never maintain a second progress document or duplicate per-chat plan.
 - Each substantive response MUST **lead with `Μέχρι deploy: X/8`**, from `tracking/android-project-state.json.deployment_progress`, plus current D-stage, branch/PR and validated/unmerged/physical-pending state. Also report `Web parity: X/6 implementations · Y/24 subtasks` when relevant to the workstream. Derive X/Y exclusively from completed, evidence-backed, integrated subtasks. Historical September redesign 10/10 and 40/40 must be labeled historical and not confused with current Web parity.
 - A new chat/agent reads the minimal startup contract above, checks canonical state and the active live PR/check results, and opens the applicable plan/issue/handoff sections as needed. Resume the active unfinished batch without user repetition; do not redo completed audits absent new evidence. Keep next action, blockers and merged evidence durable in tracker, issues/PR/commits.
@@ -72,7 +72,7 @@
 - `docs/WEB_ANDROID_RECONCILIATION_PLAN.md` is the active Web parity specification. `https://github.com/MariosGiannakaras/MyFinHub-Android-App/blob/v1.0.0-rc30/docs/UI_2026_REDESIGN_HANDOFF.md` is historical. Older design documents and rc7 correction plans are historical evidence, not competing visual acceptance contracts. Preserve security, canonical data and release invariants.
 - Edit current progress only in `tracking/android-project-state.json`; generate STATUS.md, TODO.md and CURRENT_HANDOFF.md with `python3 scripts/render_project_tracking.py`. Keep task IDs stable and attach validation evidence to completed subtasks.
 - Report `Μέχρι deploy: X/8` first, then current Web parity X/6 and Y/24 as relevant; older September redesign 10/10 and 40/40 remains historical and separate from overall progress (6/6). Preparation is a separate 4-step checkpoint; do not count documents as implemented Android screens. Identify unmerged, untested and physical-acceptance-pending work explicitly.
-- Finish one coherent slice at a time. Batch related component, screen, regression and tracking changes into a reviewable checkpoint. Run appropriate local/targeted checks first; use broader validation/full CI once the batch is ready. Collect findings from the current run before publishing the next correction batch. Avoid individual-file pushes and metadata-only commits that unnecessarily restart Android pipelines. Never weaken assertions, bypass required gates or report unexecuted checks as passed. Publish each coherent checkpoint with current tracking and an exact next action in its PR to develop.
+- Finish one coherent slice at a time. Batch related component, screen, regression and tracking changes into a reviewable checkpoint. Run appropriate local/targeted checks first; use broader validation/full CI once the batch is ready. Collect findings from the current run before publishing the next correction batch. Avoid individual-file pushes and metadata-only commits that unnecessarily restart Android pipelines. Never weaken assertions, bypass required gates or report unexecuted checks as passed. Publish each coherent checkpoint with current tracking and an exact next action in its PR to main.
 - A new chat resumes the recorded active branch/PR and first unfinished subtask when one exists; a completed workstream is not a new implementation authorization. Never start deferred issue #146 (SMS/notification transaction import) without a new explicit owner request. Update the specification only for a concrete implementation discovery or owner decision, recording the reason.
 - Preserve unrelated changes. Remove a legacy component only when its production route has a tested replacement and remaining references/previews are accounted for. Keep screenshot evidence until a replacement has been rendered and visually reviewed.
 - Standing authorization for signed test APKs applies to coherent integrated release checkpoints, not every routine compile/test or incomplete redesign slice. Do not request repeated release-candidate approval. Keep package/signing identity and installed-data compatibility; main promotion still requires explicit physical owner acceptance.
@@ -95,7 +95,7 @@ When Android work depends on a backend change, inspect the current MyFinHub impl
 
 Any Android-required change in the main MyFinHub repository must follow all of these rules:
 
-- Never commit Android integration changes directly to `main`, `develop`, or a branch owned by another workstream.
+- Never commit Android integration changes directly to `main`, or a branch owned by another workstream.
 - Create and use an Android-owned branch with an explicit prefix such as `android/integration-*`, `android/auth-*`, `android/api-*`, or another equally clear Android-specific name.
 - Do not refactor, clean up, reorganize, rename, or modernize unrelated web/desktop code, workflows, releases, documentation, architecture, or dependencies.
 - Do not close, rewrite, or repurpose Issues/PRs owned by other workstreams unless it is strictly required for Android integration and the reason is documented.
@@ -162,8 +162,8 @@ If an Android requirement can be satisfied entirely inside `MyFinHub-Android-App
 ## GitHub workflow
 
 - Work is tracked by Issues.
-- Use short-lived branches from `develop` and PR back into `develop` for Android-repository implementation/research batches.
-- Production/release promotion is deliberate and traceable from `develop` to `main`.
+- Use short-lived branches from `main` and PR back into `main` for Android-repository implementation/research batches.
+- The sole permanent branch is `main` after the owner-directed post-rc34 consolidation. Preserve exact protected CI/source/release gates; integration on main does not imply stable publication or physical acceptance. Production signing/publication is deliberate and separately traceable to approved immutable source and release tags.
 - Keep durable decisions in `docs/`; update current progress only in `tracking/android-project-state.json` and regenerate `STATUS.md`, `TODO.md`, and `docs/CURRENT_HANDOFF.md`. Keep historical decisions/evidence in Issues, PRs, and commits.
 - Public source is intentional. At an owner-authorized release checkpoint (including standing authorization for signed physical-test prereleases), protected workflows may publish approved production-signed APK/AAB/checksum artifacts to GitHub Releases and the documented private update channel. Signing keys, passwords, tokens and other secrets must never be exposed as artifacts, release assets, logs or repository content.
 - Routine development does not need signed APK production. Final APK/build/signing/distribution work happens only at an explicit release checkpoint.

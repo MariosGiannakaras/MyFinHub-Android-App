@@ -166,7 +166,7 @@ def reconciliation_lines(s: dict) -> list[str]:
     lines=['','## Active Web parity progress','',
            f'**Implementations: {count}/{len(stages)} · Subtasks: {sum(map(done,subs))}/{len(subs)}**','',
            'Evidence-backed current progress, separate from historical September redesign.','',
-           f"Issue #{r['issue']}, {('PR #' + str(r['pr'])) if r.get('pr') else 'no open PR'}, branch {r.get('branch') or 'develop'}",
+           f"Issue #{r['issue']}, {('PR #' + str(r['pr'])) if r.get('pr') else 'no open PR'}, branch {r.get('branch') or s['authoritative_branch']}",
            f"Current {r['current_subtask']}: {r['checkpoint']}",
            f"Plan {r['plan_doc']}",f"Next {r['next_action']}",'',
            '| Implementation | Completed | Outstanding |','|---|---|---|']
@@ -301,7 +301,7 @@ def render_handoff(s: dict) -> str:
         "## Mandatory startup sequence",
         "",
         "1. Read this compact handoff for the current task and last verified checkpoint.",
-        "2. Verify live `develop`, the active PR exact head and required CI/review results.",
+        f"2. Verify live `{s['authoritative_branch']}`, the active PR exact head and required CI/review results.",
         "3. Read only relevant `AGENTS.md` sections and canonical tracking fields; open issue #27 as a durable index when needed.",
         "4. Inspect changed source/tests and direct dependencies; avoid rereading 200 KB tracker and historical issues across chats.",
         "5. If active CI is green with clean base/reviews, merge. If failing, repair the same PR. If pending, avoid idle polling.",
@@ -316,7 +316,9 @@ def render_handoff(s: dict) -> str:
         f"- {'Last completed workstream' if w['status'] == 'completed' else 'Active workstream'}: issue #{w['issue']} — {w['title']}.",
         f"- Workstream state: `{w['status']}`.",
         f"- Latest private production candidate: `{r['version_name']}` / `{r['version_code']}` — `{r['status']}`.",
-        f"- `develop` is the authoritative implementation branch; `{s['release_branch']}` is release-only.",
+        (f"- `{s['authoritative_branch']}` is the sole permanent implementation/release branch; stable acceptance remains a separate explicit release gate."
+         if s["authoritative_branch"] == s["release_branch"] else
+         f"- `{s['authoritative_branch']}` is the authoritative implementation branch; `{s['release_branch']}` is release-only."),
         "",
         ("## Completed workstream outcome" if w["status"] == "completed" else "## Why implementation is open"),
         "",
