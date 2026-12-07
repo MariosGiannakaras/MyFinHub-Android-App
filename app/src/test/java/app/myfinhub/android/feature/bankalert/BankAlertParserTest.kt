@@ -48,6 +48,61 @@ class BankAlertParserTest {
         ΧΩΡΑ: ΕΛΛΑΔΑ
     """.trimIndent()
 
+    private val incomingTransfer = """
+        ALERT-ΕΙΣΕΡΧΟΜΕΝΟ ΕΜΒΑΣΜΑ
+        14/10/25 09:42
+        ΛΟΓ/ΜΟΣ:TEST ACCOUNT
+        ΠΟΣΟ=18.73 EUR (ΠΙ)
+        ΛΟΓ.ΥΠΟΛ=650.25
+        ΔΙΑΘ.ΥΠΟΛ=612.40
+    """.trimIndent()
+
+    @Test fun incomingTransferUsesCreditAmountNotBalancesAndNoPayerInference() {
+        for (parsed in listOf(BankAlertParser.parse(incomingTransfer), BankAlertParser.parseIncomingPiraeus(incomingTransfer))) {
+            val alert = requireNotNull(parsed)
+            assertEquals(BankAlertParser.Kind.INCOMING_TRANSFER, alert.kind)
+            assertEquals(1873L, alert.cents)
+            assertEquals("2025-10-14", alert.date.toString())
+            assertEquals("09:42", alert.time.toString())
+            assertEquals("TEST ACCOUNT", alert.accountHint)
+            assertEquals(BankAlertParser.INCOMING_TRANSFER_DESCRIPTION, alert.merchant)
+            assertEquals("", alert.lastFour)
+            assertEquals("", alert.country)
+        }
+        val copied = incomingTransfer.replace("\n", "\u00A0").replace("ΛΟΓ/ΜΟΣ:", "ΛΟΓ / ΜΟΣ : ")
+        assertEquals(1873L, BankAlertParser.parse(copied)?.cents)
+        assertNull(BankAlertParser.parseIncomingPiraeus(copied))
+        assertEquals(1873L, BankAlertParser.parse(incomingTransfer.replace("18.73", "18,73"))?.cents)
+    }
+
+    @Test fun incomingTransferRejectsWrongDirectionCurrencyExtraFieldsAndUnsafeContent() {
+        val invalid = listOf(
+            incomingTransfer.replace("18.73", "-18.73"),
+            incomingTransfer.replace("18.73", "+18.73"),
+            incomingTransfer.replace("18.73", "0.00"),
+            incomingTransfer.replace("(ΠΙ)", "(ΧΡ)"),
+            incomingTransfer.replace("EUR", "USD"),
+            incomingTransfer.replace("650.25", "invalid"),
+            incomingTransfer.replace("14/10/25", "31/02/25"),
+            incomingTransfer.replace("09:42", "28:42"),
+            incomingTransfer.replace("TEST ACCOUNT", "TEST ΠΟΣΟ=3"),
+            incomingTransfer.replace("TEST ACCOUNT", "1234567890123456"),
+            incomingTransfer + "\nOTP 123456",
+            incomingTransfer + "\n" + incomingTransfer,
+            incomingTransfer + "\nΔΙΑΘ.ΥΠΟΛ=77.00",
+            incomingTransfer + "\nhttps://example.invalid",
+            incomingTransfer.replace("ΕΙΣΕΡΧΟΜΕΝΟ", "ΕΞΕΡΧΟΜΕΝΟ"),
+        )
+        invalid.forEachIndexed { index, text ->
+            assertNull("invalid credit $index", BankAlertParser.parse(text))
+            assertNull("invalid incoming credit $index", BankAlertParser.parseIncomingPiraeus(text))
+        }
+        val malformed = incomingTransfer.replace("18.73", "invalid")
+        assertEquals(true, BankAlertParser.canRetainRejectedText(malformed))
+        assertEquals(false, BankAlertParser.canRetainRejectedText(malformed + " OTP 123456"))
+        assertEquals(false, BankAlertParser.canRetainRejectedText("123456"))
+    }
+
     @Test fun parsesPiraeusObservedDebitShapeWithoutCardAndIgnoresBalances() {
         val alert = requireNotNull(BankAlertParser.parse(realShapeDebit))
         assertEquals(BankAlertParser.Kind.PURCHASE, alert.kind)

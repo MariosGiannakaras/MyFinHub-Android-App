@@ -630,6 +630,7 @@ private fun prefillReceipt(state: QuickEntryUiState, value: ReceiptPrefill): Qui
     if (value.bankAlertKind != null && parts.isNotEmpty()) return state
     val kind = when {
         value.bankAlertKind == BankAlertParser.Kind.WITHDRAWAL -> QuickEntryKind.WITHDRAWAL
+        value.bankAlertKind == BankAlertParser.Kind.INCOMING_TRANSFER -> QuickEntryKind.INCOME
         value.bankAlertKind == BankAlertParser.Kind.CREDIT_PURCHASE -> QuickEntryKind.CARD_PURCHASE
         parts.isEmpty() -> QuickEntryKind.EXPENSE
         else -> QuickEntryKind.SPLIT

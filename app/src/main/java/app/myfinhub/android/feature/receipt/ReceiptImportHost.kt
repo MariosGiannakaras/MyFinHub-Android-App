@@ -340,7 +340,8 @@ internal fun ReceiptImportHost(
                 }
             }
             val descriptor = proposal.bankAlert?.merchant.orEmpty()
-            val resolved = try {
+            val resolved = if (proposal.bankAlert?.kind == BankAlertParser.Kind.INCOMING_TRANSFER) proposal
+            else try {
                 val nickname = merchantAliases.list(active.ownerId).singleOrNull {
                     merchantAliasKey(it.bankName) == merchantAliasKey(descriptor)
                 }?.nickname
@@ -601,7 +602,7 @@ internal fun ReceiptImportHost(
                         request = active.copy(phase = ReceiptPhase.BANK_INBOX, pendingBankSmsId = null, proposal = null)
                     } else clear()
                 },
-                onSaveAlias = proposal.bankAlert?.takeIf { it.kind != BankAlertParser.Kind.WITHDRAWAL && validMerchantAliasName(it.merchant) }?.let { bank ->
+                onSaveAlias = proposal.bankAlert?.takeIf { it.kind in setOf(BankAlertParser.Kind.PURCHASE, BankAlertParser.Kind.CREDIT_PURCHASE) && validMerchantAliasName(it.merchant) }?.let { bank ->
                     val save: suspend (String) -> Boolean = { nickname ->
                         if (request != active || !mayEdit(active.ownerId)) false else try {
                             merchantAliases.put(active.ownerId, bank.merchant, nickname)
@@ -679,7 +680,7 @@ internal fun BankAlertTextDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Αντέγραψε μόνο την ειδοποίηση αγοράς χρεωστικής ή πιστωτικής κάρτας, ή ανάληψης Πειραιώς. Μην επικολλήσεις κωδικούς ασφαλείας. Δεν διαβάζονται άλλα μηνύματα.")
+                Text("Αντέγραψε μόνο την ειδοποίηση Πειραιώς για αγορά με κάρτα, ανάληψη ή εισερχόμενο έμβασμα. Μην επικολλήσεις κωδικούς ασφαλείας. Δεν διαβάζονται άλλα μηνύματα.")
                 TextButton(
                     onClick = {
                         // Explicit foreground action only. Never resolve clipboard URIs
@@ -706,7 +707,7 @@ internal fun BankAlertTextDialog(
                     modifier = Modifier.testTag("bank_alert_paste_unavailable"),
                 )
                 if (rejected) Text(
-                    "Δεν αναγνωρίστηκε με ασφάλεια μία αγορά ή ανάληψη σε ευρώ. Επικόλλησε ολόκληρη την ειδοποίηση, χωρίς άλλα SMS ή κωδικούς. Αν δεν αναγνωριστεί, καταχώρισε την κίνηση χειροκίνητα.",
+                    "Δεν αναγνωρίστηκε με ασφάλεια μία υποστηριζόμενη κίνηση σε ευρώ. Επικόλλησε ολόκληρη την ειδοποίηση, χωρίς άλλα SMS ή κωδικούς. Αν δεν αναγνωριστεί, καταχώρισε την κίνηση χειροκίνητα.",
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("bank_alert_rejected"),
                 )
@@ -717,7 +718,10 @@ internal fun BankAlertTextDialog(
                 enabled = text.isNotBlank(),
                 onClick = {
                     val alert = BankAlertParser.parse(text)
-                    if (alert == null) { text = ""; rejected = true }
+                    if (alert == null) {
+                        if (!BankAlertParser.canRetainRejectedText(text)) text = ""
+                        rejected = true
+                    }
                     else { text = ""; onParsed(alert) }
                 },
                 modifier = Modifier.testTag("bank_alert_parse"),
@@ -770,13 +774,15 @@ internal fun ReceiptReviewDialog(
     val bankAlert = proposal.bankAlert
     val withdrawal = bankAlert?.kind == BankAlertParser.Kind.WITHDRAWAL
     val creditPurchase = bankAlert?.kind == BankAlertParser.Kind.CREDIT_PURCHASE
+    val incomingTransfer = bankAlert?.kind == BankAlertParser.Kind.INCOMING_TRANSFER
     var bankConfirmed by remember(proposal, amount, date, merchant) { mutableStateOf(false) }
-    val suggestion = if (withdrawal) null else receiptCategorySuggestion(activityItems, categoryOptions, merchant)
+    val suggestion = if (withdrawal || incomingTransfer) null else receiptCategorySuggestion(activityItems, categoryOptions, merchant)
     var useSuggestion by remember(suggestion, merchant, useSplit) { mutableStateOf(false) }
     val cents = receiptReviewedCents(amount)
     val parsedDate = runCatching { LocalDate.parse(date) }.getOrNull()?.takeIf { it.year in 2000..2100 }
     val matches = if (!confirmedEuro) emptyList() else if (withdrawal)
         bankWithdrawalMatches(activityItems, cents, parsedDate)
+    else if (incomingTransfer) bankIncomingTransferMatches(activityItems, cents, parsedDate)
     else receiptPurchaseMatches(activityItems, cents, parsedDate, merchant)
     val reviewedLines = proposal.items.mapIndexedNotNull { index, item ->
         receiptReviewedCents(lines[index])?.let { ReceiptLine(item.label, it) }
@@ -803,15 +809,17 @@ internal fun ReceiptReviewDialog(
                 Text(if (bankAlert != null) "Έλεγξε την κίνηση. Καμία καταχώριση δεν γίνεται πριν επιλέξεις λογαριασμό και πατήσεις Καταχώριση."
                     else "Έλεγξε τα στοιχεία της απόδειξης. Η καταχώριση γίνεται μόνο στην επόμενη φόρμα.")
                 if (bankAlert != null) {
-                    Text((when { withdrawal -> "Ανάληψη προς μετρητά"; creditPurchase -> "Αγορά με πιστωτική"; else -> "Αγορά με χρεωστική" }) +
+                    Text((when { withdrawal -> "Ανάληψη προς μετρητά"; creditPurchase -> "Αγορά με πιστωτική"; incomingTransfer -> "Εισερχόμενο έμβασμα"; else -> "Αγορά με χρεωστική" }) +
                         bankAlert.lastFour.takeIf { it.isNotBlank() }?.let { " · κάρτα •••• $it" }.orEmpty() +
                         bankAlert.accountHint.takeIf { it.isNotBlank() }?.let { " · λογ/μός SMS: $it" }.orEmpty() +
                         (bankAlert.time?.let { " · " + it.toString() } ?: "") +
                         bankAlert.country.takeIf { it.isNotBlank() }?.let { " · " + it }.orEmpty(),
                         modifier = Modifier.testTag("bank_alert_summary"))
                     Text("Το μήνυμα δεν επαληθεύεται από την τράπεζα. Δεν αντιστοιχίζεται αυτόματα λογαριασμός.")
+                    if (incomingTransfer) Text("Αν είναι μεταφορά μεταξύ δικών σου λογαριασμών ή άλλη μη εισοδηματική πίστωση, καταχώρισέ την με τον κατάλληλο τύπο χειροκίνητα.")
                     ReceiptReviewConfirmationRow(
-                        label = if (creditPurchase) "Επιβεβαιώνω ότι ολοκληρώθηκε με πιστωτική κάρτα" else "Επιβεβαιώνω ότι ολοκληρώθηκε με χρεωστική κάρτα",
+                        label = if (incomingTransfer) "Επιβεβαιώνω ότι πρόκειται για εξωτερικό έσοδο, όχι μεταφορά μεταξύ δικών μου λογαριασμών"
+                            else if (creditPurchase) "Επιβεβαιώνω ότι ολοκληρώθηκε με πιστωτική κάρτα" else "Επιβεβαιώνω ότι ολοκληρώθηκε με χρεωστική κάρτα",
                         checked = bankConfirmed, onCheckedChange = { bankConfirmed = it },
                         modifier = Modifier.testTag("bank_alert_confirmation"),
                     )
@@ -867,7 +875,7 @@ internal fun ReceiptReviewDialog(
                 )
                 OutlinedTextField(
                     value = merchant, onValueChange = { merchant = it.take(90); aliasStatus = null },
-                    label = { Text("Κατάστημα / περιγραφή") }, modifier = Modifier.fillMaxWidth().testTag("receipt_review_merchant"),
+                    label = { Text(if (incomingTransfer) "Περιγραφή" else "Κατάστημα / περιγραφή") }, modifier = Modifier.fillMaxWidth().testTag("receipt_review_merchant"),
                     singleLine = true,
                 )
                 if (bankAlert != null && onSaveAlias != null) {

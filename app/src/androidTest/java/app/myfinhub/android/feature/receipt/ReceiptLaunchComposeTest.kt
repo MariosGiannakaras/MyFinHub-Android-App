@@ -191,6 +191,39 @@ class ReceiptLaunchComposeTest {
     }
 
     @Test
+    fun incomingTransferPasteKeepsCorrectableTextAndRequiresExternalIncomeConfirmation() {
+        showHost()
+        startReceipt("bank_alert_import")
+        val message = """
+            ALERT-ΕΙΣΕΡΧΟΜΕΝΟ ΕΜΒΑΣΜΑ
+            14/10/25 09:42
+            ΛΟΓ/ΜΟΣ:TEST ACCOUNT
+            ΠΟΣΟ=18.73 EUR (ΠΙ)
+            ΛΟΓ.ΥΠΟΛ=650.25
+            ΔΙΑΘ.ΥΠΟΛ=612.40
+        """.trimIndent()
+        val malformed = message.replace("18.73", "invalid")
+        composeRule.onNodeWithTag("bank_alert_text").performTextReplacement(malformed)
+        composeRule.onNodeWithTag("bank_alert_parse").performClick()
+        composeRule.onNodeWithTag("bank_alert_rejected").assertExists()
+        composeRule.onNodeWithTag("bank_alert_text").assertTextContains(malformed)
+        composeRule.onNodeWithTag("bank_alert_text").performTextReplacement(message)
+        composeRule.onNodeWithTag("bank_alert_parse").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bank_alert_summary").performScrollTo().assertIsDisplayed()
+            .assertTextContains("Εισερχόμενο έμβασμα", substring = true)
+        composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().assertTextContains("18.73")
+        composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
+        composeRule.onNodeWithTag("bank_alert_confirmation").performScrollTo()
+            .assertTextContains("Επιβεβαιώνω ότι πρόκειται για εξωτερικό έσοδο, όχι μεταφορά μεταξύ δικών μου λογαριασμών")
+            .assertIsOff().performClick()
+        composeRule.onNodeWithTag("receipt_review_apply").assertIsEnabled()
+        composeRule.onNodeWithTag("bank_alert_save_alias").assertDoesNotExist()
+    }
+
+    @Test
     fun localMerchantNicknameIsSavedExplicitlyAndPrefillsTheNextObservedSms() {
         val store = BankMerchantAliasStore(instrumentation.targetContext)
         val descriptor = "SYNTHETIC ALIAS SHOP"
