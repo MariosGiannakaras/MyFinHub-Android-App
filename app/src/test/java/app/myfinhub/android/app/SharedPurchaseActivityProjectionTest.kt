@@ -59,6 +59,7 @@ class SharedPurchaseActivityProjectionTest {
         for (query in listOf("Alex","Shop","Market","Food","Μισθοδοσία","own","merchant")) {
             assertEquals(listOf("root"),state.copy(query = query).visibleItems.map { it.id })
         }
+        assertTrue(state.copy(query = "   ").visibleItems.isEmpty())
         assertEquals(listOf("root"),state.copy(filter = ActivityFilter.EXPENSE).visibleItems.map { it.id })
         assertEquals(listOf("root"),state.copy(typeFilterId = "expense").visibleItems.map { it.id })
         assertEquals(listOf("root"),state.copy(typeFilterId = "transfer").visibleItems.map { it.id })

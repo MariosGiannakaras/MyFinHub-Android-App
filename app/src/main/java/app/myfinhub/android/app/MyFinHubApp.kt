@@ -584,6 +584,13 @@ internal fun MyFinHubAppContent(
                             }
                         },
                         onDeleted = { activeBackStack.removeLastOrNull() },
+                        onManageSharedPurchase = if (app.myfinhub.android.core.data.SHARED_PURCHASE_WRITES_ENABLED &&
+                            item?.sharedPurchaseReview != null && item.id == route.eventId &&
+                            activityState.isUniqueMutationTarget(route.eventId)) {
+                            { action -> onActivityAction(action) }
+                        } else null,
+                        sharedPurchaseActionsBlocked = activityMutationBlocked || item?.pendingSync != false,
+                        sharedPurchaseCategories = activityState.expenseCategories,
                         onDeleteLinkedFee = { group ->
                             if (activityState.canMutateCurrentActivity(route.eventId, activityMutationBlocked))
                                 onActivityAction(ActivityAction.Delete(route.eventId, group))

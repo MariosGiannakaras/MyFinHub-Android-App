@@ -34,5 +34,5 @@ data class ActivitySharedPurchase(
         modeLabel, person, rootNote, ownNote, counterpartyLabel, rootId, ownId,
         if (personalCents > 0) "Προσωπικό έξοδο" else null,
         legs.joinToString(" ") { "${it.accountId} ${it.accountLabel} ${it.roleLabel}" },
-    ).joinToString(" ")
+    ).filter(String::isNotBlank).joinToString(" ")
 }

@@ -1214,6 +1214,9 @@ fun ActivityReadDetailScreen(
     counterpartyRows: List<app.myfinhub.android.core.data.CanonicalCounterpartyRow> = emptyList(),
     onChooseCounterparty: ((String?) -> Unit)? = null,
     onDeleteLinkedFee: ((CanonicalLinkedFeeGroup) -> Unit)? = null,
+    onManageSharedPurchase: ((ActivityAction.ManageSharedPurchase) -> Unit)? = null,
+    sharedPurchaseActionsBlocked: Boolean = true,
+    sharedPurchaseCategories: List<ActivityCategoryOption> = emptyList(),
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     val largeFont = LocalDensity.current.fontScale >= 1.3f
@@ -1529,7 +1532,10 @@ fun ActivityReadDetailScreen(
                         modifier = Modifier.padding(top = MyFinHubSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
                     ) {
-                        if (item.sharedPurchaseReadOnly) {
+                        if (item.sharedPurchaseReadOnly && item.sharedPurchaseReview != null && onManageSharedPurchase != null) {
+                            SharedPurchaseActivityControls(item,accountOptions,sharedPurchaseCategories,counterpartyRows,
+                                amountsVisible,sharedPurchaseActionsBlocked,onManageSharedPurchase)
+                        } else if (item.sharedPurchaseReadOnly) {
                             Text(
                                 if (item.sharedPurchase != null || item.sharedAdvanceRootId != null)
                                     "Η συνδεδεμένη κίνηση είναι μόνο για προβολή έως την ενεργοποίηση της συμβατής αποθήκευσης."
@@ -1566,7 +1572,11 @@ fun ActivityReadDetailScreen(
                                 )
                             }
                         }
-                        if (item.isInternalTransfer()) {
+                        if (item.sharedPurchase != null) {
+                            Text("Μόνο το προσωπικό μέρος προσμετράται στα έξοδα.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (item.isInternalTransfer()) {
                             Text(
                                 "Η εσωτερική μεταφορά δεν μετρά ως έσοδο ή έξοδο.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -2643,7 +2653,7 @@ fun ActivityEditScreen(
 }
 
 @Composable
-private fun S3ChoiceField(
+internal fun S3ChoiceField(
     label: String,
     selectedId: String,
     choices: List<Pair<String, String>>,

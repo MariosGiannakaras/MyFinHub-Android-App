@@ -81,14 +81,19 @@ private fun pendingDeletionTombstones(
     val tombstones = mutableListOf<ActivityItem>()
 
     for (intent in pending) {
-        if (intent.kind == PendingMutationKind.DELETE_ACTIVITY) {
+        if (intent.kind == PendingMutationKind.DELETE_ACTIVITY || intent.kind == PendingMutationKind.SHARED_PURCHASE) {
+            // Collapsed own members are not separate rows. A removed root or
+            // linked repayment is shown once while its durable intent awaits acknowledgement.
             val transactionIds = intent.deletedTransactionIds
             val sources = runCatching {
                 projectCanonicalProduct(replayDocument, today)
                     .activityState.items.filter { it.id in transactionIds }.distinctBy(ActivityItem::id)
             }.getOrDefault(emptyList())
             for (source in sources) {
-                val deletionStatus = intent.activityPendingLabel() ?: "Εκκρεμεί διαγραφή"
+                val deletionStatus = if (intent.kind == PendingMutationKind.SHARED_PURCHASE) {
+                    if (intent.syncState == PendingMutationSyncState.NEVER_SENT) "Εκκρεμεί διαγραφή"
+                    else "Αναμονή επιβεβαίωσης διαγραφής από τον server"
+                } else intent.activityPendingLabel() ?: "Εκκρεμεί διαγραφή"
                 tombstones.removeAll { it.id == source.id }
                 tombstones += source.copy(
                     subtitle = listOf(deletionStatus, source.subtitle)
@@ -96,6 +101,11 @@ private fun pendingDeletionTombstones(
                         .joinToString(" · "),
                     pendingSync = true,
                     pendingLabel = deletionStatus,
+                    // Pending deletion is an audit/tombstone row, not an
+                    // additional operating expense in the optimistic group projection.
+                    financeIncomeContribution = if (intent.kind == PendingMutationKind.SHARED_PURCHASE) 0.0 else source.financeIncomeContribution,
+                    financeExpenseContribution = if (intent.kind == PendingMutationKind.SHARED_PURCHASE) 0.0 else source.financeExpenseContribution,
+                    categoryContributions = if (intent.kind == PendingMutationKind.SHARED_PURCHASE) emptyMap() else source.categoryContributions,
                 )
             }
         }

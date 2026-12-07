@@ -93,6 +93,7 @@ data class ActivityItem(
     val sharedPurchase: ActivitySharedPurchase? = null,
     val sharedAdvanceRootId: String? = null,
     val sharedPartyName: String? = null,
+    val sharedPurchaseReview: JsonObject? = null,
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
@@ -228,11 +229,15 @@ internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
     val parts = splitParts.joinToString(" ") { part ->
         part.label + " " + part.category + " " + part.subcategory.orEmpty()
     }
-    val webIndex = listOf(note, webCategory, subcategory.orEmpty(), canonicalKind, parts,
-        sharedPurchase?.searchText().orEmpty(), sharedAdvanceRootId.orEmpty(), sharedPartyName.orEmpty(),
-        if (sharedPurchase != null) counterpartyId.orEmpty() else "").joinToString(" ")
-    val sourceMatch = webIndex.lowercase(greekLedgerSearchLocale)
-        .contains(needle.lowercase(greekLedgerSearchLocale))
+    val webIndex = listOf(note, webCategory, subcategory.orEmpty(), canonicalKind, parts).joinToString(" ")
+    val loweredQuery = needle.lowercase(greekLedgerSearchLocale)
+    // Keep the Web substring index byte-for-byte unchanged for ordinary rows.
+    // New provenance is an independent index, not empty suffix fields that
+    // manufacture whitespace matches or change existing query boundaries.
+    val groupIndex = listOfNotNull(sharedPurchase?.searchText(), sharedAdvanceRootId, sharedPartyName,
+        counterpartyId.takeIf { sharedPurchase != null }).filter(String::isNotBlank).joinToString(" ")
+    val sourceMatch = webIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery) ||
+        (groupIndex.isNotEmpty() && groupIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery))
     // Synthetic screenshot fixtures intentionally retain their preview search.
     return sourceMatch || (canonicalSourceOrdinal < 0 && (
         title.contains(needle, ignoreCase = true) ||
@@ -718,6 +723,8 @@ sealed interface ActivityAction {
         val linkedFeeCorrection: CanonicalLinkedFeeCorrection? = null,
     ) : ActivityAction
     data class Delete(val id: String, val expectedLinkedFee: CanonicalLinkedFeeGroup? = null) : ActivityAction
+    data class ManageSharedPurchase(val targetId: String, val expectedReview: JsonObject,
+        val operation: SharedPurchaseActivityOperation) : ActivityAction
 }
 
 fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiState = when (action) {
@@ -799,7 +806,9 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
     is ActivityAction.Select -> state.copy(
         selectedId = action.id?.takeIf(state::isUniqueMutationTarget),
     )
-    is ActivityAction.SaveEdit -> if (!state.isUniqueMutationTarget(action.id)) state else state.copy(
+    is ActivityAction.ManageSharedPurchase -> state // durable ViewModel only
+    is ActivityAction.SaveEdit -> if (!state.isUniqueMutationTarget(action.id) ||
+        state.uniqueItem(action.id)?.sharedPurchaseReadOnly == true) state else state.copy(
         items = state.items.map { item ->
             if (item.id == action.id) {
                 item.copy(
@@ -819,7 +828,8 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
             }
         },
     )
-    is ActivityAction.Delete -> if (!state.isUniqueMutationTarget(action.id)) state else state.copy(
+    is ActivityAction.Delete -> if (!state.isUniqueMutationTarget(action.id) ||
+        state.uniqueItem(action.id)?.sharedPurchaseReadOnly == true) state else state.copy(
         selectedId = state.selectedId.takeUnless { it == action.id },
         items = state.items.filterNot { it.id == action.id },
     )

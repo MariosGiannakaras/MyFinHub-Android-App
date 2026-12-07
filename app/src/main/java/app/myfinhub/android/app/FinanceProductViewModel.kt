@@ -601,6 +601,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
             is ActivityAction.Delete -> deleteTransaction(action.id, action.expectedLinkedFee)
+            is ActivityAction.ManageSharedPurchase -> manageSharedPurchase(action)
             is ActivityAction.NavigateOverviewMonth -> {
                 if (action.delta !in setOf(-1, 1)) return
                 updateReady { ready ->
@@ -620,6 +621,43 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 ready.copy(projection = ready.projection.copy(activityState = reduceActivity(ready.projection.activityState, action)))
             }
         }
+    }
+
+    private fun manageSharedPurchase(action: ActivityAction.ManageSharedPurchase) {
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (!app.myfinhub.android.core.data.SHARED_PURCHASE_WRITES_ENABLED) {
+            mutableNotices.tryEmit(UserNotice(
+                message = app.myfinhub.android.core.data.SHARED_PURCHASE_DEPLOYMENT_PENDING,
+                details = "Η κοινή παραγωγική σύμβαση δεν έχει επιβεβαιωθεί.",
+                diagnosticCode = "MFH-APP-SHARED-PURCHASE-DEPLOYMENT",
+            ))
+            return
+        }
+        // Never allow an alias, stale review, ambiguous ID or pending row to
+        // submit a mutation. The recipe also revalidates the fresh raw closure.
+        val item = ready.projection.activityState.uniqueItem(action.targetId)
+        if (item == null || item.pendingSync || item.sharedPurchaseReview == null ||
+            !app.myfinhub.android.core.data.sameExpenseSnapshot(item.sharedPurchaseReview, action.expectedReview)) {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η ομάδα έχει αλλάξει. Άνοιξε ξανά την κίνηση για έλεγχο.",
+                details = "Η αναθεωρημένη ομάδα δεν είναι πλέον η ίδια.",
+                diagnosticCode = "MFH-APP-SHARED-PURCHASE-STALE",
+            ))
+            return
+        }
+        val mutation = runCatching {
+            createSharedPurchaseActivityMutation(ready.projection.document, action,
+                "evt-android-${UUID.randomUUID()}",Instant.now().toString())
+        }.getOrElse {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η αλλαγή της ομάδας δεν μπορεί να εφαρμοστεί με ασφάλεια.",
+                details = "Έλεγξε τα ποσά, τις συνδέσεις και τις ημερομηνίες.",
+                diagnosticCode = "MFH-APP-SHARED-PURCHASE-INVALID",
+            ))
+            return
+        }
+        applyMutation(mutation)
     }
 
     private fun deleteTransaction(transactionId: String, expectedLinkedFee: CanonicalLinkedFeeGroup?) {

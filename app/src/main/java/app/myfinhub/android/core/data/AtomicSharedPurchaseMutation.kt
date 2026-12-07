@@ -14,12 +14,12 @@ internal const val SHARED_PURCHASE_WRITES_ENABLED = false
 internal const val SHARED_PURCHASE_DEPLOYMENT_PENDING =
     "Οι ομαδοποιημένες πληρωμές δεν είναι ακόμη διαθέσιμες για αποθήκευση."
 
-private fun SharedPurchaseSnapshot.toWire() = JsonObject(buildMap {
+internal fun SharedPurchaseSnapshot.toSharedPurchaseReview() = JsonObject(buildMap {
     put("root", root)
     own?.let { put("own", it) }
     put("repayments", JsonArray(repayments))
 })
-private fun JsonObject.toSnapshot(): SharedPurchaseSnapshot = SharedPurchaseSnapshot(
+internal fun JsonObject.sharedPurchaseReviewSnapshot(): SharedPurchaseSnapshot = SharedPurchaseSnapshot(
     requireNotNull(this["root"] as? JsonObject),
     this["own"]?.let { it as JsonObject },
     (this["repayments"] as JsonArray).map { it as JsonObject },
@@ -62,8 +62,8 @@ internal data class AtomicSharedPurchaseMutation private constructor(
     private val operation = payload.requireString("operation")
     val rootId = payload.requireString("rootId")
     private val nowIso = payload.requireString("nowIso")
-    private val before = payload["before"]?.let { (it as JsonObject).toSnapshot() }
-    private val after = payload["after"]?.let { (it as JsonObject).toSnapshot() }
+    private val before = payload["before"]?.let { (it as JsonObject).sharedPurchaseReviewSnapshot() }
+    private val after = payload["after"]?.let { (it as JsonObject).sharedPurchaseReviewSnapshot() }
     private val args = payload["args"] as JsonObject
 
     init {
@@ -111,7 +111,7 @@ internal data class AtomicSharedPurchaseMutation private constructor(
             before != null && !document.hasEventOrLegacyId(rootId) &&
                 rootId !in document.sharedPurchaseProtectedEventIds()
         } else {
-            sameExpenseSnapshot(document.requireSharedPurchaseSnapshot(rootId).toWire(), after.toWire())
+            sameExpenseSnapshot(document.requireSharedPurchaseSnapshot(rootId).toSharedPurchaseReview(), after.toSharedPurchaseReview())
         }
     }.getOrDefault(false)
 
@@ -155,7 +155,7 @@ internal data class AtomicSharedPurchaseMutation private constructor(
             val after = if (operation == "remove") null else reviewed.requireSharedPurchaseSnapshot(rootId)
             return AtomicSharedPurchaseMutation(JsonObject(buildMap {
                 put("operation",JsonPrimitive(operation)); put("rootId",JsonPrimitive(rootId)); put("nowIso",JsonPrimitive(nowIso))
-                before?.let { put("before",it.toWire()) }; after?.let { put("after",it.toWire()) }
+                before?.let { put("before",it.toSharedPurchaseReview()) }; after?.let { put("after",it.toSharedPurchaseReview()) }
                 put("args",args)
             })).also { require(it.candidateSatisfiedBy(reviewed)) }
         }

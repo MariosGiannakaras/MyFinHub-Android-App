@@ -5,8 +5,8 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Complete exact-head hosted CI and self-review on fifth #639 checkpoint. Web #702 release review and hosted recovery prerequisite are pending; no production SQL compatibility confirmation. Retain draft and disabled writer, no candidate APK or production finance writes.
-- [ ] A1/A2: native grouped Quick Entry and atomic pending recipes authored; logical group detail is read-only. Complete guarded whole-group edit/delete and explicit dated repayment editor/routes, exact expected closure history/undo-redo, conflict/optimistic integration and isolated real-stack verification; activation only after verified compatible production contract.
+- [ ] Complete exact-head hosted CI on sixth #639 checkpoint; fifth head search regressions fixed at source and local boundary tests, full CI repair remains unverified. Web #702 actual new head ae7f7a0 remains unmerged; recovery/production SQL compatibility still blocked. Retain draft and disabled writer, no candidate APK or production writes.
+- [ ] A1/A2: grouped Quick Entry, atomic queue/replay, logical detail and dedicated edit/delete/linked repayment controls and VM adapter authored behind gate; finish integrated end-to-end optimistic/reconnect/conflict and history/undo-redo evidence. No generic member mutations, no activation before verified compatible production contract.
 - [ ] B1/B2: one logical group now projected in Activity/Home/month count, search and account context; finish remaining general blank-note/counterparty, canonical credit context and signed allocation/merchant/category parity without new primary destinations.
 - [ ] C1/C2: recurring confirmed attribution and cadence/as-of, savings and non-card loan model (M4b pending), boundary/unknown JSON field preservation and import safety.
 - [ ] D: full unit, integration, hosted UI and independent physical S24 acceptance; release only under protected release gates and accepted upstream compatibility.

@@ -7,6 +7,7 @@ import app.myfinhub.android.core.data.exactCanonicalMoneyCentsOrNull
 import app.myfinhub.android.core.data.number
 import app.myfinhub.android.core.data.requireSharedPurchaseSnapshot
 import app.myfinhub.android.core.data.SharedPurchaseSnapshot
+import app.myfinhub.android.core.data.toSharedPurchaseReview
 import app.myfinhub.android.core.data.string
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.ActivitySharedPurchase
@@ -77,6 +78,7 @@ internal fun projectSharedPurchaseActivity(
         if (members.any { it.financeIncomeContribution == null || it.financeExpenseContribution == null ||
                 it.categoryContributions == null }) continue
         val note = root.note.ifBlank { own?.note.orEmpty() }
+        val review = group.toSharedPurchaseReview()
         replacements[rootId] = root.copy(
             title = note.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
                 ?: merchant ?: own?.category ?: presentation.modeLabel,
@@ -91,10 +93,11 @@ internal fun projectSharedPurchaseActivity(
             financeExpenseContribution = members.sumOf { requireNotNull(it.financeExpenseContribution) },
             legAccountIds = legs.map { it.accountId }.toSet(),
             sharedPurchase = presentation,
+            sharedPurchaseReview = review,
         )
         own?.let { hiddenOwn += it.id }
         repaymentRows.forEach { row ->
-            replacements[row.id] = row.copy(sharedAdvanceRootId = rootId, sharedPartyName = person)
+            replacements[row.id] = row.copy(sharedAdvanceRootId = rootId, sharedPartyName = person, sharedPurchaseReview = review)
         }
     }
     return physical.filterNot { it.id in hiddenOwn }.map { replacements[it.id] ?: it }
