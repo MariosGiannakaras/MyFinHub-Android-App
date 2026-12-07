@@ -73,13 +73,13 @@ class WebLoansLendingSavingsAsOfParityTest {
         assertEquals(143.0,finance.receivableOutstanding(),0.001)
     }
 
-    @Test fun payAndSaveIncludesLegacyAndExplicitZeroWithoutInflatingSaving() {
+    @Test fun noteOnlyLegacyDoesNotEnterSavingsAndExplicitZeroIsRetained() {
         val breakdown=finance.canonicalSavingsBreakdown("2026-10",asOf)
-        assertEquals(20.0,breakdown.bySource["pay_and_save"]!!,0.001)
+        assertEquals(5.0,breakdown.bySource["pay_and_save"]!!,0.001)
         assertEquals(12.0,breakdown.bySource["manual_transfer"]!!,0.001)
         assertEquals(8.0,breakdown.bySource["cash_offset"]!!,0.001)
-        assertEquals(40.0,breakdown.total,0.001)
-        assertEquals(5,breakdown.rows.size)
+        assertEquals(25.0,breakdown.total,0.001)
+        assertEquals(4,breakdown.rows.size)
         assertTrue(breakdown.rows.any { it.id=="save-zero" && it.amount == 0.0 })
         assertEquals("save-zero",breakdown.rows.first().id)
     }

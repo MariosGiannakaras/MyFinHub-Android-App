@@ -7,6 +7,7 @@ import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
 import app.myfinhub.android.core.data.CanonicalLinkedFeeCorrection
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
+import app.myfinhub.android.core.data.webBudgetCategoryKey
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import kotlinx.serialization.json.JsonObject
 import java.time.YearMonth
@@ -232,6 +233,15 @@ internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
             rawDate.contains(needle, ignoreCase = true)
     ))
 }
+/** Analytics aliases use the same normalized keys as the shared expense totals.
+ * Historical ledger filters keep their existing exact display paths. */
+private fun Map<String, Double>.selectedExpenseContribution(categories: Set<String>): Double {
+    val keys = categories.map(::webBudgetCategoryKey).toSet()
+    return entries.sumOf { (category, amount) ->
+        if (webBudgetCategoryKey(category) in keys) amount else 0.0
+    }
+}
+
 enum class ActivityKind(val label: String) {
     EXPENSE("Έξοδα"),
     INCOME("Έσοδα"),
@@ -471,13 +481,11 @@ data class ActivityUiState(
             val matchesCategory = when {
                 !isAnalyticsScope -> ledgerCategoryFilter == null ||
                     item.webLedgerCategoryLabel() == ledgerCategoryFilter
-                // Exact analytics category IDs always use *signed* financial
+                // Normalized analytics category IDs always use *signed* financial
                 // contributions, never the presentation path from the ledger.
                 selectedAnalyticsCategories.isEmpty() -> false
                 item.categoryContributions != null ->
-                    kotlin.math.abs(selectedAnalyticsCategories.sumOf { category ->
-                        item.categoryContributions[category] ?: 0.0
-                    }) > 0.005
+                    kotlin.math.abs(item.categoryContributions.selectedExpenseContribution(selectedAnalyticsCategories)) > 0.005
                 // Only legacy synthetic preview rows without canonical contribution
                 // metadata may use their original category for this read-only view.
                 else -> (item.category?.takeIf(String::isNotBlank) ?: "Άλλο") in
@@ -576,9 +584,8 @@ data class ActivityUiState(
         forCategories(listOf(category), category, start, end)
 
     fun forCategories(categories: List<String>, label: String, start: String, end: String): ActivityUiState {
-        // A nonempty whitespace-only historical category is a real Web
-        // analytics identity. Reject only the genuinely empty key, otherwise
-        // its Insights row cannot drill into the contributing transactions.
+        // Reject empty selections. The shared allocation key normalizes aliases
+        // while the requested display labels remain available for the filter.
         val exact = categories.filter(String::isNotEmpty).toSet()
         return copy(
             query = "",
@@ -600,7 +607,7 @@ data class ActivityUiState(
                 if (contributions.isNullOrEmpty()) {
                     item
                 } else {
-                    val contribution = exact.sumOf { category -> contributions[category] ?: 0.0 }
+                    val contribution = contributions.selectedExpenseContribution(exact)
                     if (kotlin.math.abs(contribution) <= 0.005) item else item.copy(
                         amount = -contribution,
                         financeIncomeContribution = 0.0,

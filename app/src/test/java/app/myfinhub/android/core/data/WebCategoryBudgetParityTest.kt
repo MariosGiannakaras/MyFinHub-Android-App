@@ -46,11 +46,11 @@ class WebCategoryBudgetParityTest {
 
     @Test fun reviewedSplitRefundAndCardPurchaseAreCountedExactlyOnce() {
         val r=doc.categoryBudgetSpending("2026-10","2026-10-15")
-        assertEquals(175.0,r["Τρόφιμα"]!!,0.001)
+        assertEquals(185.0,r["Τρόφιμα"]!!,0.001)
         assertEquals(-30.0,r["Εστιατόρια"]!!,0.001)
         assertEquals(15.0,r["Γενικά"]!!,0.001)
-        assertEquals(160.0,r.values.sum(),0.001)
-        assertTrue("Άλλο" !in r)
+        assertEquals(190.0,r.values.sum(),0.001)
+        assertEquals(20.0, r.getValue("Άλλο"), 0.001)
     }
 
     @Test fun budgetThresholdStatusRawVsClampedNetAndCategorySortingMatchWeb() {
@@ -62,15 +62,15 @@ class WebCategoryBudgetParityTest {
         assertEquals(0.99,r.first().alertThreshold,0.001)
         assertEquals("ok",r.first().status)
         assertEquals("exceeded",r[1].status)
-        assertEquals(175.0,r[1].used,0.001)
+        assertEquals(185.0,r[1].used,0.001)
         assertEquals("near",r[2].status)
-        assertEquals(160.0,r[2].used,0.001)
-        assertEquals(40.0,r[2].remaining,0.001)
+        assertEquals(190.0,r[2].used,0.001)
+        assertEquals(10.0,r[2].remaining,0.001)
     }
 
     @Test fun asOfOnlyLimitsCurrentMonthFutureEvents() {
-        assertEquals(160.0,doc.categoryBudgetSpending("2026-10","2026-10-15").values.sum(),0.001)
-        assertEquals(360.0,doc.categoryBudgetSpending("2026-10","2026-09-15").values.sum(),0.001)
+        assertEquals(190.0,doc.categoryBudgetSpending("2026-10","2026-10-15").values.sum(),0.001)
+        assertEquals(390.0,doc.categoryBudgetSpending("2026-10","2026-09-15").values.sum(),0.001)
     }
 
     @Test fun oldAndNewBudgetThresholdFormsProduceIdenticalUiPercent() {
@@ -287,10 +287,9 @@ class WebCategoryBudgetParityTest {
         assertEquals(original,imported.raw)
     }
 
-    @Test fun whitespaceOnlyReviewedCategorySuppressesBudgetSpendingAsInWeb() {
-        // Web budgets.ts evaluates decision?.category || tx.category:
-        // "   " is truthy, but addExpense rejects it after trim().
-        // Empty-string review category is falsy and falls back to seed.
+    @Test fun blankReviewedCategoryAllocatesToOtherInsteadOfDroppingSpending() {
+        // #701 trims allocation labels and uses Άλλο for blank.
+        // An empty review category still falls back to the original.
         val imported = CanonicalFinanceDocument(Json.parseToJsonElement("""
           {"seed":{"accounts":[],"transactions":[
             {"id":"whitespace","date":"2026-10-10","type":"expense","amount":20,
@@ -314,12 +313,12 @@ class WebCategoryBudgetParityTest {
           }}
         """.trimIndent()).jsonObject)
         val original = imported.raw
-        assertEquals(mapOf("Τρόφιμα" to 15.0),
+        assertEquals(mapOf("Άλλο" to 20.0, "Τρόφιμα" to 15.0),
             imported.categoryBudgetSpending("2026-10","2026-10-15"))
         val sub = imported.canonicalSubcategoryBudgetSpending("2026-10","2026-10-15")
         assertEquals(15.0,sub.values.sum(),0.00001)
         val budgets = imported.webBudgetProgress("2026-10","2026-10-15").associateBy { it.id }
-        assertEquals(15.0,budgets.getValue("overall").used,0.00001)
+        assertEquals(35.0,budgets.getValue("overall").used,0.00001)
         assertEquals(15.0,budgets.getValue("food").used,0.00001)
         assertEquals(15.0,budgets.getValue("vegetables").used,0.00001)
         assertEquals(original,imported.raw)
@@ -380,7 +379,7 @@ class WebCategoryBudgetParityTest {
         assertTrue(imported.state.array("events").isEmpty())
     }
 
-    @Test fun reviewedLegacyCategoryCorrectionMovesBothBudgetDimensions() {
+    @Test fun reviewedLegacyCategoryCorrectionClearsUnrelatedOldSubcategory() {
         val reviewed = CanonicalFinanceDocument(Json.parseToJsonElement("""
           {"seed":{"accounts":[],"transactions":[
             {"id":"old","date":"2026-10-12","type":"expense","amount":20,
@@ -404,7 +403,7 @@ class WebCategoryBudgetParityTest {
         val budgets = reviewed.webBudgetProgress("2026-10", "2026-10-20").associateBy { it.id }
         assertEquals(0.0, budgets.getValue("old-food").used, 0.001)
         assertEquals(20.0, budgets.getValue("new-dining").used, 0.001)
-        assertEquals(20.0, budgets.getValue("new-dining-sub").used, 0.001)
+        assertEquals(0.0, budgets.getValue("new-dining-sub").used, 0.001)
     }
 
 }

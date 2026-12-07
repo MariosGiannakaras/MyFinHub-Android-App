@@ -37,6 +37,7 @@ data class CanonicalLegacyTransaction(
     val note: String,
     val category: String?,
     val subcategory: String? = null,
+    val counterpartyId: String? = null,
 )
 
 data class CanonicalLedgerLeg(val accountId: String, val amount: Double)
@@ -71,6 +72,7 @@ data class CanonicalEvent(
     /** Web treats missing/null savingAmount differently from an explicit numeric zero. */
     val savingAmountWasProvided: Boolean = false,
     val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
+    val counterpartyId: String? = null,
 )
 
 data class CanonicalScheduledItem(
@@ -215,6 +217,7 @@ fun CanonicalFinanceDocument.canonicalEvents(): List<CanonicalEvent> =
             kind = event.string("kind").orEmpty(),
             amount = event.number("amount") ?: 0.0,
             note = event.string("note").orEmpty(),
+            counterpartyId = event.string("counterpartyId"),
             category = event.string("category"),
             subcategory = event.string("subcategory"),
             accountId = event.string("accountId"),
@@ -383,51 +386,8 @@ fun CanonicalFinanceDocument.monthlyFlow(month: String, asOf: String? = null): C
     )
 }
 
-fun CanonicalFinanceDocument.categoryTotals(month: String, asOf: String? = null): Map<String, Double> {
-    val start = "$month-01"
-    val end = if (asOf != null && month == asOf.take(7)) asOf else "$month-31"
-    val totals = linkedMapOf<String, Double>()
-    fun add(category: String?, amount: Double) {
-        // Web uses (category || "Άλλο"), so whitespace remains a historical key.
-        val key = category?.takeIf(String::isNotEmpty) ?: "Άλλο"
-        totals[key] = (totals[key] ?: 0.0) + amount
-    }
-
-    effectiveLegacyTransactions().filter { it.date in start..end }.forEach { tx ->
-        val decision = reviewDecision(tx.id)
-        if (
-            decision?.string("status") == "confirmed" &&
-            decision.string("semanticKind") == "split" &&
-            decision.array("parts").isNotEmpty()
-        ) {
-            decision.array("parts").forEach { rawPart ->
-                val part = rawPart.toSplitPart() ?: return@forEach
-                when (part.kind ?: "expense") {
-                    "expense" -> add(part.category, part.amount)
-                    "refund" -> add(part.category, -part.amount)
-                }
-            }
-        } else {
-            val impact = legacyFlowImpact(tx)
-            if (impact.expense != 0.0) add(
-                decision?.string("category")?.takeIf(String::isNotEmpty) ?: tx.category,
-                impact.expense,
-            )
-        }
-    }
-    canonicalEvents().filter { it.date in start..end }.forEach { event ->
-        if (event.kind == "split") {
-            event.parts.forEach { part -> add(part.category, part.amount) }
-        } else {
-            val impact = eventFlowImpact(event)
-            if (impact.expense != 0.0) add(event.category, impact.expense)
-        }
-    }
-    // Web categoryTotals ranks positive category totals in descending value order.
-    return totals.mapValues { (_, amount) -> max(0.0, amount) }
-        .filterValues { it > 0.005 }
-        .toList().sortedByDescending { it.second }.toMap()
-}
+fun CanonicalFinanceDocument.categoryTotals(month: String, asOf: String? = null): Map<String, Double> =
+    positiveExpenseTotals(expenseAllocationsForMonth(month, asOf)) { it.category }
 
 fun CanonicalFinanceDocument.overallBudget(month: String): CanonicalBudget? {
     val specific = state.array("budgets").mapNotNull { it as? JsonObject }.firstOrNull {
@@ -474,26 +434,53 @@ fun CanonicalFinanceDocument.cardOutstanding(cardId: String, asOf: String): Doub
 
 fun CanonicalFinanceDocument.settingsObject(): JsonObject = state.obj("settings")
 
-internal fun CanonicalFinanceDocument.legacyFlowImpact(tx: CanonicalLegacyTransaction): FlowImpact {
+/** Web #701: only a supported confirmed decision changes a legacy posting's kind.
+ * An explicit Pay & Save category is historical classification, never note inference.
+ * A confirmed category change does not carry an unrelated former subcategory. */
+internal data class EffectiveLegacySemantics(
+    val kind: String,
+    val category: String,
+    val subcategory: String?,
+    val parts: List<CanonicalSplitPart>,
+)
+
+private val explicitPayAndSaveCategory = Regex("^pay\\s*&?\\s*save$", RegexOption.IGNORE_CASE)
+private val supportedLegacyKinds = setOf(
+    "saving_cash_offset", "withdrawal", "transfer", "card_payment", "reconciliation", "refund", "split",
+)
+
+internal fun CanonicalFinanceDocument.effectiveLegacySemantics(tx: CanonicalLegacyTransaction): EffectiveLegacySemantics {
     val decision = reviewDecision(tx.id)
-    if (decision?.string("status") == "confirmed") {
-        when (decision.string("semanticKind")) {
-            "saving_cash_offset" -> return FlowImpact(saving = tx.amount)
-            "withdrawal", "transfer", "card_payment", "reconciliation" -> return FlowImpact()
-            "refund" -> return FlowImpact(expense = -tx.amount, refund = tx.amount)
-            "split" -> return decision.array("parts").fold(FlowImpact()) { acc, rawPart ->
-                val part = rawPart.toSplitPart() ?: return@fold acc
-                when (part.kind ?: "expense") {
-                    "income" -> acc + FlowImpact(income = part.amount)
-                    "refund" -> acc + FlowImpact(expense = -part.amount, refund = part.amount)
-                    "saving" -> acc + FlowImpact(saving = part.amount)
-                    "expense" -> acc + FlowImpact(expense = part.amount)
-                    else -> acc
-                }
+    val confirmed = decision?.takeIf { it.string("status") == "confirmed" }
+    val semantic = confirmed?.string("semanticKind")
+    val kind = when {
+        semantic in supportedLegacyKinds -> requireNotNull(semantic)
+        decision == null && explicitPayAndSaveCategory.matches(tx.category.orEmpty().trim()) -> "saving_cash_offset"
+        else -> tx.type
+    }
+    val reviewedCategory = confirmed?.string("category")?.takeIf(String::isNotEmpty)
+    return EffectiveLegacySemantics(
+        kind = kind,
+        category = reviewedCategory ?: tx.category?.takeIf(String::isNotEmpty) ?: "Άλλο",
+        subcategory = tx.subcategory.takeUnless { reviewedCategory != null && reviewedCategory != tx.category },
+        parts = if (kind == "split") confirmed?.array("parts")?.mapNotNull { it.toSplitPart() }.orEmpty() else emptyList(),
+    )
+}
+
+internal fun CanonicalFinanceDocument.legacyFlowImpact(tx: CanonicalLegacyTransaction): FlowImpact {
+    val semantic = effectiveLegacySemantics(tx)
+    return when (semantic.kind) {
+        "saving_cash_offset" -> FlowImpact(saving = tx.amount)
+        "refund" -> FlowImpact(expense = -tx.amount, refund = tx.amount)
+        "split" -> semantic.parts.fold(FlowImpact()) { acc, part ->
+            when (part.kind ?: "expense") {
+                "income" -> acc + FlowImpact(income = part.amount)
+                "refund" -> acc + FlowImpact(expense = -part.amount, refund = part.amount)
+                "saving" -> acc + FlowImpact(saving = part.amount)
+                "expense" -> acc + FlowImpact(expense = part.amount)
+                else -> acc
             }
         }
-    }
-    return when (tx.type) {
         "income" -> FlowImpact(income = tx.amount)
         "expense" -> FlowImpact(expense = tx.amount)
         else -> FlowImpact()
@@ -541,6 +528,7 @@ private fun JsonObject.toLegacyTransaction(): CanonicalLegacyTransaction? = Cano
     toAccountId = string("toAccountId"),
     amount = number("amount") ?: 0.0,
     note = string("note").orEmpty(),
+    counterpartyId = string("counterpartyId"),
     category = string("category"),
     subcategory = string("subcategory"),
 )

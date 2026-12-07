@@ -15,7 +15,7 @@ class WebLoanLendingSavingsMoneyProjectionTest {
           {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Μετρητά"}],
              "snapshots":[{"date":"2026-10-01","balances":{"cash":200}}],
              "transactions":[{"id":"old-saving","type":"expense","date":"2026-10-04",
-                 "amount":11,"note":"Pay & Save","category":"Άλλο","accountId":"cash"}],
+                 "amount":11,"note":"Pay & Save","category":"Pay & Save","accountId":"cash"}],
              "loans":[{"id":"bank-loan","name":"Στεγαστικό","provider":"Τράπεζα",
                  "total":200,"installment":100,"installments":2,"day":"20"}],
              "lending":[{"person":"Άννα","outstanding":60,"entries":[]}]},

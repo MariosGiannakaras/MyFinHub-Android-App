@@ -8,9 +8,9 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Production Home must consume Web Dashboard's operational selector, not raw monthlyFlow. */
+/** Production Home must respect the same effective legacy semantics as Web. */
 class WebPayAndSaveHomeMonthlyFlowParityTest {
-    @Test fun payAndSaveAppearsAsSavingsWithoutInflatingHomeExpenses() {
+    @Test fun noteAloneDoesNotReclassifyHomeExpenses() {
         val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
           {"seed":{
             "accounts":[{"id":"daily","kind":"cash","cashRole":"daily","name":"Μετρητά"}],
@@ -27,9 +27,9 @@ class WebPayAndSaveHomeMonthlyFlowParityTest {
         """.trimIndent()).jsonObject)
         val product = projectCanonicalProduct(document, LocalDate.parse("2026-10-17"))
         assertEquals(100.0, product.homeState.monthFlow.income, 0.001)
-        assertEquals(20.0, product.homeState.monthFlow.expense, 0.001)
-        assertEquals(15.0, product.homeState.monthFlow.saving, 0.001)
-        // Raw ledger remains available for immutable finance accounting.
+        assertEquals(35.0, product.homeState.monthFlow.expense, 0.001)
+        assertEquals(0.0, product.homeState.monthFlow.saving, 0.001)
+        // Both selectors respect actual semantic classification, not the note.
         assertEquals(35.0, document.monthlyFlow("2026-10", "2026-10-17").expense, 0.001)
     }
 }
