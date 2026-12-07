@@ -16,7 +16,7 @@ data class CanonicalSavingsBreakdown(
     val total: Double,
 )
 
-private val payAndSave = Regex("\\bpay\\s*&?\\s*save\\b", RegexOption.IGNORE_CASE)
+private val payAndSave = Regex("\\bpay\\s*(?:&\\s*)?save\\b", RegexOption.IGNORE_CASE)
 private val transferMarker = Regex("μεταφορ", RegexOption.IGNORE_CASE)
 
 fun CanonicalFinanceDocument.canonicalSavingsBreakdown(month: String, asOf: String? = null): CanonicalSavingsBreakdown {

@@ -5,8 +5,8 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Complete exact-head hosted CI and self-review on the candidate read-projection branch; keep draft while Web #701 contract/migrations and compatibility are unaccepted. No candidate APK or new production finance writes.
-- [ ] A1/A2: implement canonical grouped-purchase creation, atomic lifecycle, metadata, offline revisions, link partial/full repayments and guard account/balance semantics; verify against accepted shared contract before enabling writes.
+- [ ] Complete exact-head hosted CI and self-review on draft #639 after grouped-record protection and corrected submit/rejection regression; retain draft while Web #701 contract/migrations and compatibility are unaccepted. No candidate APK or new production finance writes.
+- [ ] A1/A2: build validated atomic grouped-purchase writer/editor, native Quick Entry, linked independent dated repayments, revision and offline lifecycle; existing group/read protection is only a conservative checkpoint. Verify against accepted shared contract before enabling new production writes.
 - [ ] B1/B2: one logical group across Activity/Home/search and appropriate card context/editing, then remaining consumed expense allocation and merchant/category surfaces without new primary UI.
 - [ ] C1/C2: recurring confirmed attribution and cadence/as-of, savings and non-card loan model (M4b pending), boundary/unknown JSON field preservation and import safety.
 - [ ] D: full unit, integration, hosted UI and independent physical S24 acceptance; release only under protected release gates and accepted upstream compatibility.

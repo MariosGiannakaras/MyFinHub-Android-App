@@ -505,7 +505,13 @@ data class PendingCanonicalMutationIntent(
      * edit/deactivation whose target was removed elsewhere is also resolved here: there is no safe
      * target left to mutate, so it must not poison persistence or be replayed against a missing id.
      */
-    fun isSatisfiedBy(document: CanonicalFinanceDocument): Boolean = when (kind) {
+    fun isSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
+        if (kind in setOf(PendingMutationKind.APPEND_EVENT, PendingMutationKind.EDIT_ACTIVITY,
+                PendingMutationKind.DELETE_ACTIVITY) &&
+            (affectedTransactionIds.any { it in document.sharedPurchaseProtectedEventIds() } ||
+                payload.obj("event").hasSharedPurchaseMarker() ||
+                payload.obj("linkedFee").hasSharedPurchaseMarker())) false
+        else when (kind) {
         PendingMutationKind.UPSERT_LOAN_METADATA ->
             runCatching { (asMutation() as UpsertCanonicalLoanMetadata).satisfiedBy(document) }
                 .getOrDefault(false)

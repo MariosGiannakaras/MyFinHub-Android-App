@@ -552,8 +552,17 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
      * than one original history entry through a deep link or stale back stack.
      */
     private fun canMutateActivity(ready: FinanceProductState.Ready, id: String): Boolean {
-        if (ready.projection.activityState.isUniqueMutationTarget(id) &&
-            ready.projection.activityState.uniqueItem(id)?.linkedFeeInvalid != true) return true
+        val activity = ready.projection.activityState
+        if (activity.uniqueItem(id)?.sharedPurchaseReadOnly == true) {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η ομαδοποιημένη πληρωμή είναι μόνο για προβολή σε αυτή την έκδοση.",
+                details = "Χρειάζεται ενιαία επεξεργασία της ομάδας.",
+                diagnosticCode = "MFH-APP-SHARED-PURCHASE-READ-ONLY",
+            ))
+            return false
+        }
+        if (activity.isUniqueMutationTarget(id) &&
+            activity.uniqueItem(id)?.linkedFeeInvalid != true) return true
         mutableNotices.tryEmit(
             UserNotice(
                 message = "Η κίνηση δεν μπορεί να τροποποιηθεί με ασφάλεια.",
@@ -1153,6 +1162,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight ||
             eventId.isBlank()) return
+        if (!canMutateActivity(ready, eventId)) return
         val document = ready.projection.document
         val events = document.state.array("events")
             .mapNotNull { it as? JsonObject }.filter { it.string("id") == eventId }

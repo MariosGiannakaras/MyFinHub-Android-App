@@ -89,6 +89,7 @@ data class ActivityItem(
     val linkedLoanPayment: Boolean = false,
     val scheduledCorrectionSnapshot: JsonObject? = null,
     val linkedPlanPayment: Boolean = false,
+    val sharedPurchaseReadOnly: Boolean = false,
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
@@ -352,7 +353,7 @@ data class ActivityUiState(
      * Compose buttons can outlive a changing pending-sync/duplicate/deleted row.
      */
     fun canMutateCurrentActivity(id: String, mutationBlocked: Boolean): Boolean =
-        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid } == true
+        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly } == true
 
     /**
      * Preserve the exact Web TransactionsPage source contract independently from

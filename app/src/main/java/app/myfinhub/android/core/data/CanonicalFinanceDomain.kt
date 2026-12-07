@@ -444,7 +444,7 @@ internal data class EffectiveLegacySemantics(
     val parts: List<CanonicalSplitPart>,
 )
 
-private val explicitPayAndSaveCategory = Regex("^pay\\s*&?\\s*save$", RegexOption.IGNORE_CASE)
+private val explicitPayAndSaveCategory = Regex("^pay\\s*(?:&\\s*)?save$", RegexOption.IGNORE_CASE)
 private val supportedLegacyKinds = setOf(
     "saving_cash_offset", "withdrawal", "transfer", "card_payment", "reconciliation", "refund", "split",
 )

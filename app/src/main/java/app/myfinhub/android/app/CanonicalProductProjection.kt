@@ -97,6 +97,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
+import app.myfinhub.android.core.data.sharedPurchaseProtectedEventIds
 import app.myfinhub.android.core.data.correctableExpenseSnapshots
 import app.myfinhub.android.core.data.correctableEventSnapshots
 import app.myfinhub.android.core.data.completedScheduleSnapshots
@@ -248,6 +249,7 @@ val uniqueEventCounterpartyIds = document.state.array("events")
     .mapNotNull { (id, rows) ->
         if (rows.size == 1) id to rows.single().string("counterpartyId") else null
     }.toMap()
+val sharedPurchaseProtectedIds = document.sharedPurchaseProtectedEventIds()
 val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
 val eventCorrectionSnapshots = document.correctableEventSnapshots()
 val completedScheduleSnapshots = document.completedScheduleSnapshots()
@@ -278,6 +280,7 @@ val activityItems = buildActivityItems(
             else expenseCorrectionSnapshots[item.id],
         linkedFeeGroup = linkedGroups[item.id]?.getOrNull(),
         linkedFeeInvalid = linkedGroups[item.id]?.isFailure == true,
+        sharedPurchaseReadOnly = item.id in sharedPurchaseProtectedIds,
         eventCorrectionSnapshot = if (item.isLegacyTransaction) null else eventCorrectionSnapshots[item.id],
         linkedLoanPayment = !item.isLegacyTransaction &&
             events.getOrNull(item.canonicalSourceOrdinal)?.loanId != null,

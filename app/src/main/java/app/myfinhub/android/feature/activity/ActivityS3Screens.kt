@@ -1222,9 +1222,9 @@ fun ActivityReadDetailScreen(
     LaunchedEffect(item, deleteRequested) {
         if (deleteRequested && (item == null || item.pendingSync)) onDeleted()
     }
-    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.linkedFeeGroup, deleteGroupCurrent) {
+    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.linkedFeeGroup, deleteGroupCurrent) {
         // An already-open confirmation must not revive after a sync conflict clears.
-        if (mutationBlocked || item == null || item.pendingSync || (confirmDelete && !deleteGroupCurrent)) {
+        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || (confirmDelete && !deleteGroupCurrent)) {
             confirmDelete = false
             counterpartyMenuOpen = false
         }
@@ -1321,7 +1321,7 @@ fun ActivityReadDetailScreen(
                                 selected?.displayName ?: if (item.counterpartyId.isNullOrBlank())
                                     "Δεν έχει επιλεγεί" else "Ιστορική ταυτότητα",
                             )
-                            if (onChooseCounterparty != null) {
+                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly) {
                                 TextButton(
                                     onClick = { counterpartyMenuOpen = true },
                                     enabled = !mutationBlocked && !item.pendingSync,
@@ -1483,7 +1483,13 @@ fun ActivityReadDetailScreen(
                         modifier = Modifier.padding(top = MyFinHubSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
                     ) {
-                        if (item.pendingSync) {
+                        if (item.sharedPurchaseReadOnly) {
+                            Text(
+                                "Η ομαδοποιημένη πληρωμή είναι μόνο για προβολή σε αυτή την έκδοση. Χρειάζεται ενιαία επεξεργασία της ομάδας.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (item.pendingSync) {
                             Text(
                                 "Η κίνηση έχει εκκρεμή αλλαγή. Η επεξεργασία και η διαγραφή ενεργοποιούνται μετά την επιβεβαίωση ή την ασφαλή αναίρεση της τοπικής αλλαγής.",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -1526,7 +1532,7 @@ fun ActivityReadDetailScreen(
     }
 
     val deleteItem = item
-    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !mutationBlocked) {
+    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !mutationBlocked) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Διαγραφή κίνησης;") },
@@ -1937,7 +1943,7 @@ fun ActivityEditScreen(
     val valid = parsedDate != null &&
         (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
-        !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null) &&
+        !groupChanged && !item.linkedFeeInvalid && !item.sharedPurchaseReadOnly && (expectedGroup == null || onSaveLinkedFee != null) &&
         !eventVersionChanged && eventValid && loanCountValid && loanNoteValid &&
         (!(loanDateReadOnly || planDateReadOnly || reconciliationDateReadOnly) || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
 

@@ -46,6 +46,30 @@ class ActivitySplitDetailComposeTest {
         rule.runOnIdle { org.junit.Assert.assertEquals(0, deleted) }
     }
 
+    @Test fun incomingSharedPurchaseMarkerRevokesOpenDeleteAndHidesIndividualActions() {
+        var row by mutableStateOf(ActivityItem(
+            "own", "7 Δεκ", ActivityKind.EXPENSE, "Καφές", "", -2.5,
+            "Μετρητά", "Τρόφιμα", rawDate = "2026-12-07", canonicalSourceOrdinal = 0,
+        ))
+        var deletes = 0
+        rule.setContent { MyFinHubTheme {
+            ActivityReadDetailScreen(row, emptyList(), mutationBlocked = false,
+                onBack = {}, onEdit = { error("Individual edit") }, onDelete = { deletes++ },
+                onDeleted = {}, onChooseCounterparty = { error("Individual identity change") })
+        } }
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Διαγραφή κίνησης"))
+        rule.onNodeWithText("Διαγραφή κίνησης").performClick()
+        rule.onNodeWithText("Διαγραφή κίνησης;").assertExists()
+        rule.runOnIdle { row = row.copy(sharedPurchaseReadOnly = true) }
+        rule.onNodeWithText("Διαγραφή κίνησης;").assertDoesNotExist()
+        val message = "Η ομαδοποιημένη πληρωμή είναι μόνο για προβολή σε αυτή την έκδοση. Χρειάζεται ενιαία επεξεργασία της ομάδας."
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText(message))
+        rule.onNodeWithText(message).assertIsDisplayed()
+        rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
+        rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
+        rule.runOnIdle { org.junit.Assert.assertEquals(0, deletes) }
+    }
+
     @Test fun invalidSplitConstituentNeverDisplaysFakeEurosAndMasksUnderPrivacy() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val original = AmountVisibilityPreference.read(ctx)

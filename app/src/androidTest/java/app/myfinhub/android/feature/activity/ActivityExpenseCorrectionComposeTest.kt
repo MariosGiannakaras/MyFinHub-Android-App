@@ -98,11 +98,19 @@ class ActivityExpenseCorrectionComposeTest {
             )
         } }
         rule.onNodeWithTag("activity_expense_funding_amount_0").performScrollTo().performTextReplacement("13,35")
-        rule.onNodeWithText("Αποθήκευση αλλαγών").performClick()
-        rule.runOnIdle { completed.value++ }
+        // This verifies the submit/rejection state machine rather than IME
+        // animation/touch placement; the preceding test covers physical click.
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle {
             assertEquals(1, saves)
+            assertEquals(0, navigations)
+            completed.value++
+        }
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle {
+            assertEquals(2, saves)
             assertEquals(0, navigations)
         }
     }

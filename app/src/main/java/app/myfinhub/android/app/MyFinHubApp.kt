@@ -561,7 +561,7 @@ internal fun MyFinHubAppContent(
                     ActivityReadDetailScreen(
                         item = item,
                         accountOptions = activityState.accountOptions,
-                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         historicalBalance = item?.let { activityHistoricalBalance?.invoke(it) },
                         counterpartyRows = planState.counterpartyDirectory,
@@ -600,7 +600,7 @@ internal fun MyFinHubAppContent(
                         expenseCategoryOptions = activityState.expenseCategories,
                         categoryGlyphOverrides = planState.categoryGlyphOverrides,
                         mutationInFlight = activityMutationInFlight,
-                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         onBack = { activeBackStack.removeLastOrNull() },
                         onSave = { date, note, category, subcategory, legacy ->
