@@ -15,6 +15,11 @@ import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.availableMoney
 import app.myfinhub.android.core.data.canonicalAccounts
 import app.myfinhub.android.core.data.canonicalCards
+import app.myfinhub.android.core.data.canonicalCounterpartyDirectory
+import app.myfinhub.android.core.data.canonicalCounterpartyKindForEvent
+import app.myfinhub.android.core.data.deletedCreditCardReferences
+import app.myfinhub.android.core.data.legacyCreditOwnerId
+import app.myfinhub.android.core.data.effectiveLegacySemantics
 import app.myfinhub.android.core.data.canonicalSavingsGoals
 import app.myfinhub.android.core.data.canonicalSavingsGoalProjection
 import app.myfinhub.android.core.data.cashFlowForecast
@@ -244,7 +249,10 @@ val eventSignedFlow = events.map { event ->
     val impact = eventFlowImpact(event)
     impact.income to impact.expense
 }
-val activityCardLabels = document.canonicalCards().associate { card ->
+val activityCards = document.canonicalCards()
+val deletedCreditIds = document.deletedCreditCardReferences().map { it.id }.toSet()
+val legacyCreditOwner = document.legacyCreditOwnerId()
+val activityCardLabels = activityCards.associate { card ->
     val base = card.nickname.ifBlank { card.network.ifBlank { "Κάρτα" } }
     val last4 = canonicalCardDisplayLastFour(card.last4)
     card.id to if (last4 == null) base else "$base • $last4"
@@ -257,6 +265,11 @@ val uniqueEventCounterpartyIds = document.state.array("events")
     .mapNotNull { (id, rows) ->
         if (rows.size == 1) id to rows.single().string("counterpartyId") else null
     }.toMap()
+val activityCounterparties = document.canonicalCounterpartyDirectory().groupBy { it.id }
+val rawCounterpartyIdCounts = document.state.array("counterparties").filterIsInstance<JsonObject>()
+    .mapNotNull { it.string("id") }.groupingBy { it }.eachCount()
+val activitySourceIdCounts = (legacy.map { it.id } + events.map { it.id }).groupingBy { it }.eachCount()
+val legacySemantics = legacy.map { document.effectiveLegacySemantics(it) }
 val sharedPurchaseProtectedIds = document.sharedPurchaseProtectedEventIds()
 val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
 val eventCorrectionSnapshots = document.correctableEventSnapshots()
@@ -277,13 +290,40 @@ val physicalActivityItems = buildActivityItems(
     } else {
         eventSignedFlow.getOrNull(item.canonicalSourceOrdinal)
     }
+    val event = if (item.isLegacyTransaction) null else events.getOrNull(item.canonicalSourceOrdinal)
+    val tx = if (item.isLegacyTransaction) legacy.getOrNull(item.canonicalSourceOrdinal) else null
+    val semantic = if (item.isLegacyTransaction) legacySemantics.getOrNull(item.canonicalSourceOrdinal) else null
+    val counterpartyId = tx?.counterpartyId ?: uniqueEventCounterpartyIds[item.id].takeUnless { item.isLegacyTransaction }
+    val counterparty = counterpartyId?.takeIf { rawCounterpartyIdCounts[it] == 1 }
+        ?.let { activityCounterparties[it]?.singleOrNull() }
+        ?.takeIf { it.kind == canonicalCounterpartyKindForEvent(semantic?.kind ?: item.canonicalKind) }
+    val creditHistory = item.isCanonicalCreditHistory
+    val candidateCreditId = if (creditHistory && event?.loanId == null)
+        event?.cardId?.takeIf(String::isNotEmpty) ?: legacyCreditOwner else null
+    val creditOwner = candidateCreditId?.takeIf { it.isNotBlank() && it == it.trim() && it !in deletedCreditIds }
+        ?.let { id -> activityCards.singleOrNull { it.id == id } }
+        ?.takeIf { it.kind == "credit" }
+    val creditLabel = when {
+        !creditHistory -> item.cardLabel
+        event?.loanId != null -> "Ιστορική πληρωμή δανείου (παλιά καταχώριση)"
+        creditOwner != null -> activityCardLabels[creditOwner.id]
+        else -> "Ιστορική πιστωτική"
+    }
     item.copy(
         categoryContributions = contributionsBySource[sourceKind to item.canonicalSourceOrdinal].orEmpty()
             .groupBy { it.category }.mapValues { (_, rows) -> rows.sumOf { it.amount } },
         financeIncomeContribution = signed?.first,
         financeExpenseContribution = signed?.second,
-        counterpartyId = if (item.isLegacyTransaction) null
-            else uniqueEventCounterpartyIds[item.id],
+        counterpartyId = counterpartyId,
+        counterpartyName = counterparty?.displayName,
+        legacyDescriptionKind = semantic?.kind,
+        legacyDescriptionCategory = semantic?.category,
+        legacyDescriptionSubcategory = semantic?.subcategory,
+        creditContextCardId = creditOwner?.takeIf { it.active && it.archivedAt == null && activitySourceIdCounts[item.id] == 1 }?.id,
+        creditContextLabel = creditLabel.takeIf { creditHistory },
+        cardLabel = creditLabel,
+        accountLabel = if (creditHistory && item.legAccountIds.isEmpty()) creditLabel ?: item.accountLabel
+            else item.accountLabel,
         expenseCorrectionSnapshot = if (item.isLegacyTransaction) null
             else expenseCorrectionSnapshots[item.id],
         linkedFeeGroup = linkedGroups[item.id]?.getOrNull(),
@@ -345,7 +385,7 @@ val physicalActivityItems = buildActivityItems(
     val homeRecentItems = activityItems.take(6).map { item ->
         HomeRecentItem(
             id = item.id,
-            title = if (item.sharedPurchase != null) item.nativeLedgerDisplayTitle() else item.title,
+            title = item.nativeLedgerDisplayTitle(),
             subtitle = item.accountLabel,
             personalShare = item.sharedPurchase?.personalCents?.div(100.0),
             dateLabel = item.dateLabel,

@@ -94,7 +94,19 @@ data class ActivityItem(
     val sharedAdvanceRootId: String? = null,
     val sharedPartyName: String? = null,
     val sharedPurchaseReview: JsonObject? = null,
-)
+    /** Explicit directory identity only; never inferred from note or amount. */
+    val counterpartyName: String? = null,
+    /** Read presentation only; raw legacy fields remain available to its editor. */
+    val legacyDescriptionKind: String? = null,
+    val legacyDescriptionCategory: String? = null,
+    val legacyDescriptionSubcategory: String? = null,
+    /** Only a uniquely verified active credit identity may open the card context. */
+    val creditContextCardId: String? = null,
+    val creditContextLabel: String? = null,
+) {
+    val isCanonicalCreditHistory: Boolean get() = !isLegacyTransaction &&
+        canonicalSourceOrdinal >= 0 && canonicalKind in setOf("card_purchase", "card_payment")
+}
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
 data class ActivityNoteParts(val title: String, val comment: String)
@@ -119,18 +131,26 @@ internal fun ActivityItem.webLedgerDisplayTitle(): String {
         webNoteParts().comment.isNotEmpty()) noteTitle else title
 }
 
-/** Mobile-only title enhancement: never redefine Web's persisted-note contract. */
+/** Common transactionNoteParts: explicit first line wins, even if it equals a kind label.
+ * No generated fallback is ever written back into the raw note. */
 internal fun ActivityItem.nativeLedgerDisplayTitle(): String {
+    if (!isLegacyTransaction && canonicalSourceOrdinal < 0 && sharedPurchase == null) return webLedgerDisplayTitle()
+    if (note.isNotBlank()) return webNoteParts().title
     sharedPurchase?.let { group ->
-        return webNoteParts().title.takeUnless { note.isBlank() } ?: group.counterpartyLabel
-            ?: category?.takeIf(String::isNotBlank)?.let { webLedgerCategoryLabel() }
+        return group.counterpartyLabel?.trim()?.takeIf(String::isNotBlank)
+            ?: subcategory?.trim()?.takeIf(String::isNotBlank)
+            ?: category?.trim()?.takeIf { it.isNotBlank() && it != "Άλλο" }
             ?: group.modeLabel
     }
-    val originalTitle = webLedgerDisplayTitle()
-    if (!isLegacyTransaction && canonicalSourceOrdinal < 0) return originalTitle
-    return if ((originalTitle == "Χωρίς περιγραφή" || originalTitle == typeLabel) &&
-        !category.isNullOrBlank()
-    ) webLedgerCategoryLabel() else originalTitle
+    counterpartyName?.trim()?.takeIf(String::isNotBlank)?.let { return it }
+    val semantic = legacyDescriptionKind ?: canonicalKind
+    val cat = (if (legacyDescriptionKind != null) legacyDescriptionCategory else category)?.trim()
+    val sub = (if (legacyDescriptionKind != null) legacyDescriptionSubcategory else subcategory)?.trim()
+    if (semantic in setOf("expense", "income", "refund", "card_purchase")) {
+        sub?.takeIf(String::isNotBlank)?.let { return it }
+        cat?.takeIf { it.isNotBlank() && it != "Άλλο" && it != semantic }?.let { return it }
+    }
+    return activityTypeLabel(if (semantic == "adjustment") "reconciliation" else semantic)
 }
 
 /** Distinguish actual imported rows and their saved review overrides from events. */
@@ -236,7 +256,11 @@ internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
     // manufacture whitespace matches or change existing query boundaries.
     val groupIndex = listOfNotNull(sharedPurchase?.searchText(), sharedAdvanceRootId, sharedPartyName,
         counterpartyId.takeIf { sharedPurchase != null }).filter(String::isNotBlank).joinToString(" ")
-    val sourceMatch = webIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery) ||
+    val identityMatch = listOfNotNull(counterpartyName, creditContextLabel, creditContextCardId,
+        legacyDescriptionKind?.takeIf { it != canonicalKind },
+        legacyDescriptionCategory?.takeIf { it != category }, legacyDescriptionSubcategory?.takeIf { it != subcategory })
+        .filter(String::isNotBlank).any { it.lowercase(greekLedgerSearchLocale).contains(loweredQuery) }
+    val sourceMatch = identityMatch || webIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery) ||
         (groupIndex.isNotEmpty() && groupIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery))
     // Synthetic screenshot fixtures intentionally retain their preview search.
     return sourceMatch || (canonicalSourceOrdinal < 0 && (
@@ -374,11 +398,11 @@ data class ActivityUiState(
      * Compose buttons can outlive a changing pending-sync/duplicate/deleted row.
      */
     fun canMutateCurrentActivity(id: String, mutationBlocked: Boolean): Boolean =
-        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly } == true
+        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly && !it.isCanonicalCreditHistory } == true
 
     /**
-     * Preserve the exact Web TransactionsPage source contract independently from
-     * the native all-activity companion. Web still excludes credit card events.
+     * Historical pre-#701 Web ledger comparator for existing regression vectors.
+     * The current all-source native ledger below, like accepted #701, includes credit events.
      */
     val webLedgerItems: List<ActivityItem> = items.filter { item ->
         item.isLegacyTransaction || item.canonicalSourceOrdinal < 0 ||
@@ -808,7 +832,7 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
     )
     is ActivityAction.ManageSharedPurchase -> state // durable ViewModel only
     is ActivityAction.SaveEdit -> if (!state.isUniqueMutationTarget(action.id) ||
-        state.uniqueItem(action.id)?.sharedPurchaseReadOnly == true) state else state.copy(
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory } == true) state else state.copy(
         items = state.items.map { item ->
             if (item.id == action.id) {
                 item.copy(
@@ -829,7 +853,7 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
         },
     )
     is ActivityAction.Delete -> if (!state.isUniqueMutationTarget(action.id) ||
-        state.uniqueItem(action.id)?.sharedPurchaseReadOnly == true) state else state.copy(
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory } == true) state else state.copy(
         selectedId = state.selectedId.takeUnless { it == action.id },
         items = state.items.filterNot { it.id == action.id },
     )

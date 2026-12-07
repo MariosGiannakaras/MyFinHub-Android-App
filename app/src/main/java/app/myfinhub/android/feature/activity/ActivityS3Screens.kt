@@ -1217,6 +1217,7 @@ fun ActivityReadDetailScreen(
     onManageSharedPurchase: ((ActivityAction.ManageSharedPurchase) -> Unit)? = null,
     sharedPurchaseActionsBlocked: Boolean = true,
     sharedPurchaseCategories: List<ActivityCategoryOption> = emptyList(),
+    onOpenCreditContext: (() -> Unit)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     val largeFont = LocalDensity.current.fontScale >= 1.3f
@@ -1233,9 +1234,9 @@ fun ActivityReadDetailScreen(
     LaunchedEffect(item, deleteRequested) {
         if (deleteRequested && (item == null || item.pendingSync)) onDeleted()
     }
-    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.linkedFeeGroup, deleteGroupCurrent) {
+    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.isCanonicalCreditHistory, item?.linkedFeeGroup, deleteGroupCurrent) {
         // An already-open confirmation must not revive after a sync conflict clears.
-        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || (confirmDelete && !deleteGroupCurrent)) {
+        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || item.isCanonicalCreditHistory || (confirmDelete && !deleteGroupCurrent)) {
             confirmDelete = false
             counterpartyMenuOpen = false
         }
@@ -1334,7 +1335,7 @@ fun ActivityReadDetailScreen(
                                 selected?.displayName ?: if (item.counterpartyId.isNullOrBlank())
                                     "Δεν έχει επιλεγεί" else "Ιστορική ταυτότητα",
                             )
-                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly) {
+                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly && !item.isCanonicalCreditHistory) {
                                 TextButton(
                                     onClick = { counterpartyMenuOpen = true },
                                     enabled = !mutationBlocked && !item.pendingSync,
@@ -1385,7 +1386,7 @@ fun ActivityReadDetailScreen(
                 }
                 if (item.isLegacyTransaction || item.canonicalSourceOrdinal >= 0) {
                     // Match Web's first-line note title and separate multiline comment.
-                    item { ActivityReadField("Περιγραφή", item.webLedgerDisplayTitle()) }
+                    item { ActivityReadField("Περιγραφή", item.nativeLedgerDisplayTitle()) }
                     if (item.webNoteParts().comment.isNotEmpty()) {
                         item { ActivityReadField("Σχόλιο", item.webNoteParts().comment) }
                     }
@@ -1399,7 +1400,7 @@ fun ActivityReadDetailScreen(
                     item { ActivityReadField("Προέλευση", label) }
                 }
                 item.cardLabel?.takeIf(String::isNotBlank)?.let { cardLabel ->
-                    item { ActivityReadField("Συνδεδεμένη κάρτα", cardLabel) }
+                    item { ActivityReadField(if (item.isCanonicalCreditHistory) "Πιστωτικό ιστορικό" else "Συνδεδεμένη κάρτα", cardLabel) }
                 }
                 item.sharedPurchase?.let { group ->
                     item(key = "shared-purchase-breakdown") {
@@ -1543,6 +1544,17 @@ fun ActivityReadDetailScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        } else if (item.isCanonicalCreditHistory) {
+                            if (onOpenCreditContext != null && item.creditContextCardId != null) {
+                                OutlinedButton(onClick = onOpenCreditContext,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                        .testTag("activity_open_credit_context")) {
+                                    Text("Προβολή πιστωτικής κάρτας")
+                                }
+                            } else {
+                                Text("Ιστορική κίνηση μόνο για προβολή. Δεν υπάρχει διαθέσιμη ενεργή πιστωτική κάρτα.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
                         } else if (item.pendingSync) {
                             Text(
                                 "Η κίνηση έχει εκκρεμή αλλαγή. Η επεξεργασία και η διαγραφή ενεργοποιούνται μετά την επιβεβαίωση ή την ασφαλή αναίρεση της τοπικής αλλαγής.",
@@ -1590,7 +1602,7 @@ fun ActivityReadDetailScreen(
     }
 
     val deleteItem = item
-    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !mutationBlocked) {
+    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !deleteItem.isCanonicalCreditHistory && !mutationBlocked) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Διαγραφή κίνησης;") },

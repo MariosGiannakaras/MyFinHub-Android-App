@@ -61,7 +61,7 @@ internal fun CanonicalFinanceDocument.creditDebtForCardAt(cardId: String, asOf: 
     return max(0.0, debt)
 }
 
-private fun CanonicalFinanceDocument.legacyCreditOwnerId(): String? {
+internal fun CanonicalFinanceDocument.legacyCreditOwnerId(): String? {
     val identities = buildList {
         state.entryArray("cards").mapNotNull { it as? JsonObject }.forEach { card ->
             if (card.entryString("kind") != "credit") return@forEach

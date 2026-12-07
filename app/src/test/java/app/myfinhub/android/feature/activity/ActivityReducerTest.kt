@@ -281,7 +281,12 @@ class ActivityReducerTest {
         assertEquals("Χωρίς περιγραφή", base.webLedgerDisplayTitle())
         assertEquals("Τρόφιμα", base.nativeLedgerDisplayTitle())
         assertEquals("Λαχανικά", base.copy(note = "Λαχανικά").nativeLedgerDisplayTitle())
-        assertEquals("Τρόφιμα", base.copy(note = "Έξοδο").nativeLedgerDisplayTitle())
+        assertEquals("Έξοδο", base.copy(note = "Έξοδο").nativeLedgerDisplayTitle())
+        assertEquals("Ροφήματα", base.copy(subcategory = "Ροφήματα").nativeLedgerDisplayTitle())
+        assertEquals("Shop", base.copy(counterpartyName = "Shop").nativeLedgerDisplayTitle())
+        assertEquals("Έξοδο", base.copy(category = "Άλλο").nativeLedgerDisplayTitle())
+        assertEquals("Μεταφορά", base.copy(legacyDescriptionKind = "transfer").nativeLedgerDisplayTitle())
+        assertEquals("Λαχανικά", base.copy(note = "Λαχανικά", counterpartyName = "Shop").nativeLedgerDisplayTitle())
     }
 
     @Test
@@ -1147,8 +1152,8 @@ class ActivityReducerTest {
         assertEquals(null, event.legacyHistoryLabel())
         assertEquals("Χωρίς περιγραφή", event.copy(note = "").webLedgerDisplayTitle())
         assertEquals("Χωρίς περιγραφή", imported.copy(note = "").webLedgerDisplayTitle())
-        assertEquals("Μεταφορές › Ροφήματα", event.copy(note = "").nativeLedgerDisplayTitle())
-        assertEquals("Τρόφιμα › Ροφήματα", imported.copy(note = "").nativeLedgerDisplayTitle())
+        assertEquals("Ροφήματα", event.copy(note = "").nativeLedgerDisplayTitle())
+        assertEquals("Ροφήματα", imported.copy(note = "").nativeLedgerDisplayTitle())
         // Synthetic UI previews cannot be reinterpreted as persisted transactions.
         val demo = event.copy(
             canonicalSourceOrdinal = -1, title = "Demo title", note = "Demo note",

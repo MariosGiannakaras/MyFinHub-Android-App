@@ -88,6 +88,7 @@ internal fun projectSharedPurchaseActivity(
             category = own?.category,
             subcategory = own?.subcategory,
             counterpartyId = own?.counterpartyId,
+            counterpartyName = merchant,
             categoryContributions = allocations,
             financeIncomeContribution = members.sumOf { requireNotNull(it.financeIncomeContribution) },
             financeExpenseContribution = members.sumOf { requireNotNull(it.financeExpenseContribution) },

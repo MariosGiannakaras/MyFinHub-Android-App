@@ -554,6 +554,14 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
      */
     private fun canMutateActivity(ready: FinanceProductState.Ready, id: String): Boolean {
         val activity = ready.projection.activityState
+        if (activity.uniqueItem(id)?.isCanonicalCreditHistory == true) {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η πιστωτική κίνηση είναι διαθέσιμη μόνο στο ιστορικό της κάρτας.",
+                details = "Η γενική επεξεργασία ή διαγραφή δεν υποστηρίζεται.",
+                diagnosticCode = "MFH-APP-CREDIT-HISTORY-READ-ONLY",
+            ))
+            return false
+        }
         if (activity.uniqueItem(id)?.sharedPurchaseReadOnly == true) {
             mutableNotices.tryEmit(UserNotice(
                 message = "Η ομαδοποιημένη πληρωμή είναι μόνο για προβολή σε αυτή την έκδοση.",
