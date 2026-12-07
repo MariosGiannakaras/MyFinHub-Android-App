@@ -222,3 +222,16 @@ internal fun bankWithdrawalMatches(items: List<ActivityItem>, cents: Long?, date
             item.amount.isFinite() && kotlin.math.abs(kotlin.math.abs(item.amount) - cents / 100.0) < 1e-8
     }.distinctBy { it.isLegacyTransaction to it.id }.take(6)
 }
+
+
+/** Incoming credit may already be recorded as income or an own-account movement.
+ * Matching is advisory and never determines the transaction kind or account. */
+internal fun bankIncomingTransferMatches(items: List<ActivityItem>, cents: Long?, date: LocalDate?): List<ActivityItem> {
+    if (cents == null || cents <= 0 || date == null) return emptyList()
+    return items.filter { item ->
+        val day = runCatching { LocalDate.parse(item.rawDate) }.getOrNull()
+        item.canonicalKind in setOf("income", "transfer", "saving_cash_offset") && day != null &&
+            kotlin.math.abs(ChronoUnit.DAYS.between(day, date)) <= 3 &&
+            item.amount.isFinite() && kotlin.math.abs(kotlin.math.abs(item.amount) - cents / 100.0) < 1e-8
+    }.distinctBy { it.isLegacyTransaction to it.id }.take(6)
+}
