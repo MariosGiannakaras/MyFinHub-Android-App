@@ -128,6 +128,7 @@ internal data class AtomicSharedPurchaseMutation private constructor(
     internal fun applyCandidate(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
         if (candidateSatisfiedBy(document)) return document
         val preview = runRecipe(document,operation,rootId,nowIso,before,args)
+        preview.requireValidChangedLegacyAllocations(document)
         require(candidateSatisfiedBy(preview)) { "Η ομάδα δεν συμφωνεί με την επιβεβαιωμένη αλλαγή." }
         return preview.copy(raw = preview.raw.updated("updatedAt",JsonPrimitive(nowIso)))
     }
@@ -152,6 +153,7 @@ internal data class AtomicSharedPurchaseMutation private constructor(
                             before: SharedPurchaseSnapshot?, args: JsonObject): AtomicSharedPurchaseMutation {
             Instant.parse(nowIso)
             val reviewed = runRecipe(document,operation,rootId,nowIso,before,args)
+            reviewed.requireValidChangedLegacyAllocations(document)
             val after = if (operation == "remove") null else reviewed.requireSharedPurchaseSnapshot(rootId)
             return AtomicSharedPurchaseMutation(JsonObject(buildMap {
                 put("operation",JsonPrimitive(operation)); put("rootId",JsonPrimitive(rootId)); put("nowIso",JsonPrimitive(nowIso))

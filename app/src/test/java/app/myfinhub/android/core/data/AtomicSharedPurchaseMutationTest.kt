@@ -108,4 +108,16 @@ class AtomicSharedPurchaseMutationTest {
         assertTrue(runCatching { malformed.asMutation() }.isFailure)
         assertFalse(malformed.isSatisfiedBy(create.applyCandidate(base)))
     }
+    @Test fun groupPrepareAndReconnectReplayShareHistoricalAllocationBoundary() {
+        val legacy = Json.parseToJsonElement("""{"id":"legacy","date":"2026-12-01","type":"expense","accountId":"cash","amount":10,"recurringId":"unknown"}""").jsonObject
+        val stale = base.copy(raw = base.raw.updated("seed", base.seed.updated("transactions", JsonArray(listOf(legacy)))))
+        assertThrows(IllegalArgumentException::class.java) {
+            AtomicSharedPurchaseMutation.replace(stale, advance, "root", "own", t1)
+        }
+        val restored = roundTrip(create)
+        assertThrows(IllegalArgumentException::class.java) { restored.applyCandidate(stale) }
+        assertFalse(restored.candidateSatisfiedBy(stale))
+        assertEquals(base.state, stale.state)
+    }
+
 }

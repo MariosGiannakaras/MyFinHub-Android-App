@@ -84,8 +84,17 @@ class WebHistoricalRecurringAllocationParityTest {
         assertEquals(listOf("plan"), noHistory.canonicalBudgetProjectedCommitments("2026-10", "2026-10-11").map { it.id })
     }
 
+    // The read fixture deliberately includes an invalid active credit link. For
+    // write tests, keep a valid baseline and independently cover that rejection.
+    private fun validWriteDocument(partAmount: String = "10"): CanonicalFinanceDocument {
+        val d = doc(partAmount = partAmount)
+        val seed = d.seed.updated("transactions", JsonArray(d.seed.array("transactions")
+            .filterIsInstance<JsonObject>().filter { it.string("id") != "credit" }))
+        return d.copy(raw = d.raw.updated("seed", seed))
+    }
+
     @Test fun changedConfirmedParentMustRemainBalancedAndKeepAccountIdentity() {
-        val d = doc()
+        val d = validWriteDocument()
         val parent = d.seed.array("transactions").filterIsInstance<JsonObject>().single { it.string("id") == "split" }
         fun candidate(row: JsonObject) = d.state.updated("overrides", JsonObject(mapOf("split" to row)))
         val valid = candidate(parent.updated("note", JsonPrimitive("new note")))
@@ -99,18 +108,80 @@ class WebHistoricalRecurringAllocationParityTest {
             }
         }
         // Unchanged malformed historical review is not rewritten on an unrelated mutation.
-        val irregular = doc(partAmount = "9")
+        val malformed = validWriteDocument(partAmount = "9")
+        val decision = requireNotNull(malformed.reviewDecision("split"))
+        val unlinked = decision.updated("parts", JsonArray(decision.array("parts")
+            .filterIsInstance<JsonObject>().map { it.updated("recurringId", null) }))
+        val irregular = malformed.copy(raw = malformed.raw.updated("state", malformed.state.updated(
+            "reviewDecisions", malformed.state.obj("reviewDecisions").updated("split", unlinked))))
         val unrelated = irregular.state.updated("settings", JsonObject(emptyMap()))
         assertEquals(unrelated, irregular.withMutableState(unrelated, "2026-10-11T00:00:00Z").state)
         assertEquals(d.state, d.withMutableState(d.state, "2026-10-11T00:00:00Z").state)
     }
 
     @Test fun modernSplitCannotIntroduceHistoricalRecurringAttribution() {
-        val d = doc()
+        val d = validWriteDocument()
         val event = Json.parseToJsonElement("""{"id":"invalid","kind":"split","parts":[{"id":"p","recurringId":"plan"}]}""").jsonObject
         val next = d.state.updated("events", JsonArray(d.state.array("events") + event))
         assertThrows(IllegalArgumentException::class.java) {
             d.withMutableState(next, "2026-10-11T00:00:00Z")
         }
     }
+    @Test fun unrelatedWritesRejectEveryInvalidActiveHistoricalLinkWithoutRewritingReads() {
+        val badCredit = doc()
+        val badSplit = validWriteDocument(partAmount = "9")
+        val d = validWriteDocument()
+        val direct = d.seed.array("transactions").filterIsInstance<JsonObject>().single { it.string("id") == "direct" }
+        val invalidReferences = listOf(JsonPrimitive("missing"), JsonPrimitive(123), JsonObject(emptyMap()))
+            .map { link -> d.copy(raw = d.raw.updated("state", d.state.updated("overrides",
+                JsonObject(mapOf("direct" to direct.updated("recurringId", link)))))) }
+        for (invalid in listOf(badCredit, badSplit) + invalidReferences) {
+            val before = invalid.raw
+            assertThrows(IllegalArgumentException::class.java) {
+                invalid.withMutableState(invalid.state.updated("settings", JsonObject(emptyMap())),
+                    "2026-10-11T00:00:00Z")
+            }
+            assertEquals(before, invalid.raw)
+        }
+    }
+
+    @Test fun dependentAccountRecurringAndIdentityChangesRevalidateUntouchedParents() {
+        val d = validWriteDocument()
+        val now = "2026-10-11T00:00:00Z"
+        val recurring = d.seed.array("recurring").single().jsonObject
+        val accountChange = JsonObject(mapOf("accountOverrides" to JsonObject(mapOf("cash" to
+            JsonObject(mapOf("kind" to JsonPrimitive("credit")))))))
+        val duplicateRecurring = d.state.updated("recurringCustom", JsonArray(listOf(recurring)))
+        val split = d.seed.array("transactions").filterIsInstance<JsonObject>().single { it.string("id") == "split" }
+        val changedIdentity = d.state.updated("overrides", JsonObject(mapOf("split" to
+            split.updated("id", JsonPrimitive("renamed")))))
+        listOf(d.state.updated("settings", accountChange), duplicateRecurring, changedIdentity).forEach { state ->
+            assertThrows(IllegalArgumentException::class.java) { d.withMutableState(state, now) }
+        }
+        // Archiving a recurring definition preserves its historical identity.
+        val archived = d.state.updated("recurringOverrides", JsonObject(mapOf("plan" to
+            recurring.updated("active", JsonPrimitive(false)))))
+        assertEquals(archived, d.withMutableState(archived, now).state)
+    }
+
+    @Test fun tombstonedSeedEvidenceIsNotAnActiveLinkButReactivationIsValidated() {
+        val d = doc()
+        val now = "2026-10-11T00:00:00Z"
+        val tombstone = d.state.updated("deleted", JsonArray(listOf(JsonPrimitive("credit"))))
+        val deleted = d.withMutableState(tombstone, now)
+        assertEquals(tombstone, deleted.state)
+        assertEquals(d.seed, deleted.seed)
+        assertThrows(IllegalArgumentException::class.java) { deleted.withMutableState(d.state, now) }
+    }
+
+    @Test fun unchangedModernNestedRecurringIdBlocksSaveButRemovingItIsAllowed() {
+        val d = validWriteDocument()
+        val event = Json.parseToJsonElement("""{"id":"invalid","kind":"split","parts":[{"id":"p","recurringId":"plan"}]}""").jsonObject
+        val imported = d.copy(raw = d.raw.updated("state", d.state.updated("events", JsonArray(d.state.array("events") + event))))
+        assertThrows(IllegalArgumentException::class.java) {
+            imported.withMutableState(imported.state.updated("settings", JsonObject(emptyMap())), "2026-10-11T00:00:00Z")
+        }
+        assertEquals(d.state, imported.withMutableState(d.state, "2026-10-11T00:00:00Z").state)
+    }
+
 }

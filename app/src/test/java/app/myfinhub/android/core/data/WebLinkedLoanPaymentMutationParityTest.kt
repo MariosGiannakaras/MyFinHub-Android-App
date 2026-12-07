@@ -115,7 +115,21 @@ class WebLinkedLoanPaymentMutationParityTest {
         }
         val replay = AppendCanonicalEvent(raw(paid),now)
         assertEquals(paid.raw,replay.apply(paid).raw) // exact previously accepted receipt
+        val pending = PendingCanonicalMutationIntent.fromMutation(replay, "historical-receipt")
+        assertTrue(pending.isSatisfiedBy(paid))
         assertThrows(IllegalArgumentException::class.java) { replay.apply(document) }
+        val different = AppendCanonicalEvent(raw(paid).updated("note", JsonPrimitive("conflict")), now)
+        assertThrows(IllegalArgumentException::class.java) { different.apply(paid) }
+        val duplicate = paid.copy(raw = paid.raw.updated("state", paid.state.updated("events",
+            JsonArray(paid.state.array("events") + raw(paid)))))
+        assertTrue(!pending.isSatisfiedBy(duplicate))
+        assertThrows(IllegalArgumentException::class.java) { replay.apply(duplicate) }
+        val referenced = JsonObject(mapOf("id" to JsonPrimitive("ref"),
+            "repaymentForEventId" to JsonPrimitive("loan-liability")))
+        val grouped = paid.copy(raw = paid.raw.updated("state", paid.state.updated("events",
+            JsonArray(paid.state.array("events") + referenced))))
+        assertTrue(!pending.isSatisfiedBy(grouped))
+        assertThrows(IllegalArgumentException::class.java) { replay.apply(grouped) }
         assertThrows(IllegalArgumentException::class.java) {
             paid.withMutableState(paid.state.updated("events",JsonArray(listOf(
                 raw(paid).updated("note",JsonPrimitive("Changed"))))),now)

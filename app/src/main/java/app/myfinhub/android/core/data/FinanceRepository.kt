@@ -89,7 +89,17 @@ class FinanceRepository(
         val (epoch, baseline) = started
         try {
             val nextState: FinanceSyncState =
-                if (CanonicalDataIntegrity.validateDocument(document) != null) {
+                if (CanonicalDataIntegrity.validateDocument(document) != null ||
+                    !runCatching {
+                        // The mutable API sends only state + updatedAt. Recheck against the
+                        // actual authoritative baseline, including candidates that bypassed
+                        // an ordinary mutation helper or were rebuilt during reconnect.
+                        require(document.seed == baseline.document.seed)
+                        document.requireValidChangedLegacyAllocations(baseline.document)
+                        if (!SHARED_PURCHASE_WRITES_ENABLED) requireUnchangedSharedPurchaseRows(
+                            baseline.document.state.array("events"), document.state.array("events"),
+                        )
+                    }.isSuccess) {
                     FinanceSyncState.Error(
                         failure = ApiResult.Failure(ApiFailureKind.INVALID_DATA),
                         recoverableEnvelope = baseline,

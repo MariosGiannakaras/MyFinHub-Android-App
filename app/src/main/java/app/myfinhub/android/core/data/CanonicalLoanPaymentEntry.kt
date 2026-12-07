@@ -119,7 +119,8 @@ internal fun JsonObject.installmentExpenseSubcategory(): String? =
 
 /** Exact immutable receipt: an ID alone cannot prove a loan amount/count was recorded. */
 internal fun CanonicalFinanceDocument.loanPaymentAppendSatisfied(event: JsonObject): Boolean {
-    val id = event.string("id")?.takeIf(String::isNotBlank) ?: return false
+    val id = event.string("id")?.takeIf { it.isNotBlank() && it == it.trim() } ?: return false
+    if (event.hasSharedPurchaseMarker() || id in sharedPurchaseProtectedEventIds()) return false
     val matches = state.array("events").filterIsInstance<JsonObject>().filter { it.string("id") == id }
     return effectiveLegacyTransactions().none { it.id == id } &&
         matches.singleOrNull()?.let { sameExpenseSnapshot(it, event) } == true

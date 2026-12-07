@@ -113,12 +113,17 @@ data class AppendCanonicalEvent(
         require(!event.hasSharedPurchaseMarker() && linkedFee?.hasSharedPurchaseMarker() != true) {
             SHARED_PURCHASE_READ_ONLY
         }
-        event.string("id")?.let(document::requireOrdinaryActivityTarget)
         require(event.string("feeForEventId") == null) { "Η προμήθεια χρειάζεται ενιαία καταχώριση με την κύρια κίνηση." }
         require(event.string("kind") == "reconciliation" || reconciliationReview == null)
         require(event.string("kind") != "reconciliation" || linkedFee == null)
         require(event.string("kind") == "lending_writeoff" || lendingWriteOffReview == null)
         require(event.string("kind") != "lending_writeoff" || linkedFee == null)
+        // A previously accepted generic loan posting is read-only, not an
+        // uncommitted write. Prove the exact immutable receipt before applying
+        // the ordinary target guard; never allow new/changed or grouped rows.
+        if (event.isUnsupportedGenericLoanSettlement() && linkedFee == null &&
+            document.loanPaymentAppendSatisfied(event)) return document
+        event.string("id")?.let(document::requireOrdinaryActivityTarget)
         linkedFee?.let { return document.appendLinkedFee(event, it, nowIso) }
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")

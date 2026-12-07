@@ -326,6 +326,33 @@ class FinanceRepositoryTest {
         assertEquals(1, api.saveCalls)
     }
 
+
+    @Test
+    fun rawMutableCandidateCannotBypassHistoricalLinkOrDisabledGroupValidation() = runBlocking {
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(document, "7", "saved")) },
+            save = { ApiResult.Success(CanonicalWriteReceipt("8", "saved-again")) },
+        )
+        val repository = repository(api)
+        val badStates = listOf(
+            """{"events":[],"customTransactions":[{"id":"legacy","date":"2026-08-22","type":"expense","amount":10,"accountId":"missing","recurringId":"missing"}]}""",
+            """{"events":[{"id":"group","date":"2026-08-22","kind":"income","amount":5,"sharedPurchaseGroupId":"group"}]}""",
+        )
+        for (rawState in badStates) {
+            repository.load(session)
+            val candidate = document.copy(raw = document.raw.updated("state", Json.parseToJsonElement(rawState).jsonObject))
+            repository.save(session, candidate)
+            val failure = repository.state.value as FinanceSyncState.Error
+            assertEquals(ApiFailureKind.INVALID_DATA, failure.failure.kind)
+            assertEquals(document, failure.recoverableEnvelope?.document)
+            assertEquals(0, api.saveCalls)
+        }
+        repository.load(session)
+        repository.save(session, document)
+        assertEquals(1, api.saveCalls)
+        assertEquals("8", (repository.state.value as FinanceSyncState.Ready).envelope.revision)
+    }
+
     private fun repository(api: FakeFinanceApi) = FinanceRepository(
         api = api,
         retryPolicy = FinanceRetryPolicy(maxReadAttempts = 2, readRetryDelayMillis = 0),
