@@ -2,6 +2,8 @@ package app.myfinhub.android.feature.money
 
 import androidx.lifecycle.ViewModel
 import app.myfinhub.android.core.data.CanonicalCreditStatementView
+import app.myfinhub.android.core.data.CanonicalLoanAllocation
+import app.myfinhub.android.core.data.CanonicalLoanPrincipalProjection
 import app.myfinhub.android.core.data.CanonicalSavingsMonthlyTargetSnapshot
 import app.myfinhub.android.core.data.CanonicalSavingsMonthlyTrend
 import app.myfinhub.android.core.data.CanonicalConfirmedLendingPlanView
@@ -113,6 +115,7 @@ data class LoanPaymentHistoryItem(
     val accountId: String? = null,
     val installmentCount: Int = 1,
     val eventKind: String = "",
+    val loanAllocation: CanonicalLoanAllocation? = null,
 )
 
 data class LoanItem(
@@ -134,6 +137,8 @@ data class LoanItem(
     val firstExpectedDate: String = "",
     val expenseCategory: String = "",
     val expenseSubcategory: String = "",
+    val principal: CanonicalLoanPrincipalProjection? = null,
+    val hasProtectedLiabilityEvidence: Boolean = false,
 )
 
 data class LendingItem(

@@ -14,6 +14,9 @@ private val supportedCanonicalEventKinds = setOf(
 internal const val UNSUPPORTED_CANONICAL_EVENT_MESSAGE =
     "Ο τύπος της κίνησης δεν υποστηρίζεται από αυτή την έκδοση. Η κίνηση είναι μόνο για προβολή."
 
+internal const val LOAN_PAYMENT_READ_ONLY_MESSAGE =
+    "Η πληρωμή δανείου είναι μόνο για προβολή έως την ενεργοποίηση της συμβατής αποθήκευσης."
+
 internal fun isUnsupportedCanonicalEventKind(kind: String?): Boolean = kind !in supportedCanonicalEventKinds
 
 internal fun CanonicalFinanceDocument.unsupportedCanonicalEventIds(): Set<String> =

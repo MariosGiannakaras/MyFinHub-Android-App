@@ -29,6 +29,9 @@ data class CanonicalLoanBalanceRow(
     val firstExpectedDate: String = "",
     val expenseCategory: String = "",
     val expenseSubcategory: String = "",
+    val principal: CanonicalLoanPrincipalProjection? = null,
+    val paidAmount: Double = 0.0,
+    val hasProtectedLiabilityEvidence: Boolean = false,
 )
 
 internal fun JsonObject.isOwnLoan(): Boolean =
@@ -59,10 +62,7 @@ fun CanonicalFinanceDocument.canonicalLoanBalanceRows(asOf: String? = null): Lis
         val installments = (loan.number("installments") ?: 0.0).toInt().coerceAtLeast(0)
         val installment = (loan.number("installment") ?: 0.0).coerceAtLeast(0.0)
         val baseline = (loan.number("paidCount") ?: 0.0) + (extras.number(id) ?: 0.0)
-        val linkedCount = events.sumOf { e ->
-            val count = e.number("installmentCount") ?: 1.0
-            if (count > 0 && count.isFinite() && count % 1.0 == 0.0) count.toInt() else 1
-        }
+        val linkedCount = events.sumOf { it.canonicalLoanInstallmentCount() }
         val remainingCount = (installments - min(installments.toDouble(),baseline + linkedCount)).toInt().coerceAtLeast(0)
         // Web loans.ts: the imported legacyPaidAmount (if explicitly provided,
         // including zero) overrides the paidCount * nominal-installment estimate.
@@ -76,7 +76,7 @@ fun CanonicalFinanceDocument.canonicalLoanBalanceRows(asOf: String? = null): Lis
         val paid = webRoundLoanMoney(legacyPaid + linkedPaid)
         val outstanding = max(0.0,(loan.number("total") ?: 0.0) - paid -
             (loan.number("forgivenAmount") ?: 0.0))
-        val eventDays = events.mapNotNull { e ->
+        val eventDays = events.filter { it.canonicalLoanInstallmentCount() > 0 }.mapNotNull { e ->
             e.string("date")?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
                 ?.takeLast(2)?.toIntOrNull()
         }
@@ -105,6 +105,14 @@ fun CanonicalFinanceDocument.canonicalLoanBalanceRows(asOf: String? = null): Lis
             firstExpectedDate = loan.string("firstExpectedDate").orEmpty(),
             expenseCategory = loan.string("expenseCategory").orEmpty(),
             expenseSubcategory = loan.string("expenseSubcategory").orEmpty(),
+            principal = if (!self && loan.string("accountingMode") == "liability-repayment" && asOf != null) {
+                if (loans.count { it.string("id") == id } != 1 || id.isBlank())
+                    CanonicalLoanPrincipalProjection.Invalid("ambiguous-loan")
+                else loan.evidencedLoanPrincipal(allEvents.filter { it.string("loanId") == id }, asOf)
+            } else null,
+            paidAmount = paid,
+            hasProtectedLiabilityEvidence = "principalBaseline" in loan || "principalEvidenceHistory" in loan ||
+                allEvents.any { it.string("loanId") == id && (it.string("kind") == "loan_payment" || "loanAllocation" in it) },
         )
     }
 }

@@ -703,6 +703,8 @@ val physicalActivityItems = buildActivityItems(
                 firstExpectedDate = loan.firstExpectedDate,
                 expenseCategory = loan.expenseCategory,
                 expenseSubcategory = loan.expenseSubcategory,
+                principal = loan.principal,
+                hasProtectedLiabilityEvidence = loan.hasProtectedLiabilityEvidence,
             )
         },
         loanPaymentsById = document.canonicalLoanPaymentHistory(asOf)
@@ -716,6 +718,7 @@ val physicalActivityItems = buildActivityItems(
                         accountId = row.accountId,
                         installmentCount = row.installmentCount,
                         eventKind = row.eventKind,
+                        loanAllocation = row.loanAllocation,
                     )
                 }
             },
@@ -908,7 +911,7 @@ private fun eventActivityKind(kind: String): ActivityKind = when (kind) {
 }
 
 private fun eventDisplayAmount(event: CanonicalEvent): Double = when (event.kind) {
-    "expense", "card_purchase", "split", "lending", "card_payment", "lending_writeoff" -> -event.amount
+    "expense", "card_purchase", "split", "lending", "card_payment", "lending_writeoff", "loan_payment" -> -event.amount
     else -> event.amount
 }
 
@@ -969,6 +972,7 @@ private fun eventKindLabel(kind: String): String = when (kind) {
     "lending_writeoff" -> "Διαγραφή απαίτησης"
     "card_purchase" -> "Αγορά με κάρτα"
     "card_payment" -> "Πληρωμή κάρτας"
+    "loan_payment" -> "Πληρωμή δανείου"
     "reconciliation" -> "Συμφωνία υπολοίπου"
     "split" -> "Μοίρασμα"
     else -> kind

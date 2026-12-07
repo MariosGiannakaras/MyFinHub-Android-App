@@ -76,6 +76,7 @@ data class CanonicalEvent(
     val savingAmountWasProvided: Boolean = false,
     val funding: List<CanonicalPurchaseFundingDraft> = emptyList(),
     val counterpartyId: String? = null,
+    val loanAllocation: CanonicalLoanAllocation? = null,
 )
 
 data class CanonicalScheduledItem(
@@ -228,6 +229,7 @@ fun CanonicalFinanceDocument.canonicalEvents(): List<CanonicalEvent> =
             toAccountId = event.string("toAccountId"),
             cardId = event.string("cardId"),
             loanId = event.string("loanId"),
+            loanAllocation = event.canonicalLoanAllocation(),
             legs = event.array("legs").mapNotNull legs@{ rawLeg ->
                 val leg = rawLeg as? JsonObject ?: return@legs null
                 CanonicalLedgerLeg(
@@ -493,6 +495,9 @@ internal fun CanonicalFinanceDocument.legacyFlowImpact(tx: CanonicalLegacyTransa
 internal fun eventFlowImpact(event: CanonicalEvent): FlowImpact = when (event.kind) {
     "income" -> FlowImpact(income = event.amount)
     "expense", "card_purchase" -> FlowImpact(expense = event.amount)
+    // Imported pre-contract rows without a valid allocation stay readable;
+    // never turn their gross payment into invented actual spending.
+    "loan_payment" -> FlowImpact(expense = event.loanAllocation?.spending ?: 0.0)
     "split" -> FlowImpact(expense = event.parts.sumOf { it.amount })
     "saving_cash_offset" -> FlowImpact(saving = if (event.savingAmountWasProvided) event.savingAmount else event.amount)
     "refund" -> FlowImpact(expense = -event.amount, refund = event.amount)

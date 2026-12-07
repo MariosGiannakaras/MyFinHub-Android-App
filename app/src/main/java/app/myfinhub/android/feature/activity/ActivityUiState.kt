@@ -937,6 +937,7 @@ internal fun activityTypeLabel(canonicalKind: String): String = when (canonicalK
     "lending_writeoff" -> "Διαγραφή απαίτησης"
     "card_purchase" -> "Αγορά με πιστωτική"
     "card_payment" -> "Εξόφληση πιστωτικής"
+    "loan_payment" -> "Πληρωμή δανείου"
     "reconciliation" -> "Διόρθωση υπολοίπου"
     "split" -> "Σύνθετη κίνηση"
     else -> canonicalKind

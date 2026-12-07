@@ -83,6 +83,7 @@ import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.designsystem.WebCategoryIconPolicy
 import app.myfinhub.android.designsystem.rememberWebCategoryIcon
 import app.myfinhub.android.core.data.UNSUPPORTED_CANONICAL_EVENT_MESSAGE
+import app.myfinhub.android.core.data.LOAN_PAYMENT_READ_ONLY_MESSAGE
 import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrection
@@ -1550,7 +1551,7 @@ fun ActivityReadDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
                     ) {
                         if (item.isUnsupportedCanonicalEvent) {
-                            Text(UNSUPPORTED_CANONICAL_EVENT_MESSAGE,
+                            Text(if (item.canonicalKind == "loan_payment") LOAN_PAYMENT_READ_ONLY_MESSAGE else UNSUPPORTED_CANONICAL_EVENT_MESSAGE,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else if (item.sharedPurchaseReadOnly && item.sharedPurchaseReview != null && onManageSharedPurchase != null) {

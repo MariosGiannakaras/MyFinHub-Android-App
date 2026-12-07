@@ -134,6 +134,7 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
     // A map by ID wrongly assigns the last duplicate's remaining installments
     // to every row (or suppresses an unpaid row entirely).
     val loanBalances = canonicalLoanBalanceRows(asOf.toString())
+    val horizonLoanBalances = canonicalLoanBalanceRows(end.toString())
     val overrideLoans = state.obj("loanOverrides")
     val loans = seed.array("loans").mapNotNull { it as? JsonObject }
         .map { (overrideLoans[it.string("id").orEmpty()] as? JsonObject) ?: it } +
@@ -145,18 +146,23 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
         // Web forecast.ts skips non-positive nominal installments; abs() here would
         // incorrectly invent a future debit for a negative legacy installment.
         val installment = loan.number("installment") ?: 0.0
-        if (totalInstallments == 0 || !installment.isFinite() || installment <= 0.0) return@forEachIndexed
-        // Web forecast.ts checks loanRemainingInstallments first, before
-        // self-loan and missing-account omissions. Settled historical loans
-        // must not be reported as unprojectable future obligations.
-        // Preserve source row identity: historic duplicate IDs can have
-        // different remaining installment counts.
+        // Preserve source row identity, including historical duplicate IDs.
         val balance = loanBalances.getOrNull(rowIndex) ?: return@forEachIndexed
-        val left = balance.remainingInstallments
-        if (left <= 0) return@forEachIndexed
-        val self = loan.string("kind") == "self-loan" || loan.string("source") == "self-loan" ||
-            Regex("\\bHELP\\b|ΒΟΗΘΕΙΑ", RegexOption.IGNORE_CASE)
-                .containsMatchIn(name + " " + loan.string("provider").orEmpty())
+        val self = balance.isSelfLoan
+        val external = balance.isLiabilityRepayment && !self
+        val horizonBalance = if (external) horizonLoanBalances.getOrNull(rowIndex) ?: return@forEachIndexed else balance
+        val left = horizonBalance.remainingInstallments
+        var gross = if (external) runCatching { moneyToCents(horizonBalance.remaining) }.getOrNull() ?: run {
+            omitted += "Η υποχρέωση «$name» δεν προβλήθηκε επειδή το ποσό της δεν είναι έγκυρο."
+            return@forEachIndexed
+        } else Long.MAX_VALUE
+        if (external && (left <= 0 || gross <= 0)) {
+            if ((left > 0) != (gross > 0) || horizonBalance.paidAmount >
+                (loan.number("total") ?: 0.0) - (loan.number("forgivenAmount") ?: 0.0) + .005)
+                omitted += "Η υποχρέωση «$name» έχει ασυμφωνία υπολειπόμενων δόσεων και συνολικού ποσού. Χρειάζεται επιβεβαίωση στοιχείων."
+            return@forEachIndexed
+        }
+        if (totalInstallments == 0 || left <= 0 || !installment.isFinite() || installment <= 0.0) return@forEachIndexed
         if (self) {
             omitted += "Το εσωτερικό δάνειο «$name» δεν προβλήθηκε επειδή δεν υπάρχει ρητός λογαριασμός προορισμού για ουδέτερη εσωτερική μεταφορά."
             return@forEachIndexed
@@ -169,14 +175,14 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
             omitted += "Η δόση «$name» δεν προβλήθηκε επειδή ο λογαριασμός πληρωμής δεν είναι διαθέσιμος."
             return@forEachIndexed
         }
-        val payments = state.array("events").mapNotNull { it as? JsonObject }.filter {
-            it.string("loanId") == loanId &&
-                it.string("date")?.let { date -> date <= asOf.toString() } == true
+        // Zero-installment fees do not settle a monthly cycle. For external
+        // obligations reserve all future booked cash/counts through the horizon.
+        val payments = state.array("events").filterIsInstance<JsonObject>().filter {
+            it.string("loanId") == loanId && it.canonicalLoanInstallmentCount() > 0
         }
-        // Web forecast.ts projects remaining *installment counts*, independent
-        // of separately computed outstanding liability (e.g. forgiven debt).
-        // Real payment mutations still reject a payment without liability.
-        val knownDates = payments.mapNotNull { forecastDate(it.string("date")) }
+        val knownDates = payments.mapNotNull { forecastDate(it.string("date")) }.filter { !it.isAfter(asOf) }
+        val bookedMonths = if (external) payments.mapNotNull { forecastDate(it.string("date")) }
+            .filter { !it.isAfter(end) }.map { YearMonth.from(it) }.toSet() else emptySet()
         val typical = balance.typicalPaymentDay
         if (typical == null) {
             omitted += "Η δόση «$name» δεν προβλήθηκε επειδή δεν υπάρχει γνωστή ημέρα πληρωμής."
@@ -188,12 +194,24 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
         if (YearMonth.from(next) == YearMonth.from(asOf) &&
             knownDates.any { YearMonth.from(it) == YearMonth.from(asOf) }) next = next.followingForecastMonthAt(typical)
         var count = 0
-        while (!next.isAfter(end) && count < left) {
+        while (!next.isAfter(end) && count < left && gross > 0) {
+            if (YearMonth.from(next) in bookedMonths) {
+                next = next.followingForecastMonthAt(typical)
+                continue
+            }
+            val amount = if (external) {
+                val nominal = runCatching { moneyToCents(installment) }.getOrNull() ?: break
+                centsToMoney(minOf(gross, nominal))
+            } else installment
+            if (amount <= 0) break
             add("forecast-loan-$loanId-$next-$count", next, "loan", name,
-                listOf(leg(accountId!!, -installment)))
+                listOf(leg(accountId!!, -amount)))
+            if (external) gross -= moneyToCents(amount)
             next = next.followingForecastMonthAt(typical)
             count++
         }
+        if (external && ((gross <= 0 && count < left) || (count == left && gross > 0)))
+            omitted += "Η πλήρης κάλυψη των δόσεων «$name» δεν συμφωνεί με το υπολειπόμενο συνολικό ποσό. Δεν εκτιμήθηκαν πρόσθετες δόσεις ή τόκοι."
     }
     canonicalEvents().forEach { event ->
         val date = forecastDate(event.date) ?: return@forEach

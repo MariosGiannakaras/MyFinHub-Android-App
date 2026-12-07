@@ -1,6 +1,7 @@
 package app.myfinhub.android.feature.money
 
 import app.myfinhub.android.core.data.UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE
+import app.myfinhub.android.core.data.CanonicalLoanPrincipalProjection
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1024,7 +1025,7 @@ fun CanonicalSavingsScreen(
 internal fun canonicalLoanRowKey(loan: LoanItem, index: Int): String = "${loan.id}#row#${index}"
 
 internal fun canonicalLoanPaymentIsUnambiguous(loan: LoanItem, rows: List<LoanItem>): Boolean =
-    loan.id.isNotBlank() && rows.count { it.id == loan.id } == 1 &&
+    loan.id.isNotBlank() && rows.count { it.id == loan.id } == 1 && !loan.hasProtectedLiabilityEvidence &&
         loan.remaining.isFinite() && loan.remaining > 0.005 &&
         (loan.isSelfLoan || (!loan.liabilityRepayment && loan.remainingInstallments > 0))
 
@@ -1064,6 +1065,20 @@ private fun CanonicalLoanFinanceRow(
                     amountVisibilityText(formatCanonicalEuro(loan.remaining), amountsVisible),
                     FinanceTone.Expense,
                 )
+            }
+            if (loan.liabilityRepayment && !loan.isSelfLoan) {
+                Text("Υπόλοιπο συμβατικών πληρωμών", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val principal = loan.principal
+                val principalLabel = when (principal) {
+                    is CanonicalLoanPrincipalProjection.Known ->
+                        "Κεφάλαιο: ${amountVisibilityText(formatCanonicalEuro(principal.principal), amountsVisible)} · Βάση ${principal.baselineDate}"
+                    is CanonicalLoanPrincipalProjection.Invalid -> "Κεφάλαιο: μη έγκυρα τεκμήρια — χρειάζεται έλεγχος"
+                    else -> "Κεφάλαιο: άγνωστο — χρειάζεται επιβεβαιωμένη κατανομή"
+                }
+                Text(principalLabel, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("loan_principal_" + loan.id),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (loan.nextPaymentLabel.isNotBlank()) {
                 Text(loan.nextPaymentLabel, style = MaterialTheme.typography.bodySmall,
@@ -1113,7 +1128,7 @@ private fun CanonicalLoanFinanceRow(
                     modifier = Modifier.testTag("loan_payment_unsupported_" + loan.id),
                 )
             }
-            if (onEdit != null && !duplicateIdentity) {
+            if (onEdit != null && !duplicateIdentity && !loan.hasProtectedLiabilityEvidence) {
                 TextButton(
                     onClick = onEdit,
                     enabled = !mutationBlocked,
@@ -1141,9 +1156,11 @@ private fun CanonicalLoanFinanceRow(
                             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
                         ) {
                             Text(
-                                entry.date +
-                                    if (entry.installmentCount > 1)
-                                        " · ${entry.installmentCount} δόσεις" else "",
+                                entry.date + when {
+                                    entry.eventKind == "loan_payment" && entry.installmentCount == 0 -> " · Χωρίς ολοκλήρωση δόσης"
+                                    entry.installmentCount > 1 -> " · ${entry.installmentCount} δόσεις"
+                                    else -> ""
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             if (entry.note.isNotBlank()) {
@@ -1159,6 +1176,18 @@ private fun CanonicalLoanFinanceRow(
                                 ),
                                 FinanceTone.Expense,
                             )
+                            if (entry.eventKind == "loan_payment") {
+                                val allocation = entry.loanAllocation
+                                if (allocation == null) {
+                                    Text("Κατανομή πληρωμής: άγνωστη", style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    listOf("Κεφάλαιο" to allocation.principal, "Τόκοι" to allocation.interest,
+                                        "Προμήθειες" to allocation.fee).forEach { (label, amount) ->
+                                        Text("$label: ${amountVisibilityText(formatCanonicalEuro(amount), amountsVisible)}",
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
                         }
                     }
                     if (history.size > historyLimit) {
