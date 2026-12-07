@@ -1,5 +1,10 @@
 package app.myfinhub.android.app
 
+import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
+import app.myfinhub.android.core.data.SHARED_PURCHASE_WRITES_ENABLED
+import app.myfinhub.android.core.data.SHARED_PURCHASE_DEPLOYMENT_PENDING
+import app.myfinhub.android.feature.quickentry.isGroupedExpense
+import app.myfinhub.android.feature.quickentry.sharedPurchaseDraft
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalFinanceMutation
 import app.myfinhub.android.core.data.CanonicalTransactionEntryDraft
@@ -20,6 +25,11 @@ internal fun createQuickEntryCanonicalMutation(
     nowIso: String,
 ): CanonicalFinanceMutation {
     require(state.validationMessage == null) { "Η φόρμα κίνησης δεν είναι έγκυρη." }
+
+    if (state.isGroupedExpense) {
+        require(SHARED_PURCHASE_WRITES_ENABLED) { SHARED_PURCHASE_DEPLOYMENT_PENDING }
+        return AtomicSharedPurchaseMutation.replace(document, state.sharedPurchaseDraft(), eventId, "$eventId-own", nowIso)
+    }
 
     val actualBalance = if (state.kind == QuickEntryKind.RECONCILIATION) {
         requireNotNull(state.actualBalanceText.toCurrencyCentsOrNull()).div(100.0)

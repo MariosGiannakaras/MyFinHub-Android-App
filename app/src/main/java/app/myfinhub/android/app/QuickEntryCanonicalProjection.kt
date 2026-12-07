@@ -5,6 +5,7 @@ import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.canonicalAccounts
 import app.myfinhub.android.core.data.manualReconciliationPreview
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
+import app.myfinhub.android.feature.quickentry.isGroupedExpense
 import app.myfinhub.android.core.data.canonicalCards
 import app.myfinhub.android.core.data.canonicalCounterpartyDirectory
 import app.myfinhub.android.core.data.canonicalCounterpartyKindForEvent
@@ -102,9 +103,9 @@ internal fun projectQuickEntryState(
         expenseCategories.none { it.name == linkedRecurring.category }
     ) expenseCategories + QuickEntryCategoryOption(linkedRecurring.category) else expenseCategories
     val activeCategories = if (base.kind == QuickEntryKind.INCOME) incomeCategories else scopedExpenseCategories
-    val category = base.category.takeIf { current -> activeCategories.any { it.name == current } }
+    val category = if (base.isGroupedExpense) base.category else base.category.takeIf { current -> activeCategories.any { it.name == current } }
         ?: if (base.receiptDraft) "" else activeCategories.firstOrNull()?.name.orEmpty()
-    val subcategory = base.subcategory.takeIf { value ->
+    val subcategory = if (base.isGroupedExpense) base.subcategory else base.subcategory.takeIf { value ->
         value.isBlank() || activeCategories.firstOrNull { it.name == category }?.subcategories?.contains(value) == true
     }.orEmpty()
     // A remote refresh must not silently move a dirty transaction to another
@@ -112,7 +113,7 @@ internal fun projectQuickEntryState(
     val preserveDirty = previous != null && (previous.dirty || previous.contextualStart) &&
         !previous.persisted && !previous.pendingSync
     val selectedAccount = base.accountId.takeIf(accountIds::contains)
-        ?: base.accountId.takeIf { base.debitExpenseRequiresAccountChoice || base.bankAlertDraft }
+        ?: base.accountId.takeIf { base.debitExpenseRequiresAccountChoice || base.bankAlertDraft || base.isGroupedExpense }
         ?: base.accountId.takeIf { preserveDirty && base.kind.needsPrimaryAccount && it.isNotBlank() }
         ?: if (base.kind == QuickEntryKind.INCOME) defaultIncomeId else defaultExpenseId
     val selectedCard = base.cardId.takeIf(cardIds::contains)
@@ -175,11 +176,12 @@ internal fun projectQuickEntryState(
     }
 
     val counterparties = document.canonicalCounterpartyDirectory()
-    val matchingCounterpartyId = base.counterpartyId.takeIf { selected ->
+    val matchingCounterpartyId = if (base.isGroupedExpense) base.counterpartyId else base.counterpartyId.takeIf { selected ->
         val kind = canonicalCounterpartyKindForEvent(base.kind.canonicalKind)
         kind != null && counterparties.count { it.id == selected && it.kind == kind } == 1
     }.orEmpty()
     return base.copy(
+        sharedPurchaseAvailable = app.myfinhub.android.core.data.SHARED_PURCHASE_WRITES_ENABLED,
         dateText = base.dateText.ifBlank { today.toString() },
         counterpartyId = matchingCounterpartyId,
         counterparties = counterparties,

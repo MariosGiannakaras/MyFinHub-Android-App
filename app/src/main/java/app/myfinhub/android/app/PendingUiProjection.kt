@@ -110,6 +110,7 @@ private fun pendingDeletionTombstones(
 private fun PendingCanonicalMutationIntent.activityPendingLabel(): String? {
     val (operation, confirmationOperation) = when (kind) {
         PendingMutationKind.APPEND_EVENT -> "προσθήκη" to "προσθήκης"
+        PendingMutationKind.SHARED_PURCHASE -> "αλλαγή ομάδας" to "αλλαγής ομάδας"
         PendingMutationKind.EDIT_ACTIVITY -> "επεξεργασία" to "επεξεργασίας"
         PendingMutationKind.DELETE_ACTIVITY -> "διαγραφή" to "διαγραφής"
         else -> return null

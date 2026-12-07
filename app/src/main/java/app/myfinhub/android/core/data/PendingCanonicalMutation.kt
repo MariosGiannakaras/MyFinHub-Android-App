@@ -63,6 +63,7 @@ enum class PendingMutationKind {
     UPSERT_SAVINGS_GOAL,
     UPSERT_LOAN_METADATA,
     DELETE_SAVINGS_GOAL,
+    SHARED_PURCHASE,
 }
 
 data class PendingCanonicalMutationIntent(
@@ -81,6 +82,7 @@ data class PendingCanonicalMutationIntent(
     val affectedTransactionId: String?
         get() = when (kind) {
             PendingMutationKind.APPEND_EVENT -> appendedEventId
+            PendingMutationKind.SHARED_PURCHASE -> payload.string("rootId")
             PendingMutationKind.EDIT_ACTIVITY,
             PendingMutationKind.DELETE_ACTIVITY -> payload.string("transactionId")
             else -> null
@@ -88,6 +90,9 @@ data class PendingCanonicalMutationIntent(
 
     val affectedTransactionIds: Set<String>
         get() {
+            if (kind == PendingMutationKind.SHARED_PURCHASE) return runCatching {
+                AtomicSharedPurchaseMutation.fromPayload(payload).affectedIds
+            }.getOrDefault(emptySet())
             val primary = affectedTransactionId ?: return emptySet()
             val fee = payload["linkedFee"] as? JsonObject
             val group = (payload["expectedLinkedFee"] as? JsonObject)?.let {
@@ -104,6 +109,9 @@ data class PendingCanonicalMutationIntent(
 
     val deletedTransactionIds: Set<String>
         get() {
+            if (kind == PendingMutationKind.SHARED_PURCHASE) return runCatching {
+                AtomicSharedPurchaseMutation.fromPayload(payload).deletedIds
+            }.getOrDefault(emptySet())
             if (kind != PendingMutationKind.DELETE_ACTIVITY) return emptySet()
             val id = affectedTransactionId ?: return emptySet()
             val group = (payload["expectedLinkedFee"] as? JsonObject)?.let {
@@ -118,6 +126,7 @@ data class PendingCanonicalMutationIntent(
         }
 
     fun asMutation(): CanonicalFinanceMutation = when (kind) {
+        PendingMutationKind.SHARED_PURCHASE -> AtomicSharedPurchaseMutation.fromPayload(payload)
         PendingMutationKind.UPSERT_LOAN_METADATA -> UpsertCanonicalLoanMetadata(
             source = payload.string("source").orEmpty(),
             loan = payload["loan"] as? JsonObject
@@ -512,6 +521,9 @@ data class PendingCanonicalMutationIntent(
                 payload.obj("event").hasSharedPurchaseMarker() ||
                 payload.obj("linkedFee").hasSharedPurchaseMarker())) false
         else when (kind) {
+        PendingMutationKind.SHARED_PURCHASE -> runCatching {
+            AtomicSharedPurchaseMutation.fromPayload(payload).satisfiedBy(document)
+        }.getOrDefault(false)
         PendingMutationKind.UPSERT_LOAN_METADATA ->
             runCatching { (asMutation() as UpsertCanonicalLoanMetadata).satisfiedBy(document) }
                 .getOrDefault(false)
@@ -815,6 +827,9 @@ data class PendingCanonicalMutationIntent(
             intentId: String,
             syncState: PendingMutationSyncState = PendingMutationSyncState.NEVER_SENT,
         ): PendingCanonicalMutationIntent = when (mutation) {
+            is AtomicSharedPurchaseMutation -> PendingCanonicalMutationIntent(
+                intentId,PendingMutationKind.SHARED_PURCHASE,mutation.payload,syncState,
+            )
             is UpsertCanonicalLoanMetadata -> PendingCanonicalMutationIntent(
                 intentId = intentId, kind = PendingMutationKind.UPSERT_LOAN_METADATA,
                 payload = JsonObject(buildMap {
@@ -1341,9 +1356,9 @@ fun compactPendingMutationIntents(
     val transactionId = next.affectedTransactionId
     // A linked group is one durable intent. Never collapse an edit/delete against
     // one of its rows or discard an earlier pair snapshot.
-    val nextIsGroup = "expectedLinkedFee" in next.payload || "linkedFee" in next.payload
+    val nextIsGroup = next.kind == PendingMutationKind.SHARED_PURCHASE || "expectedLinkedFee" in next.payload || "linkedFee" in next.payload
     if (nextIsGroup || current.any { queued ->
-            ("expectedLinkedFee" in queued.payload || "linkedFee" in queued.payload) &&
+            (queued.kind == PendingMutationKind.SHARED_PURCHASE || "expectedLinkedFee" in queued.payload || "linkedFee" in queued.payload) &&
                 queued.affectedTransactionIds.any { it in next.affectedTransactionIds }
         }) return current + next
     if (next.kind == PendingMutationKind.DELETE_ACTIVITY && !transactionId.isNullOrBlank()) {

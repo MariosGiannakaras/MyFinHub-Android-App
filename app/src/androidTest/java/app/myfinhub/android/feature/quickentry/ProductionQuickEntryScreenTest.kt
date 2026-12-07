@@ -507,6 +507,27 @@ class ProductionQuickEntryScreenTest {
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
     }
 
+    @Test
+    fun groupedExpenseEditorRequiresReviewAndShowsPersonalShare() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(
+            amountText = "25", person = "", sharedPurchaseAvailable = true,
+            expenseShareMode = QuickEntryExpenseShareMode.ADVANCE,
+        ))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        composeRule.onNodeWithTag("quick_entry_third_party_amount").performScrollTo().performTextReplacement("20")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_advance_person").performScrollTo().performTextReplacement("Alex")
+        composeRule.onNodeWithTag("quick_entry_personal_share").performScrollTo().fetchSemanticsNode()
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals(500L, state.personalShareCents)
+            state = state.copy(sharedPurchaseAvailable = false)
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(
         kind = kind,
         amountText = if (kind == QuickEntryKind.RECONCILIATION) "" else "15,00",

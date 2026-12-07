@@ -7,6 +7,7 @@ import app.myfinhub.android.core.auth.AuthSession
 import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.matchesSensitiveUiSession
 import app.myfinhub.android.core.config.AppConfiguration
+import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
 import app.myfinhub.android.core.data.AppendCanonicalEvent
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalFinanceMutation
@@ -2112,7 +2113,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                     LocalDate.now(),
                     previousProjection,
                 )
-                if (mutation is AppendCanonicalEvent) {
+                if (mutation is AppendCanonicalEvent || (mutation is AtomicSharedPurchaseMutation && mutation.isNewPurchase)) {
                     committedProjection = committedProjection.copy(
                         quickEntryState = committedProjection.quickEntryState.copy(
                             persisted = true,
@@ -2261,7 +2262,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             )
             return false
         }
-        if (mutation is AppendCanonicalEvent) {
+        if (mutation is AppendCanonicalEvent || (mutation is AtomicSharedPurchaseMutation && mutation.isNewPurchase)) {
             projection = projection.copy(
                 quickEntryState = projection.quickEntryState.copy(
                     persisted = false,
@@ -2418,6 +2419,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         PendingChangeUi(
             label = when (pending.kind) {
                 PendingMutationKind.APPEND_EVENT -> "Νέα κίνηση"
+                PendingMutationKind.SHARED_PURCHASE -> "Ομαδοποιημένη πληρωμή"
                 PendingMutationKind.CONFIRM_LENDING_PLAN -> "Επιβεβαίωση προγράμματος επιστροφής"
                 PendingMutationKind.EDIT_ACTIVITY -> "Επεξεργασία κίνησης"
                 PendingMutationKind.DELETE_ACTIVITY -> "Διαγραφή κίνησης"

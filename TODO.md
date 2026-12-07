@@ -5,8 +5,8 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Complete exact-head hosted CI and self-review on draft #639 including isolated grouped purchase candidate; prior second head UI shard 0 external HTTP 429 before tests, no waiver. Retain draft while Web #701 contract/migrations and compatibility are unaccepted. No candidate APK or new production finance writes.
-- [ ] A1/A2: wire candidate draft/snapshot engine to native Quick Entry and whole-group edit/delete/repayment UX, then a single durable atomic mutation/queue and revision/conflict lifecycle after upstream integration compatibility is verified. Existing pure previews are not a production save API.
+- [ ] Complete exact-head hosted CI and self-review on fourth draft #639 checkpoint. Web #701 integrated on develop, but production SQL guards and deployment remain blocked; retain draft and disabled writer, no candidate APK or new production finance writes.
+- [ ] A1/A2: native Quick Entry and atomic queue/replay authored behind compile-time gate; finish whole-group detail/edit/delete and independent linked repayment UX, complete logical-group receipt/optimistic/conflict UX and integrated real-stack validation. Activation only after verified compatible production contract.
 - [ ] B1/B2: one logical group across Activity/Home/search and appropriate card context/editing, then remaining consumed expense allocation and merchant/category surfaces without new primary UI.
 - [ ] C1/C2: recurring confirmed attribution and cadence/as-of, savings and non-card loan model (M4b pending), boundary/unknown JSON field preservation and import safety.
 - [ ] D: full unit, integration, hosted UI and independent physical S24 acceptance; release only under protected release gates and accepted upstream compatibility.

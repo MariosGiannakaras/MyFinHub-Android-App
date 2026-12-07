@@ -177,6 +177,10 @@ data class QuickEntryUiState(
     val feeEnabled: Boolean = false,
     val feeAmountText: String = "",
     val feeCategory: String = "",
+    val sharedPurchaseAvailable: Boolean = false,
+    val expenseShareMode: QuickEntryExpenseShareMode = QuickEntryExpenseShareMode.OWN,
+    val thirdPartyAmountText: String = "",
+    val reimbursementAccountId: String = "",
 ) {
     /** Pending inbox record is reserved until this unsaved reviewed draft is reset or saved. */
     val activeBankSmsDraftId: String?
@@ -270,6 +274,9 @@ sealed interface QuickEntryAction {
     data class SetLinkedFee(val enabled: Boolean) : QuickEntryAction
     data class FeeAmountChanged(val value: String) : QuickEntryAction
     data class FeeCategoryChanged(val value: String) : QuickEntryAction
+    data class SetExpenseShareMode(val mode: QuickEntryExpenseShareMode) : QuickEntryAction
+    data class ThirdPartyAmountChanged(val value: String) : QuickEntryAction
+    data class ReimbursementAccountChanged(val id: String) : QuickEntryAction
     data class SetMultiFunding(val enabled: Boolean) : QuickEntryAction
     data object AddFundingRow : QuickEntryAction
     data class RemoveFundingRow(val id: String) : QuickEntryAction
@@ -304,7 +311,7 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
     is QuickEntryAction.ToAccountChanged -> state.changed(toAccountId = action.id)
     is QuickEntryAction.CardChanged -> state.changed(cardId = action.id, statementId = "")
     is QuickEntryAction.StatementChanged -> state.changed(statementId = action.id)
-    is QuickEntryAction.RecurringChanged -> {
+    is QuickEntryAction.RecurringChanged -> if (state.isGroupedExpense && action.id.isNotBlank()) state else {
         val id = action.id.takeIf { state.kind == QuickEntryKind.EXPENSE }?.trim().orEmpty()
         val category = action.category?.takeIf { id.isNotEmpty() && it.isNotBlank() }
         val options = if (category != null && state.expenseCategories.none { it.name == category }) {
@@ -334,6 +341,16 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
         else state.copy(feeAmountText = action.value).changed()
     is QuickEntryAction.FeeCategoryChanged -> if (!state.feeEnabled || !state.canUseLinkedFee) state
         else state.copy(feeCategory = action.value).changed()
+    is QuickEntryAction.SetExpenseShareMode -> {
+        if (action.mode == state.expenseShareMode ||
+            (action.mode != QuickEntryExpenseShareMode.OWN && !state.canUseExpenseShares)) state
+        else state.copy(expenseShareMode = action.mode, thirdPartyAmountText = "",
+            reimbursementAccountId = "", person = "").changed()
+    }
+    is QuickEntryAction.ThirdPartyAmountChanged -> if (!state.isGroupedExpense) state
+        else state.copy(thirdPartyAmountText = action.value).changed()
+    is QuickEntryAction.ReimbursementAccountChanged -> if (state.expenseShareMode != QuickEntryExpenseShareMode.IMMEDIATE) state
+        else state.copy(reimbursementAccountId = action.id).changed()
     is QuickEntryAction.SetMultiFunding -> {
         if (action.enabled && !state.canUseMultiFunding) state
         else if (action.enabled && state.fundingRows.isEmpty()) state.withFundingRows(listOf(
@@ -482,6 +499,9 @@ private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEnt
         feeEnabled = false,
         feeAmountText = "",
         feeCategory = "",
+        expenseShareMode = QuickEntryExpenseShareMode.OWN,
+        thirdPartyAmountText = "",
+        reimbursementAccountId = "",
         receiptDraft = false,
         bankAlertDraft = false,
         bankAlertCardLastFour = null,
@@ -686,6 +706,9 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
         feeEnabled = false,
         feeAmountText = "",
         feeCategory = "",
+        expenseShareMode = QuickEntryExpenseShareMode.OWN,
+        thirdPartyAmountText = "",
+        reimbursementAccountId = "",
         amountText = "",
         dateText = LocalDate.now().toString(),
         note = "",
@@ -713,6 +736,11 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
 private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
     val date = runCatching { LocalDate.parse(state.dateText) }.getOrNull()
         ?: return state.invalid("Συμπλήρωσε έγκυρη ημερομηνία.")
+    if (state.isGroupedExpense) {
+        state.sharedPurchaseProblem()?.let { return state.invalid(it) }
+        return state.copy(validationMessage = null, savedSummary = state.expenseShareMode.label,
+            persisted = false, pendingSync = false)
+    }
     if (state.recurringId.isNotEmpty() && state.kind != QuickEntryKind.EXPENSE) {
         return state.invalid("Η συνδεδεμένη πληρωμή παγίου πρέπει να είναι έξοδο.")
     }
