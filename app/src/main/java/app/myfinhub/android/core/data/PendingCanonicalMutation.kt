@@ -515,7 +515,10 @@ data class PendingCanonicalMutationIntent(
      * target left to mutate, so it must not poison persistence or be replayed against a missing id.
      */
     fun isSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
-        if (kind in setOf(PendingMutationKind.APPEND_EVENT, PendingMutationKind.EDIT_ACTIVITY,
+        if (affectedTransactionIds.any { it in document.unsupportedCanonicalEventIds() } ||
+            (kind == PendingMutationKind.LINK_EVENT_COUNTERPARTY &&
+                payload.string("eventId") in document.unsupportedCanonicalEventIds())) false
+        else if (kind in setOf(PendingMutationKind.APPEND_EVENT, PendingMutationKind.EDIT_ACTIVITY,
                 PendingMutationKind.DELETE_ACTIVITY) &&
             (affectedTransactionIds.any { it in document.sharedPurchaseProtectedEventIds() } ||
                 payload.obj("event").hasSharedPurchaseMarker() ||

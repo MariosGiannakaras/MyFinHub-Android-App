@@ -7,6 +7,7 @@ import app.myfinhub.android.core.auth.AuthSession
 import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.matchesSensitiveUiSession
 import app.myfinhub.android.core.config.AppConfiguration
+import app.myfinhub.android.core.data.UNSUPPORTED_CANONICAL_EVENT_MESSAGE
 import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
 import app.myfinhub.android.core.data.applyValidatedPendingMutations
 import app.myfinhub.android.core.data.nextPendingReplayBatch
@@ -558,6 +559,14 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
      */
     private fun canMutateActivity(ready: FinanceProductState.Ready, id: String): Boolean {
         val activity = ready.projection.activityState
+        if (activity.uniqueItem(id)?.isUnsupportedCanonicalEvent == true) {
+            mutableNotices.tryEmit(UserNotice(
+                message = UNSUPPORTED_CANONICAL_EVENT_MESSAGE,
+                details = "Απαιτείται συμβατή έκδοση της εφαρμογής.",
+                diagnosticCode = "MFH-APP-UNSUPPORTED-EVENT-READ-ONLY",
+            ))
+            return false
+        }
         if (activity.uniqueItem(id)?.isCanonicalCreditHistory == true) {
             mutableNotices.tryEmit(UserNotice(
                 message = "Η πιστωτική κίνηση είναι διαθέσιμη μόνο στο ιστορικό της κάρτας.",

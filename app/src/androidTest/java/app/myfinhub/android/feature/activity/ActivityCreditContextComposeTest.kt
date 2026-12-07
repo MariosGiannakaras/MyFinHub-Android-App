@@ -62,4 +62,25 @@ class ActivityCreditContextComposeTest {
         rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
         rule.runOnIdle { assertEquals(0, opens) }
     }
+
+    @Test fun unknownCanonicalEventShowsReadOnlyEvenWithUnblockedStaleCallbacks() {
+        var edits = 0
+        var deletes = 0
+        rule.setContent {
+            MyFinHubTheme {
+                ActivityReadDetailScreen(history(null).copy(canonicalKind = "future_posting"), emptyList(),
+                    mutationBlocked = false, onBack = {}, onEdit = { edits++ },
+                    onDelete = { deletes++ }, onDeleted = {})
+            }
+        }
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(
+            hasText("Ο τύπος της κίνησης δεν υποστηρίζεται από αυτή την έκδοση. Η κίνηση είναι μόνο για προβολή."))
+        rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
+        rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(0, edits)
+            assertEquals(0, deletes)
+        }
+    }
+
 }

@@ -82,6 +82,7 @@ import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.designsystem.WebCategoryIconPolicy
 import app.myfinhub.android.designsystem.rememberWebCategoryIcon
+import app.myfinhub.android.core.data.UNSUPPORTED_CANONICAL_EVENT_MESSAGE
 import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrection
@@ -1237,9 +1238,9 @@ fun ActivityReadDetailScreen(
     LaunchedEffect(item, deleteRequested) {
         if (deleteRequested && (item == null || item.pendingSync)) onDeleted()
     }
-    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.isCanonicalCreditHistory, item?.linkedFeeGroup, deleteGroupCurrent) {
+    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.isCanonicalCreditHistory, item?.isUnsupportedCanonicalEvent, item?.linkedFeeGroup, deleteGroupCurrent) {
         // An already-open confirmation must not revive after a sync conflict clears.
-        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || item.isCanonicalCreditHistory || (confirmDelete && !deleteGroupCurrent)) {
+        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || item.isCanonicalCreditHistory || item.isUnsupportedCanonicalEvent || (confirmDelete && !deleteGroupCurrent)) {
             confirmDelete = false
             counterpartyMenuOpen = false
         }
@@ -1351,7 +1352,7 @@ fun ActivityReadDetailScreen(
                                 selected?.displayName ?: if (item.counterpartyId.isNullOrBlank())
                                     "Δεν έχει επιλεγεί" else "Ιστορική ταυτότητα",
                             )
-                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly && !item.isCanonicalCreditHistory) {
+                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly && !item.isCanonicalCreditHistory && !item.isUnsupportedCanonicalEvent) {
                                 TextButton(
                                     onClick = { counterpartyMenuOpen = true },
                                     enabled = !mutationBlocked && !item.pendingSync,
@@ -1548,7 +1549,11 @@ fun ActivityReadDetailScreen(
                         modifier = Modifier.padding(top = MyFinHubSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
                     ) {
-                        if (item.sharedPurchaseReadOnly && item.sharedPurchaseReview != null && onManageSharedPurchase != null) {
+                        if (item.isUnsupportedCanonicalEvent) {
+                            Text(UNSUPPORTED_CANONICAL_EVENT_MESSAGE,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (item.sharedPurchaseReadOnly && item.sharedPurchaseReview != null && onManageSharedPurchase != null) {
                             SharedPurchaseActivityControls(item,accountOptions,sharedPurchaseCategories,counterpartyRows,
                                 amountsVisible,sharedPurchaseActionsBlocked,onManageSharedPurchase)
                         } else if (item.sharedPurchaseReadOnly) {
@@ -1617,7 +1622,7 @@ fun ActivityReadDetailScreen(
     }
 
     val deleteItem = item
-    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !deleteItem.isCanonicalCreditHistory && !mutationBlocked) {
+    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !deleteItem.isCanonicalCreditHistory && !deleteItem.isUnsupportedCanonicalEvent && !mutationBlocked) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Διαγραφή κίνησης;") },
@@ -2028,7 +2033,7 @@ fun ActivityEditScreen(
     val valid = parsedDate != null &&
         (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
-        !groupChanged && !item.linkedFeeInvalid && !item.sharedPurchaseReadOnly && (expectedGroup == null || onSaveLinkedFee != null) &&
+        !groupChanged && !item.linkedFeeInvalid && !item.sharedPurchaseReadOnly && !item.isUnsupportedCanonicalEvent && (expectedGroup == null || onSaveLinkedFee != null) &&
         !eventVersionChanged && eventValid && loanCountValid && loanNoteValid &&
         (!(loanDateReadOnly || planDateReadOnly || reconciliationDateReadOnly) || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
 

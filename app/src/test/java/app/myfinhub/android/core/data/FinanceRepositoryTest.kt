@@ -359,6 +359,28 @@ class FinanceRepositoryTest {
     }
 
     @Test
+    fun rawRepositoryWritePreservesUnknownEventAndRejectsRemovalBeforeTransport() = runBlocking {
+        val future = Json.parseToJsonElement("""{"id":"future","date":"2026-08-22","kind":"future_posting","amount":4,"futureField":{"keep":true}}""").jsonObject
+        val baseline = document.copy(raw = document.raw.updated("state", document.state.updated(
+            "events", kotlinx.serialization.json.JsonArray(listOf(future)))))
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(baseline, "7", "saved")) },
+            save = { ApiResult.Success(CanonicalWriteReceipt("8", "saved-again")) },
+        )
+        val repository = repository(api)
+        repository.load(session)
+        repository.save(session, document)
+        assertEquals(ApiFailureKind.INVALID_DATA, (repository.state.value as FinanceSyncState.Error).failure.kind)
+        assertEquals(0, api.saveCalls)
+        repository.load(session)
+        val unrelated = baseline.copy(raw = baseline.raw.updated("state", baseline.state.updated(
+            "futureSetting", kotlinx.serialization.json.JsonPrimitive(true))))
+        repository.save(session, unrelated)
+        assertEquals(1, api.saveCalls)
+        assertEquals(future, (repository.state.value as FinanceSyncState.Ready).envelope.document.state.array("events").single())
+    }
+
+    @Test
     fun staleReviewedRevisionCannotSendAgainstANewerSameDocument() = runBlocking {
         var revision = "7"
         val api = FakeFinanceApi(

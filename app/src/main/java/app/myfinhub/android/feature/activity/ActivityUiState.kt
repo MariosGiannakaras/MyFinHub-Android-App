@@ -8,6 +8,7 @@ import app.myfinhub.android.core.data.CanonicalLinkedFeeCorrection
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
 import app.myfinhub.android.core.data.webBudgetCategoryKey
+import app.myfinhub.android.core.data.isUnsupportedCanonicalEventKind
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import kotlinx.serialization.json.JsonObject
 import java.time.YearMonth
@@ -111,6 +112,8 @@ data class ActivityItem(
 ) {
     val isCanonicalCreditHistory: Boolean get() = !isLegacyTransaction &&
         canonicalSourceOrdinal >= 0 && canonicalKind in setOf("card_purchase", "card_payment")
+    val isUnsupportedCanonicalEvent: Boolean get() = !isLegacyTransaction &&
+        canonicalSourceOrdinal >= 0 && isUnsupportedCanonicalEventKind(canonicalKind)
     /** Effective read classification does not alter the raw type/category/amount used by edits. */
     val ledgerKind: String get() = legacyDescriptionKind ?: canonicalKind
     val ledgerCategory: String? get() = if (legacyDescriptionKind != null) legacyDescriptionCategory else category
@@ -416,7 +419,7 @@ data class ActivityUiState(
      * Compose buttons can outlive a changing pending-sync/duplicate/deleted row.
      */
     fun canMutateCurrentActivity(id: String, mutationBlocked: Boolean): Boolean =
-        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly && !it.isCanonicalCreditHistory } == true
+        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly && !it.isCanonicalCreditHistory && !it.isUnsupportedCanonicalEvent } == true
 
     /**
      * Historical pre-#701 Web ledger comparator for existing regression vectors.
@@ -850,7 +853,7 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
     )
     is ActivityAction.ManageSharedPurchase -> state // durable ViewModel only
     is ActivityAction.SaveEdit -> if (!state.isUniqueMutationTarget(action.id) ||
-        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory } == true) state else state.copy(
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
         items = state.items.map { item ->
             if (item.id == action.id) {
                 item.copy(
@@ -871,7 +874,7 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
         },
     )
     is ActivityAction.Delete -> if (!state.isUniqueMutationTarget(action.id) ||
-        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory } == true) state else state.copy(
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
         selectedId = state.selectedId.takeUnless { it == action.id },
         items = state.items.filterNot { it.id == action.id },
     )

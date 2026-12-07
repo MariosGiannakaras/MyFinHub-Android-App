@@ -75,6 +75,7 @@ internal fun CanonicalFinanceDocument.hasRecurringAllocationAccount(id: String?)
 internal fun CanonicalFinanceDocument.requireValidChangedLegacyAllocations(previous: CanonicalFinanceDocument) {
     val oldEvents = previous.state.array("events")
     val newEvents = state.array("events")
+    requireUnchangedUnsupportedCanonicalEvents(oldEvents, newEvents)
     val linkMessage = "Μη έγκυρη ιστορική σύνδεση παγίου."
     val events = newEvents.filterIsInstance<JsonObject>()
     require(events.none { event ->

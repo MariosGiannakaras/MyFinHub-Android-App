@@ -36,6 +36,7 @@ internal fun CanonicalFinanceDocument.sharedPurchaseProtectedEventIds(): Set<Str
     protectedIds(state.array("events").filterIsInstance<JsonObject>())
 
 internal fun CanonicalFinanceDocument.requireOrdinaryActivityTarget(id: String) {
+    require(id !in unsupportedCanonicalEventIds()) { UNSUPPORTED_CANONICAL_EVENT_MESSAGE }
     require(id !in sharedPurchaseProtectedEventIds()) { SHARED_PURCHASE_READ_ONLY }
     require(state.array("events").filterIsInstance<JsonObject>().none {
         it.string("id") == id && it.isUnsupportedGenericLoanSettlement()
