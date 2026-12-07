@@ -20,6 +20,30 @@ import org.junit.Test
 class ActivitySplitDetailComposeTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun confirmedImportShowsComponentKindsAndOriginalClassificationInRealDetail() {
+        val row = ActivityItem(
+            "imported", "12 Οκτ", ActivityKind.EXPENSE, "Raw", "", -10.0,
+            "Μετρητά", "Raw", rawDate = "2026-10-12",
+            isLegacyTransaction = true, canonicalSourceOrdinal = 0,
+            legacyDescriptionKind = "split", legacyDescriptionCategory = "Raw",
+            splitParts = listOf(
+                ActivitySplitPart("Groceries", "Food", "Market", 7.0, reviewedKind = "expense"),
+                ActivitySplitPart("Returned", "Food", null, 3.0, reviewedKind = "refund")),
+            financeIncomeContribution = 0.0, financeExpenseContribution = 4.0,
+        )
+        rule.setContent { MyFinHubTheme {
+            ActivityReadDetailScreen(row, emptyList(), mutationBlocked = true,
+                onBack = {}, onEdit = {}, onDelete = {}, onDeleted = {})
+        } }
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Αρχικός τύπος καταχώρισης"))
+        rule.onNodeWithText("Αρχικός τύπος καταχώρισης").assertIsDisplayed()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Ανάλυση σύνθετης κίνησης · 2 μέρη"))
+        rule.onNodeWithText("Ανάλυση σύνθετης κίνησης · 2 μέρη").assertIsDisplayed()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Returned"))
+        rule.onNodeWithText("Returned").assertIsDisplayed()
+        rule.onNodeWithText("Επιστροφή χρημάτων").assertExists()
+    }
+
     @Test fun openDeleteDialogIsRevokedIfSourceMutationsBecomeBlocked() {
         val row = ActivityItem(
             "source", "30 Οκτ", ActivityKind.EXPENSE, "Καφές", "",

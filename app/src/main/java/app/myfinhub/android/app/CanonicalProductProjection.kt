@@ -319,6 +319,10 @@ val physicalActivityItems = buildActivityItems(
         legacyDescriptionKind = semantic?.kind,
         legacyDescriptionCategory = semantic?.category,
         legacyDescriptionSubcategory = semantic?.subcategory,
+        splitParts = if (semantic != null) semantic.parts.map { part ->
+            ActivitySplitPart(part.label, part.category, part.subcategory, part.amount,
+                reviewedKind = part.kind ?: "expense")
+        } else item.splitParts,
         creditContextCardId = creditOwner?.takeIf { it.active && it.archivedAt == null && activitySourceIdCounts[item.id] == 1 }?.id,
         creditContextLabel = creditLabel.takeIf { creditHistory },
         cardLabel = creditLabel,
@@ -388,13 +392,18 @@ val physicalActivityItems = buildActivityItems(
             title = item.nativeLedgerDisplayTitle(),
             subtitle = item.accountLabel,
             personalShare = item.sharedPurchase?.personalCents?.div(100.0),
+            reviewedClassificationLabel = item.ledgerTypeLabel.takeIf { item.hasReviewedClassification },
             dateLabel = item.dateLabel,
             amount = item.amount,
             tone = when {
                 item.sharedPurchase != null -> if (item.sharedPurchase.personalCents > 0) HomeRecentTone.EXPENSE
                     else HomeRecentTone.TRANSFER
-                item.kind == ActivityKind.INCOME -> HomeRecentTone.INCOME
-                item.kind == ActivityKind.TRANSFER -> HomeRecentTone.TRANSFER
+                item.ledgerBroadKind == ActivityKind.INCOME && item.amount >= 0.0 -> HomeRecentTone.INCOME
+                item.ledgerBroadKind in setOf(ActivityKind.TRANSFER, ActivityKind.CARD_PAYMENT) ||
+                    item.ledgerKind == "adjustment" -> HomeRecentTone.TRANSFER
+                // The raw cash amount stays signed as recorded; its operating classification
+                // is shown separately in Activity. Do not mark a historic debit as a credit.
+                item.amount > 0.0 -> HomeRecentTone.INCOME
                 else -> HomeRecentTone.EXPENSE
             },
         )
@@ -479,7 +488,7 @@ val physicalActivityItems = buildActivityItems(
         // Keep a selected card kind across refresh when its events still exist;
         // drop only missing/stale kinds rather than silently resetting filters.
         typeFilterId = oldActivity?.typeFilterId?.takeIf { kind ->
-            activityItems.any { it.canonicalKind == kind }
+            activityItems.any { it.ledgerKind == kind || (kind == "expense" && (it.sharedPurchase?.personalCents ?: 0L) > 0L) }
         },
         categoryFilter = oldActivity?.categoryFilter,
         dateFrom = oldActivity?.dateFrom,

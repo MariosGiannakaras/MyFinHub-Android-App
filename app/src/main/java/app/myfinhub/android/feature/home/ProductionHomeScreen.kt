@@ -347,6 +347,10 @@ private fun HomeRecentSection(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            item.reviewedClassificationLabel?.let { classification ->
+                                Text(classification, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             item.personalShare?.let { share ->
                                 Text(
                                     "Προσωπικό: " + if (amountsVisible) formatHomeEuro(share) else "•••• €",

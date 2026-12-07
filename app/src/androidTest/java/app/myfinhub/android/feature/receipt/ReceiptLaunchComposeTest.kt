@@ -95,6 +95,35 @@ class ReceiptLaunchComposeTest {
         } else composeRule.onNodeWithTag(tag).performScrollTo().performClick()
     }
 
+    /**
+     * Compose exchanges two real dialog windows when entering/cancelling manual SMS.
+     * Espresso's generic isDialog matcher can select the outgoing window while it is
+     * still being removed. Wait for the intended semantics and a single attached
+     * Compose dialog; for clipboard operations also require actual foreground focus.
+     */
+    @androidx.annotation.RequiresApi(29)
+    private fun awaitSmsDialogWindow(tag: String, requireFocus: Boolean): android.view.Window {
+        fun findDialog(view: android.view.View): android.view.Window? {
+            if (view is androidx.compose.ui.window.DialogWindowProvider) return view.window
+            if (view is android.view.ViewGroup) {
+                for (i in 0 until view.childCount) findDialog(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        var matched: android.view.Window? = null
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            if (composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size != 1) return@waitUntil false
+            matched = composeRule.runOnIdle {
+                android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .mapNotNull(::findDialog).distinct()
+                    .filter { it.decorView.isAttachedToWindow && it.decorView.isShown }
+                    .singleOrNull()?.takeIf { !requireFocus || it.decorView.hasWindowFocus() }
+            }
+            matched != null
+        }
+        return requireNotNull(matched)
+    }
+
     @Test
     fun manualBankTextCancelReturnsToInboxWithoutRetainingText() {
         showHost()
@@ -115,8 +144,22 @@ class ReceiptLaunchComposeTest {
             "ΠΟΣΟ=-13 EUR (ΧΡ) ΛΟΓ.ΥΠΟΛ=111.22 ΔΙΑΘ.ΥΠΟΛ=100.50 SAMPLE OWNER SHOP CITY"
         val clipboard = requireNotNull(composeRule.activity.getSystemService(android.content.ClipboardManager::class.java))
         try {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                awaitSmsDialogWindow("bank_alert_text", requireFocus = true)
+            }
             composeRule.runOnIdle { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message)) }
+            // Verify that the real system clipboard is readable after the window
+            // transition. Do not replace the paste path with synthetic field input.
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.runOnIdle {
+                    clipboard.primaryClip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString() == message
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                awaitSmsDialogWindow("bank_alert_text", requireFocus = true)
+            }
             composeRule.onNodeWithTag("bank_alert_paste").performClick()
+            composeRule.onNodeWithTag("bank_alert_text").assertTextContains(message)
             composeRule.onNodeWithTag("bank_alert_parse").assertIsEnabled().performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
@@ -134,7 +177,16 @@ class ReceiptLaunchComposeTest {
     @Test
     fun manualSmsDialogInheritsHostScreenshotProtection() {
         showHost()
-        fun assertDialogSecure(expected: Boolean) {
+        fun assertDialogSecure(tag: String, expected: Boolean) {
+            composeRule.onNodeWithTag(tag).assertExists()
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val window = awaitSmsDialogWindow(tag, requireFocus = false)
+                composeRule.runOnIdle {
+                    val flags = (window.decorView.layoutParams as android.view.WindowManager.LayoutParams).flags
+                    assertEquals(expected, flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                }
+                return
+            }
             composeRule.waitForIdle()
             androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.isRoot())
                 .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
@@ -145,15 +197,16 @@ class ReceiptLaunchComposeTest {
                 }
         }
         startReceipt("bank_alert_import")
-        assertDialogSecure(false)
+        assertDialogSecure("bank_alert_text", false)
         composeRule.onNodeWithText("Ακύρωση").performClick()
-        assertDialogSecure(false) // bank inbox
+        composeRule.onNodeWithTag("bank_alert_text").assertDoesNotExist()
+        assertDialogSecure("bank_alert_import", false) // bank inbox
         composeRule.runOnIdle {
             composeRule.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
         try {
             composeRule.onNodeWithTag("bank_alert_import").performClick()
-            assertDialogSecure(true)
+            assertDialogSecure("bank_alert_text", true)
         } finally {
             composeRule.runOnIdle {
                 composeRule.activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)

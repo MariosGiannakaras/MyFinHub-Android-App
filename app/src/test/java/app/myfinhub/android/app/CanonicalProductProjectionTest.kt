@@ -857,6 +857,76 @@ class CanonicalProductProjectionTest {
     }
 
     @Test
+    fun confirmedLegacyClassificationControlsReadFiltersAndPartsWithoutRewritingHistory() {
+        val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Μετρητά"}],
+                "snapshots":[{"date":"2026-10-01","balances":{"cash":100}}]},
+             "state":{"customTransactions":[
+                  {"id":"split","type":"expense","date":"2026-10-12","amount":40,"accountId":"cash","category":"Raw split"},
+                  {"id":"refund","type":"expense","date":"2026-10-12","amount":10,"accountId":"cash","category":"Raw refund","subcategory":"Old"},
+                  {"id":"transfer","type":"expense","date":"2026-10-12","amount":7,"accountId":"cash","category":"Raw transfer"},
+                  {"id":"saving","type":"expense","date":"2026-10-12","amount":3,"accountId":"cash","category":"Pay & Save"},
+                  {"id":"kept","type":"expense","date":"2026-10-12","amount":4,"accountId":"cash","category":"Food"},
+                  {"id":"snoozed","type":"expense","date":"2026-10-12","amount":5,"accountId":"cash","category":"Food"},
+                  {"id":"unsupported","type":"expense","date":"2026-10-12","amount":6,"accountId":"cash","category":"Food"},
+                  {"id":"advisory","type":"expense","date":"2026-10-12","amount":8,"accountId":"cash","note":"Pay & Save","category":"Food"}
+                ],
+             "reviewDecisions":{
+               "split":{"status":"confirmed","semanticKind":"split","parts":[
+                 {"id":"a","label":"Groceries","category":"Food","subcategory":"Market","amount":20,"kind":"expense"},
+                 {"id":"b","label":"Returned","category":"Food","amount":8,"kind":"refund"},
+                 {"id":"c","label":"Bonus","category":"Salary","amount":3,"kind":"income"},
+                 {"id":"d","label":"Goal","category":"Saving","amount":9,"kind":"saving"}]},
+               "refund":{"status":"confirmed","semanticKind":"refund","category":"Home"},
+               "transfer":{"status":"confirmed","semanticKind":"transfer"},
+               "kept":{"status":"kept","semanticKind":"refund","category":"Ignore"},
+               "snoozed":{"status":"snoozed","semanticKind":"transfer"},
+               "unsupported":{"status":"confirmed","semanticKind":"lending"}
+             }}}
+        """.trimIndent()).jsonObject)
+        val today = LocalDate.of(2026, 10, 12)
+        val projection = projectCanonicalProduct(document, today)
+        val state = projection.activityState
+        val rows = state.items.associateBy { it.id }
+        val split = rows.getValue("split")
+        assertEquals("expense", split.canonicalKind)
+        assertEquals("Raw split", split.category)
+        assertEquals(-40.0, split.amount, 0.001)
+        assertEquals("split", split.ledgerKind)
+        assertEquals(listOf("expense", "refund", "income", "saving"), split.splitParts.map { it.reviewedKind })
+        assertEquals("Επιμέρους κατηγορίες", split.webLedgerCategoryLabel())
+        assertEquals("Home", rows.getValue("refund").ledgerCategory)
+        assertNull(rows.getValue("refund").ledgerSubcategory)
+        assertEquals("Old", rows.getValue("refund").subcategory)
+        assertEquals("saving_cash_offset", rows.getValue("saving").ledgerKind)
+        assertEquals("expense", rows.getValue("kept").ledgerKind)
+        assertEquals("expense", rows.getValue("snoozed").ledgerKind)
+        assertEquals("expense", rows.getValue("unsupported").ledgerKind)
+        assertEquals("expense", rows.getValue("advisory").ledgerKind)
+        assertEquals(setOf("split", "refund", "transfer", "saving_cash_offset", "expense"),
+            state.typeOptions.map { it.id }.toSet())
+        assertEquals(listOf("split"), state.copy(typeFilterId = "split").visibleItems.map { it.id })
+        assertEquals(setOf("kept", "snoozed", "unsupported", "advisory"),
+            state.copy(typeFilterId = "expense").visibleItems.map { it.id }.toSet())
+        assertEquals(listOf("split"), state.copy(ledgerCategoryFilter = "Food › Market").visibleItems.map { it.id })
+        assertEquals(listOf("split"), state.copy(query = "Returned").visibleItems.map { it.id })
+        assertTrue(state.copy(query = "Raw refund").visibleItems.isEmpty())
+        assertEquals(listOf("refund"), state.copy(ledgerCategoryFilter = "Home").visibleItems.map { it.id })
+        assertEquals(25.0, state.visibleExpense, 0.001)
+        assertEquals(3.0, state.visibleIncome, 0.001)
+        assertEquals(12.0, state.copy(typeFilterId = "split").visibleExpense, 0.001)
+        assertEquals(17.0, document.accountBalances(today.toString()).getValue("cash"), 0.001)
+        val homeRefund = projection.homeState.recentItems.single { it.id == "refund" }
+        assertEquals("Επιστροφή χρημάτων", homeRefund.reviewedClassificationLabel)
+        assertEquals(-10.0, homeRefund.amount, 0.001)
+        val refined = projectCanonicalProduct(document, today,
+            previous = projection.copy(activityState = state.copy(typeFilterId = "split")))
+        assertEquals("split", refined.activityState.typeFilterId)
+        assertEquals(listOf("split"), refined.activityState.visibleItems.map { it.id })
+        assertEquals(-40.0, refined.activityState.items.single { it.id == "split" }.amount, 0.001)
+    }
+
+    @Test
     fun canonicalLegacyOverrideProvenanceAndDuplicateSeedRowsStayInActivity() {
         // Web effectiveLegacyTransactions preserves source rows even with
         // repeated ids, while review override identity must remain visible.

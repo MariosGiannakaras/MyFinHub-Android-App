@@ -191,7 +191,7 @@ internal fun formatActivityFlowEuro(item: ActivityItem): String {
         .format(kotlin.math.abs(item.amount))
     return when {
         item.sharedPurchase != null -> "−$money"
-        item.canonicalKind == "transfer" || item.canonicalKind == "card_payment" -> "↔ $money"
+        item.ledgerKind == "transfer" || item.ledgerKind == "card_payment" -> "↔ $money"
         // Lending changes cash and receivables, not operating income/expense.
         // Show the cash direction without reclassifying financial flow.
         item.canonicalKind in setOf("lending", "lending_writeoff") -> "−$money"
@@ -671,7 +671,8 @@ internal fun activityLedgerRowMeta(
                 item.accountLabel.takeIf { it != "—" && it.isNotBlank() },
             ).joinToString(" · ")
         item.isLegacyTransaction ->
-            "${item.accountLabel} · ${item.legacyHistoryLabel()}"
+            listOfNotNull(item.ledgerTypeLabel.takeIf { item.hasReviewedClassification },
+                item.accountLabel, item.legacyHistoryLabel()).joinToString(" · ")
         else -> item.accountLabel
     }
     if (identityWarning != null) return identityWarning
@@ -984,12 +985,12 @@ private fun ActivityFlatLedgerRow(
         }
         item.sharedAdvanceRootId != null -> listOfNotNull("Συνδεδεμένη επιστροφή", item.sharedPartyName).joinToString(" · ")
         realWebRow && noteParts.comment.isNotEmpty() -> noteParts.comment
-        realWebRow && item.canonicalKind == "split" && item.splitParts.size >= 2 ->
+        realWebRow && item.ledgerKind == "split" && item.splitParts.size >= 2 ->
             "${item.webLedgerCategoryLabel()} · ${item.splitParts.size} μέρη"
         realWebRow -> item.webLedgerCategoryLabel()
         // Keep synthetic preview screenshots' existing standalone wording.
         item.isInternalTransfer() -> activityTransferRouteLabel(item, accountOptions)
-        item.canonicalKind == "split" && item.splitParts.size >= 2 ->
+        item.ledgerKind == "split" && item.splitParts.size >= 2 ->
             "${item.splitParts.size} μέρη" +
                 (if (item.note.isBlank()) "" else " · ${noteParts.title}")
         noteParts.comment.isNotEmpty() -> noteParts.comment
@@ -998,11 +999,11 @@ private fun ActivityFlatLedgerRow(
     val meta = activityLedgerRowMeta(item, identityWarning)
 
     // Web preference key: kind:category[:subcategory]. Invalid colors preserve tone.
-    val categoryKind = if (item.canonicalKind == "income") "income" else "expense"
-    val parentKey = item.category?.takeIf(String::isNotBlank)?.let {
+    val categoryKind = if (item.ledgerKind == "income") "income" else "expense"
+    val parentKey = item.ledgerCategory?.takeIf(String::isNotBlank)?.let {
         "$categoryKind:$it"
     }
-    val childKey = item.subcategory?.takeIf(String::isNotBlank)?.let { child ->
+    val childKey = item.ledgerSubcategory?.takeIf(String::isNotBlank)?.let { child ->
         parentKey?.let { "$it:$child" }
     }
     val preferredHex = childKey?.let(subcategoryIconColors::get)
@@ -1011,18 +1012,18 @@ private fun ActivityFlatLedgerRow(
         ?.let { Color(("FF" + it.drop(1)).toLong(16).toInt()) }
 
     val fallbackIcon = myFinHubCategoryIcon(
-        item.category, item.kind.s3Icon(),
+        item.ledgerCategory, item.ledgerBroadKind.s3Icon(),
         categoryGlyphOverrides[
-            (if (item.canonicalKind == "income") "income" else "expense") +
-                ":" + item.category.orEmpty() +
-                (item.subcategory?.takeIf(String::isNotBlank)?.let { ":" + it } ?: "")
+            (if (item.ledgerKind == "income") "income" else "expense") +
+                ":" + item.ledgerCategory.orEmpty() +
+                (item.ledgerSubcategory?.takeIf(String::isNotBlank)?.let { ":" + it } ?: "")
         ] ?: categoryGlyphOverrides[
-            (if (item.canonicalKind == "income") "income" else "expense") +
-                ":" + item.category.orEmpty()
+            (if (item.ledgerKind == "income") "income" else "expense") +
+                ":" + item.ledgerCategory.orEmpty()
         ],
     )
     val candidates = categoryCatalogPack?.let { pack ->
-        WebCategoryIconPolicy.candidates(item.canonicalKind, item.category, item.subcategory, pack, categoryCatalogGlyphOverrides)
+        WebCategoryIconPolicy.candidates(item.ledgerKind, item.ledgerCategory, item.ledgerSubcategory, pack, categoryCatalogGlyphOverrides)
     }.orEmpty()
     val ledgerIcon = rememberWebCategoryIcon(candidates, fallbackIcon)
 
@@ -1043,7 +1044,7 @@ private fun ActivityFlatLedgerRow(
     )
     // Web TransactionSplitDetails is an independent, read-only control inside
     // the transaction row. Opening the disclosure must not navigate to details.
-    if (item.canonicalKind == "split" && item.splitParts.size >= 2) {
+    if (item.ledgerKind == "split" && item.splitParts.size >= 2) {
         ActivityLedgerSplitDisclosure(
             item = item,
             amountsVisible = amountsVisible,
@@ -1278,7 +1279,7 @@ fun ActivityReadDetailScreen(
                             style = MaterialTheme.typography.headlineLarge,
                         )
                         Text(
-                            text = item.sharedPurchase?.let { "Σύνολο πληρωμής · ${it.modeLabel}" } ?: item.typeLabel,
+                            text = item.sharedPurchase?.let { "Σύνολο πληρωμής · ${it.modeLabel}" } ?: item.ledgerTypeLabel,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1313,7 +1314,7 @@ fun ActivityReadDetailScreen(
                     }
                 }
                 item { ActivityReadField("Κατηγορία", activityDetailCategoryLabel(item)) }
-                item.subcategory?.takeIf(String::isNotBlank)?.let { subcategory ->
+                item.ledgerSubcategory?.takeIf(String::isNotBlank)?.let { subcategory ->
                     item { ActivityReadField("Υποκατηγορία", subcategory) }
                 }
                 val counterpartyKind = if (item.sharedPurchase != null) {
@@ -1399,6 +1400,11 @@ fun ActivityReadDetailScreen(
                 item.legacyHistoryLabel()?.let { label ->
                     item { ActivityReadField("Προέλευση", label) }
                 }
+                if (item.hasReviewedClassification) {
+                    item { ActivityReadField("Αρχικός τύπος καταχώρισης", item.typeLabel) }
+                    item { ActivityReadField("Αρχικό ποσό καταχώρισης",
+                        amountVisibilityText(formatSignedEuro(item.amount), amountsVisible)) }
+                }
                 item.cardLabel?.takeIf(String::isNotBlank)?.let { cardLabel ->
                     item { ActivityReadField(if (item.isCanonicalCreditHistory) "Πιστωτικό ιστορικό" else "Συνδεδεμένη κάρτα", cardLabel) }
                 }
@@ -1471,7 +1477,7 @@ fun ActivityReadDetailScreen(
                             amountVisibilityText(formatActivityPartEuro(source.amount), amountsVisible))
                     }
                 }
-                if (item.canonicalKind == "split" && item.splitParts.isNotEmpty()) {
+                if (item.ledgerKind == "split" && item.splitParts.isNotEmpty()) {
                     item(key = "split-heading") {
                         Text(
                             "Ανάλυση σύνθετης κίνησης · ${item.splitParts.size} μέρη",
@@ -1488,6 +1494,10 @@ fun ActivityReadDetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
                             ) {
                                 Text(part.displayLabel, style = MaterialTheme.typography.bodyLarge)
+                                part.reviewedKindLabel?.let { label ->
+                                    Text(label, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 // An unlabeled part already uses the category path as its
                                 // primary title; don't duplicate it in the same row.
                                 if (part.displayLabel != part.categoryPath) {
@@ -1588,7 +1598,7 @@ fun ActivityReadDetailScreen(
                             Text("Μόνο το προσωπικό μέρος προσμετράται στα έξοδα.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else if (item.isInternalTransfer()) {
+                        } else if (item.ledgerKind == "transfer") {
                             Text(
                                 "Η εσωτερική μεταφορά δεν μετρά ως έσοδο ή έξοδο.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -2781,7 +2791,7 @@ private fun ActivityItem.s3Tone(): FinanceTone = when {
     // Use signed canonical flow, not the original import type. A confirmed
     // expense-as-refund must render positive, while neutral reviews stay neutral.
     financeIncomeContribution != null && financeExpenseContribution != null -> when {
-        canonicalKind == "transfer" -> FinanceTone.Neutral
+        ledgerKind == "transfer" -> FinanceTone.Neutral
         financeIncomeContribution > 0.0 || financeExpenseContribution < 0.0 -> FinanceTone.Income
         financeExpenseContribution > 0.0 -> FinanceTone.Expense
         else -> FinanceTone.Neutral
