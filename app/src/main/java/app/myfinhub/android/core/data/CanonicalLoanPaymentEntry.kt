@@ -45,6 +45,15 @@ fun CanonicalFinanceDocument.canonicalLoanInstallmentPaymentPlan(
     )
 }
 
+/** Web #702 rejects changed card_payment rows with loanId but no cardId.
+ * The non-card principal/interest/fee model is still pending (M4b). */
+internal const val UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE =
+    "Η καταχώριση πληρωμής αυτής της υποχρέωσης δεν υποστηρίζεται ακόμη. Το ιστορικό παραμένει διαθέσιμο."
+
+internal fun JsonObject.isUnsupportedGenericLoanSettlement(): Boolean =
+    string("kind") == "card_payment" && !string("loanId").isNullOrEmpty() &&
+        string("cardId").isNullOrEmpty()
+
 /**
  * Web ContextualQuickAdd loan payment semantics routed through the SAME strict
  * createCanonicalTransactionEntryMutation / AppendCanonicalEvent pipeline.
@@ -84,15 +93,16 @@ fun createCanonicalLoanPaymentMutation(
             loanId, requestedInstallments, date,
         ) ?: throw IllegalArgumentException("Δεν υπάρχουν διαθέσιμες δόσεις.")
         require(requestedInstallments == plan.count) { "Το διαθέσιμο πλήθος δόσεων άλλαξε." }
-        val liability = loan.string("accountingMode") == "liability-repayment"
+        require(loan.string("accountingMode") != "liability-repayment") {
+            UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE
+        }
         CanonicalTransactionEntryDraft(
-            kind = if (liability) "card_payment" else "expense",
+            kind = "expense",
             date = date, amount = amount,
             note = "Δόση: $name",
-            category = if (liability) null else loan.installmentExpenseCategory(),
-            subcategory = if (liability) null else loan.installmentExpenseSubcategory(),
-            accountId = if (liability) null else accountId,
-            fromAccountId = if (liability) accountId else null,
+            category = loan.installmentExpenseCategory(),
+            subcategory = loan.installmentExpenseSubcategory(),
+            accountId = accountId,
             loanId = loanId, installmentCount = plan.count,
         )
     }
@@ -118,6 +128,7 @@ internal fun CanonicalFinanceDocument.loanPaymentAppendSatisfied(event: JsonObje
 /** Revalidate a queued loan payment against the current dated balance and physical sources.
  * The original event, including its purpose and exact amount, remains immutable. */
 internal fun CanonicalFinanceDocument.validateLoanPaymentReplay(event: JsonObject, nowIso: String) {
+    require(!event.isUnsupportedGenericLoanSettlement()) { UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE }
     val loanId = requireNotNull(event.string("loanId"))
     val id = requireNotNull(event.string("id"))
     require(effectiveLegacyTransactions().none { it.id == id } &&
@@ -165,6 +176,7 @@ internal fun loanPaymentKindMatches(raw: JsonObject, loan: CanonicalLoanBalanceR
 
 /** Only known, independent loan histories with exact ledger facts are eligible. */
 internal fun loanPaymentCorrectionFields(raw: JsonObject): CanonicalEventCorrectionFields? = runCatching {
+    require(!raw.isUnsupportedGenericLoanSettlement()) { UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE }
     val kind = requireNotNull(raw.string("kind"))
     val fields = CanonicalEventCorrectionFields.fromJson(raw)
     val amount = centsToMoney(exactPositivePurchaseCents(fields.amount))

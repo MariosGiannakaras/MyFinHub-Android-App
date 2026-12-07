@@ -1,5 +1,6 @@
 package app.myfinhub.android.core.data
 
+import java.time.YearMonth
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -371,7 +372,7 @@ fun CanonicalFinanceDocument.availableMoney(asOf: String): Double {
 fun CanonicalFinanceDocument.monthlyFlow(month: String, asOf: String? = null): CanonicalMonthlyFlow {
     val start = "$month-01"
     // Web limits only the current requested month; other months stay complete.
-    val end = if (asOf != null && month == asOf.take(7)) asOf else "$month-31"
+    val end = if (asOf != null && month == asOf.take(7)) asOf else YearMonth.parse(month).atEndOfMonth().toString()
     var aggregate = FlowImpact()
     effectiveLegacyTransactions().filter { it.date in start..end }.forEach { tx ->
         aggregate += legacyFlowImpact(tx)

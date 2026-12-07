@@ -243,17 +243,17 @@ class ActivityExpenseCorrectionComposeTest {
         rule.onNodeWithText("Η συνδεδεμένη κίνηση άλλαξε. Άνοιξε ξανά την κίνηση.").assertExists()
     }
 
-    @Test fun linkedLoanLiabilityEditorUsesAmountAndCountWithoutSelectingCreditCard() {
+    @Test fun linkedLoanInstallmentEditorUsesAmountAndCountWithoutSelectingCreditCard() {
         val snapshot = Json.parseToJsonElement("""
-            {"id":"loan-payment","kind":"card_payment","date":"2026-10-20","note":"Δόση: Υποχρέωση",
-             "loanId":"liability","installmentCount":1,"amount":71.25,"fromAccountId":"bank",
-             "legs":[{"accountId":"bank","amount":-71.25},{"accountId":"credit-card","amount":71.25}],
-             "creditDelta":71.25,"source":"user","createdAt":"2026-10-20T08:00:00Z",
+            {"id":"loan-payment","kind":"expense","date":"2026-10-20","note":"Δόση: Laptop",
+             "loanId":"regular","installmentCount":1,"amount":71.25,"accountId":"bank","category":"Άλλο",
+             "legs":[{"accountId":"bank","amount":-71.25}],"source":"user","createdAt":"2026-10-20T08:00:00Z",
              "updatedAt":"2026-10-20T08:00:00Z"}
         """.trimIndent()).jsonObject
         val current = mutableStateOf(transferItem.copy(
-            id = "loan-payment", canonicalKind = "card_payment", note = "Δόση: Υποχρέωση",
-            amount = 71.25, fromAccountId = "bank", toAccountId = null, accountLabel = "Τράπεζα",
+            id = "loan-payment", canonicalKind = "expense", note = "Δόση: Laptop",
+            amount = -71.25, accountId = "bank", fromAccountId = null, toAccountId = null,
+            category = "Άλλο", accountLabel = "Τράπεζα",
             eventCorrectionSnapshot = snapshot, linkedLoanPayment = true,
         ))
         val writes = mutableListOf<CanonicalEventCorrection>()

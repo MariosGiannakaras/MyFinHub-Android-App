@@ -101,6 +101,31 @@ class WebActualSpendingAllocationParityTest {
         assertEquals(setOf("category","confirmed"), doc.canonicalSavingsBreakdown("2026-10").rows.map { it.id }.toSet())
     }
 
+    @Test fun fullCalendarMonthAndSignedDailyRangeDoNotCountImpossibleMonthEnd() {
+        val doc = document("""
+            {"seed":{"transactions":[
+              {"id":"purchase","date":"2026-02-20","type":"expense","amount":12,"category":"Food"},
+              {"id":"bad-legacy","date":"2026-02-30","type":"expense","amount":99,"category":"Food"}
+            ]},"state":{"events":[
+              {"id":"refund","date":"2026-02-28","kind":"refund","amount":5,"category":"Food"},
+              {"id":"bad-event","date":"2026-02-31","kind":"expense","amount":100,"category":"Food"},
+              {"id":"later","date":"2026-03-01","kind":"expense","amount":10,"category":"Food"}
+            ]}}
+        """.trimIndent())
+        val month = doc.monthlyFlow("2026-02")
+        assertEquals(7.0, month.expense, 0.001)
+        assertEquals(5.0, month.refunds, 0.001)
+        assertEquals(-7.0, month.net, 0.001)
+        assertEquals(month, doc.flowBetween("2026-02-01", "2026-02-28"))
+        assertEquals(mapOf("Food" to 7.0), doc.categoryBudgetSpending("2026-02"))
+        assertEquals(mapOf("Food" to 7.0), doc.categoryTotals("2026-02"))
+        val refundDay = doc.flowBetween("2026-02-28", "2026-02-28")
+        assertEquals(0.0, refundDay.expense, 0.001)
+        assertEquals(5.0, refundDay.net, 0.001)
+        assertEquals(-5.0, doc.categoryContributionsBetween("2026-02-28", "2026-02-28").single().amount, 0.001)
+        assertEquals(12.0, doc.canonicalReportExpenseCounterparties("2026-02").single().amount, 0.001)
+    }
+
     @Test fun grossMerchantRankingUsesExplicitIdentityAndDistinctPartCategories() {
         val doc = document("""
             {"state":{"counterparties":[{"id":"m1","displayName":"Market One"},{"id":"m2","displayName":"Market One"}],

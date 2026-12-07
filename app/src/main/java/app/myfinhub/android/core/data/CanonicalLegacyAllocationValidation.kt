@@ -62,6 +62,7 @@ internal fun CanonicalFinanceDocument.requireValidChangedLegacyAllocations(previ
     if (newEvents != oldEvents) {
         val existing = oldEvents.filterIsInstance<JsonObject>().toSet()
         newEvents.filterIsInstance<JsonObject>().filter { it !in existing }.forEach { event ->
+            require(!event.isUnsupportedGenericLoanSettlement()) { UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE }
             require(event.array("parts").filterIsInstance<JsonObject>().none { "recurringId" in it }) {
                 "Μη έγκυρη ιστορική σύνδεση παγίου."
             }

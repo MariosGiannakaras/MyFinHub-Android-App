@@ -1,5 +1,6 @@
 package app.myfinhub.android.feature.money
 
+import app.myfinhub.android.core.data.UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1025,7 +1026,7 @@ internal fun canonicalLoanRowKey(loan: LoanItem, index: Int): String = "${loan.i
 internal fun canonicalLoanPaymentIsUnambiguous(loan: LoanItem, rows: List<LoanItem>): Boolean =
     loan.id.isNotBlank() && rows.count { it.id == loan.id } == 1 &&
         loan.remaining.isFinite() && loan.remaining > 0.005 &&
-        (loan.isSelfLoan || loan.remainingInstallments > 0)
+        (loan.isSelfLoan || (!loan.liabilityRepayment && loan.remainingInstallments > 0))
 
 @Composable
 private fun CanonicalLoanFinanceRow(
@@ -1101,6 +1102,15 @@ private fun CanonicalLoanFinanceRow(
                     "Διπλό ιστορικό ID δανείου · η πληρωμή απαιτεί μοναδικό αναγνωριστικό.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!eligible && !duplicateIdentity && loan.liabilityRepayment && !loan.isSelfLoan &&
+                loan.remaining > 0.005 && loan.remainingInstallments > 0) {
+                Text(
+                    UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("loan_payment_unsupported_" + loan.id),
                 )
             }
             if (onEdit != null && !duplicateIdentity) {
