@@ -75,17 +75,25 @@ class FinanceRepository(
         }
     }
 
-    suspend fun save(session: AuthSession, document: CanonicalFinanceDocument) {
-        // No two write requests may reuse the same optimistic server revision.
-        // An overlapping save returns without sending, rather than blind replay.
+    /** Return this attempt's published outcome, never a Ready value from another operation.
+     * A stale expected baseline, overlapping write, or superseded generation returns null.
+     * A caller must keep its durable intent until an exact, acknowledged receipt arrives. */
+    suspend fun save(
+        session: AuthSession,
+        document: CanonicalFinanceDocument,
+        expectedBaseline: CanonicalFinanceEnvelope? = null,
+    ): FinanceSyncState? {
+        // Compare the reviewed baseline under the same gate that reserves the write.
+        // No overlapping write may reuse an optimistic revision.
         val started = synchronized(stateGate) {
             val ready = mutableState.value as? FinanceSyncState.Ready
-            if (ready == null || activeWriteEpoch != null) null else {
+            if (ready == null || activeWriteEpoch != null ||
+                (expectedBaseline != null && ready.envelope != expectedBaseline)) null else {
                 stateEpoch += 1
                 activeWriteEpoch = stateEpoch
                 stateEpoch to ready.envelope
             }
-        } ?: return
+        } ?: return null
         val (epoch, baseline) = started
         try {
             val nextState: FinanceSyncState =
@@ -116,7 +124,8 @@ class FinanceRepository(
                                 revision = result.value.revision,
                                 lastSavedAt = result.value.lastSavedAt,
                             )
-                            if (CanonicalDataIntegrity.validateEnvelope(envelope) == null) {
+                            if (CanonicalDataIntegrity.validateEnvelope(envelope) == null &&
+                                pendingBatchReceiptMatches(baseline, document, envelope)) {
                                 FinanceSyncState.Ready(envelope)
                             } else {
                                 FinanceSyncState.Error(
@@ -137,11 +146,12 @@ class FinanceRepository(
                         }
                     }
                 }
-            synchronized(stateGate) {
+            return synchronized(stateGate) {
                 // Ignore an old account's or old generation's response after clear/reload.
                 if (stateEpoch == epoch && activeWriteEpoch == epoch) {
                     mutableState.value = nextState
-                }
+                    nextState
+                } else null
             }
         } finally {
             synchronized(stateGate) {

@@ -6,11 +6,13 @@ import app.myfinhub.android.core.network.ApiFailureKind
 import app.myfinhub.android.core.network.ApiResult
 import app.myfinhub.android.core.network.MyFinHubApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,9 +69,11 @@ class FinanceRepositoryTest {
         val repository = repository(api)
         repository.load(session)
 
-        repository.save(session, document)
+        val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+        val receipt = repository.save(session, document, expectedBaseline = baseline)
 
         val state = repository.state.value as FinanceSyncState.Ready
+        assertEquals(state, receipt)
         assertEquals("8", state.envelope.revision)
         repository.clear()
         assertTrue(repository.state.value is FinanceSyncState.Empty)
@@ -237,11 +241,11 @@ class FinanceRepositoryTest {
         )
         val repository = repository(api)
         repository.load(session)
-        val pending = launch { repository.save(session, document) }
+        val pending = async { repository.save(session, document) }
         entered.await()
         repository.clear()
         release.complete(Unit)
-        pending.join()
+        assertNull(pending.await())
         assertTrue(repository.state.value is FinanceSyncState.Empty)
         assertEquals(1, api.saveCalls)
     }
@@ -288,11 +292,12 @@ class FinanceRepositoryTest {
         )
         val repository = repository(api)
         repository.load(session)
-        val first = launch { repository.save(session, document) }
+        val first = async { repository.save(session, document) }
         entered.await()
-        repository.save(session, document)
+        assertNull(repository.save(session, document))
         release.complete(Unit)
-        first.join()
+        val result = first.await()
+        assertEquals(repository.state.value, result)
         assertEquals(1, api.saveCalls)
         assertEquals("8", (repository.state.value as FinanceSyncState.Ready).envelope.revision)
     }
@@ -351,6 +356,77 @@ class FinanceRepositoryTest {
         repository.save(session, document)
         assertEquals(1, api.saveCalls)
         assertEquals("8", (repository.state.value as FinanceSyncState.Ready).envelope.revision)
+    }
+
+    @Test
+    fun staleReviewedRevisionCannotSendAgainstANewerSameDocument() = runBlocking {
+        var revision = "7"
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(document, revision, "saved")) },
+            save = { ApiResult.Success(CanonicalWriteReceipt("9", "saved-again")) },
+        )
+        val repository = repository(api)
+        repository.load(session)
+        val reviewed = (repository.state.value as FinanceSyncState.Ready).envelope
+        revision = "8"
+        repository.load(session)
+        val fresh = (repository.state.value as FinanceSyncState.Ready).envelope
+        assertNull(repository.save(session, document, expectedBaseline = reviewed))
+        assertEquals(0, api.saveCalls)
+        assertEquals(FinanceSyncState.Ready(fresh), repository.state.value)
+        val accepted = repository.save(session, document, expectedBaseline = fresh) as FinanceSyncState.Ready
+        assertEquals("9", accepted.envelope.revision)
+        assertEquals(1, api.saveCalls)
+    }
+
+    @Test
+    fun malformedOrNonSuccessorReceiptCannotAcknowledgeMoneyWrite() = runBlocking {
+        var revision = "7"
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(document, "7", "saved")) },
+            save = { ApiResult.Success(CanonicalWriteReceipt(revision, "receipt")) },
+        )
+        val repository = repository(api)
+        for (invalid in listOf("7", "6", "9", "08", "malformed")) {
+            revision = invalid
+            repository.load(session)
+            val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+            val result = repository.save(session, document, expectedBaseline = baseline) as FinanceSyncState.Error
+            assertEquals(ApiFailureKind.MALFORMED_RESPONSE, result.failure.kind)
+            assertEquals(baseline, result.recoverableEnvelope)
+            assertEquals(result, repository.state.value)
+        }
+        assertEquals(5, api.saveCalls)
+    }
+
+    @Test
+    fun exactReceiptLookingNewReadCannotBeMistakenForSupersededSaveResult() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var revision = "7"
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(document, revision, "saved")) },
+            save = {
+                entered.complete(Unit)
+                release.await()
+                ApiResult.Success(CanonicalWriteReceipt("8", "saved"))
+            },
+        )
+        val repository = repository(api)
+        repository.load(session)
+        val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+        val first = async { repository.save(session, document, expectedBaseline = baseline) }
+        entered.await()
+        revision = "8"
+        repository.load(session)
+        val fresh = (repository.state.value as FinanceSyncState.Ready).envelope
+        // The global state has exactly the shape of the expected receipt;
+        // nevertheless it belongs to a newer read, not the suspended write.
+        assertTrue(pendingBatchReceiptMatches(baseline, document, fresh))
+        release.complete(Unit)
+        assertNull(first.await())
+        assertEquals(FinanceSyncState.Ready(fresh), repository.state.value)
+        assertEquals(1, api.saveCalls)
     }
 
     private fun repository(api: FakeFinanceApi) = FinanceRepository(

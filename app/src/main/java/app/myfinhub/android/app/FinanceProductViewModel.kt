@@ -12,6 +12,7 @@ import app.myfinhub.android.core.data.applyValidatedPendingMutations
 import app.myfinhub.android.core.data.nextPendingReplayBatch
 import app.myfinhub.android.core.data.pendingBatchReceiptMatches
 import app.myfinhub.android.core.data.AppendCanonicalEvent
+import app.myfinhub.android.core.data.CanonicalDataIntegrity
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalFinanceMutation
 import app.myfinhub.android.core.data.CreateCanonicalCard
@@ -1998,9 +1999,9 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             saving = true,
             offline = false,
         )
-        repository.save(session, candidateDocument)
+        val saved = repository.save(session, candidateDocument, expectedBaseline = baseline)
         if (!matchesSensitiveUiSession(currentSession, session)) return false
-        when (val saved = repository.state.value) {
+        when (saved) {
             is FinanceSyncState.Ready -> {
                 // A Ready state left by a non-started/superseded save is not a receipt.
                 if (!pendingBatchReceiptMatches(baseline, candidateDocument, saved.envelope)) {
@@ -2026,6 +2027,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             }
             is FinanceSyncState.Conflict -> {
                 persistLocalSnapshot()
+                if (!matchesSensitiveUiSession(currentSession, session)) return false
                 renderLocalState(
                     previous = previousProjection,
                     offline = false,
@@ -2037,8 +2039,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             }
             is FinanceSyncState.Error -> {
                 persistLocalSnapshot()
+                if (!matchesSensitiveUiSession(currentSession, session)) return false
                 if (saved.failure.kind.isAuthRejection()) {
                     mutableNotices.emit(saved.failure.toUserNotice("Συγχρονισμός εκκρεμών αλλαγών"))
+                    if (!matchesSensitiveUiSession(currentSession, session)) return false
                     repository.clear()
                     mutableState.value = FinanceProductState.AuthRejected
                 } else {
@@ -2055,9 +2059,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             }
             else -> {
                 persistLocalSnapshot()
+                if (!matchesSensitiveUiSession(currentSession, session)) return false
                 renderLocalState(
                     previous = previousProjection,
-                    offline = false,
+                    offline = !hasOnlineSession(),
                     issue = FinanceSyncIssue(
                         FinanceSyncIssueKind.SAVE_FAILED,
                         "Οι εκκρεμείς αλλαγές διατηρήθηκαν στη συσκευή και χρειάζονται ρητή επανάληψη.",
@@ -2112,14 +2117,17 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                     }
                 }
             } finally {
-                mutationLaunchInFlight = false
-                if (mutation is EditCanonicalActivity &&
-                    (mutation.expenseCorrection != null || mutation.expectedLinkedFee != null || mutation.eventCorrection != null)) {
-                    expenseCorrectionCompletion++
-                    val current = mutableState.value as? FinanceProductState.Ready
-                    if (current != null) mutableState.value = current.copy(
-                        expenseCorrectionCompletion = expenseCorrectionCompletion,
-                    )
+                // A cancelled older bearer must not clear the new attachment's write guard.
+                if (matchesSensitiveUiSession(currentSession, session)) {
+                    mutationLaunchInFlight = false
+                    if (mutation is EditCanonicalActivity &&
+                        (mutation.expenseCorrection != null || mutation.expectedLinkedFee != null || mutation.eventCorrection != null)) {
+                        expenseCorrectionCompletion++
+                        val current = mutableState.value as? FinanceProductState.Ready
+                        if (current != null) mutableState.value = current.copy(
+                            expenseCorrectionCompletion = expenseCorrectionCompletion,
+                        )
+                    }
                 }
             }
         }
@@ -2135,9 +2143,31 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         mutation: CanonicalFinanceMutation,
         previousProjection: CanonicalProductProjection,
     ) {
+        if (!matchesSensitiveUiSession(currentSession, session)) return
         val serverDocument = lastServerDocument ?: previousProjection.document
+        val baseline = (repository.state.value as? FinanceSyncState.Ready)?.envelope
+        if (baseline == null || baseline.document != serverDocument) {
+            // Do not author or send against a different, unreviewed server revision.
+            serverReadBlocked = true
+            reloadWhenOnline = true
+            if (lastServerDocument == null) {
+                failLoad("Η κατάσταση του server άλλαξε. Απαιτείται νέα φόρτωση πριν από καταχώριση.")
+            } else {
+                renderLocalState(previousProjection, offline = true, issue = FinanceSyncIssue(
+                    FinanceSyncIssueKind.REVISION_CONFLICT,
+                    "Η κατάσταση του server άλλαξε. Απαιτείται νέα φόρτωση πριν από καταχώριση.",
+                ))
+            }
+            return
+        }
         lastServerDocument = serverDocument
-        val candidateDocument = runCatching { mutation.apply(serverDocument) }.getOrElse { error ->
+        val candidateDocument = runCatching {
+            mutation.apply(serverDocument).also {
+                require(CanonicalDataIntegrity.validateDocument(it) == null) {
+                    "Μη έγκυρη οικονομική αλλαγή."
+                }
+            }
+        }.getOrElse { error ->
             mutableNotices.emit(
                 unexpectedUserNotice(
                     operation = "Προετοιμασία online αλλαγής",
@@ -2148,19 +2178,9 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             return
         }
 
-        val inFlightIntent = PendingCanonicalMutationIntent.fromMutation(
-            mutation = mutation,
-            intentId = "mutation-online-${UUID.randomUUID()}",
-            syncState = PendingMutationSyncState.NEEDS_REVIEW,
-        )
-        pendingMutations = pendingMutations + inFlightIntent
-        persistLocalSnapshot()
-
         val optimisticProjection = runCatching {
             projectCanonicalProduct(candidateDocument, LocalDate.now(), previousProjection)
         }.getOrElse { error ->
-            pendingMutations = pendingMutations.filterNot { it.intentId == inFlightIntent.intentId }
-            persistLocalSnapshot()
             mutableNotices.emit(
                 unexpectedUserNotice(
                     operation = "Προεπισκόπηση online αλλαγής",
@@ -2170,21 +2190,47 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             )
             return
         }
+        // A failed preparation/preview has not been sent and must not manufacture an ambiguous intent.
+        if (!matchesSensitiveUiSession(currentSession, session)) return
+        val inFlightIntent = PendingCanonicalMutationIntent.fromMutation(
+            mutation = mutation,
+            intentId = "mutation-online-${UUID.randomUUID()}",
+            syncState = PendingMutationSyncState.NEEDS_REVIEW,
+        )
+        pendingMutations = pendingMutations + inFlightIntent
+        persistLocalSnapshot()
+
+        if (!matchesSensitiveUiSession(currentSession, session)) return
+        if (!canUseServer()) {
+            reloadWhenOnline = true
+            renderLocalState(previousProjection, offline = true)
+            return
+        }
         mutableState.value = readyForProjection(
             projection = optimisticProjection,
             saving = true,
             offline = false,
         )
 
-        repository.save(session, candidateDocument)
-        when (val saved = repository.state.value) {
+        val saved = repository.save(session, candidateDocument, expectedBaseline = baseline)
+        if (!matchesSensitiveUiSession(currentSession, session)) return
+        when (saved) {
             is FinanceSyncState.Ready -> {
+                // Only this attempt's exact candidate and next revision may acknowledge the intent.
+                if (!pendingBatchReceiptMatches(baseline, candidateDocument, saved.envelope)) {
+                    renderLocalState(previousProjection, offline = !hasOnlineSession(), issue = FinanceSyncIssue(
+                        FinanceSyncIssueKind.SAVE_FAILED,
+                        "Δεν επιβεβαιώθηκε η αποθήκευση. Η αλλαγή διατηρήθηκε για έλεγχο.",
+                    ))
+                    return
+                }
                 pendingMutations = pendingMutations.filterNot { it.intentId == inFlightIntent.intentId }
                 lastServerDocument = saved.envelope.document
                 recordSuccessfulSync(saved.envelope.lastSavedAt)
                 val disconnectedDuringWrite = !hasOnlineSession()
                 if (disconnectedDuringWrite) reloadWhenOnline = true
                 persistLocalSnapshot()
+                if (!matchesSensitiveUiSession(currentSession, session)) return
 
                 var committedProjection = projectCanonicalProduct(
                     saved.envelope.document,
@@ -2201,14 +2247,17 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                         ),
                     )
                 }
+                val offlineAfterPersistence = disconnectedDuringWrite || !hasOnlineSession()
+                if (offlineAfterPersistence) reloadWhenOnline = true
                 mutableState.value = readyForProjection(
                     projection = committedProjection,
                     saving = false,
-                    offline = disconnectedDuringWrite,
+                    offline = offlineAfterPersistence,
                 )
             }
             is FinanceSyncState.Conflict -> {
                 persistLocalSnapshot()
+                if (!matchesSensitiveUiSession(currentSession, session)) return
                 renderLocalState(
                     previous = previousProjection,
                     offline = false,
@@ -2220,8 +2269,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             }
             is FinanceSyncState.Error -> {
                 persistLocalSnapshot()
+                if (!matchesSensitiveUiSession(currentSession, session)) return
                 if (saved.failure.kind.isAuthRejection()) {
                     mutableNotices.emit(saved.failure.toUserNotice("Αποθήκευση αλλαγής"))
+                    if (!matchesSensitiveUiSession(currentSession, session)) return
                     repository.clear()
                     mutableState.value = FinanceProductState.AuthRejected
                 } else {
@@ -2243,9 +2294,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             }
             else -> {
                 persistLocalSnapshot()
+                if (!matchesSensitiveUiSession(currentSession, session)) return
                 renderLocalState(
                     previous = previousProjection,
-                    offline = false,
+                    offline = !hasOnlineSession(),
                     issue = FinanceSyncIssue(
                         FinanceSyncIssueKind.SAVE_FAILED,
                         "Η αλλαγή διατηρήθηκε με ασφάλεια και χρειάζεται συμφωνία με τον server.",
