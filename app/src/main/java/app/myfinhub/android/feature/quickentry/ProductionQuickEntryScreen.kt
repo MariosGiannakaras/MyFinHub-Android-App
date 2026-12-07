@@ -441,6 +441,12 @@ fun ProductionQuickEntryScreen(
                         onSelected = { onAction(QuickEntryAction.ReimbursementAccountChanged(it)) },
                         searchable = true,
                     )
+                    MyFinHubOutlinedField(
+                        enabled = editorEnabled, value = state.person,
+                        onValueChange = { onAction(QuickEntryAction.PersonChanged(it)) },
+                        label = "Πρόσωπο (προαιρετικό)",
+                        modifier = Modifier.testTag("quick_entry_immediate_person"),
+                    )
                 } else {
                     MyFinHubOutlinedField(
                         enabled = editorEnabled, value = state.person,

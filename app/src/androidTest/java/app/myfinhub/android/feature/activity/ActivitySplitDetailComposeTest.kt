@@ -62,12 +62,38 @@ class ActivitySplitDetailComposeTest {
         rule.onNodeWithText("Διαγραφή κίνησης;").assertExists()
         rule.runOnIdle { row = row.copy(sharedPurchaseReadOnly = true) }
         rule.onNodeWithText("Διαγραφή κίνησης;").assertDoesNotExist()
-        val message = "Η ομαδοποιημένη πληρωμή είναι μόνο για προβολή σε αυτή την έκδοση. Χρειάζεται ενιαία επεξεργασία της ομάδας."
+        val message = "Η σύνδεση ομαδοποιημένης πληρωμής χρειάζεται έλεγχο. Η κίνηση είναι μόνο για προβολή."
         rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText(message))
         rule.onNodeWithText(message).assertIsDisplayed()
         rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
         rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
         rule.runOnIdle { org.junit.Assert.assertEquals(0, deletes) }
+    }
+
+    @Test fun groupedPaymentDisclosesGrossPersonalLegsAndRemainsReadOnly() {
+        val row = ActivityItem(
+            "root", "1 Δεκ", ActivityKind.TRANSFER, "Lunch", "Lunch",
+            -5.0, "Μετρητά → Μισθοδοσία", "Τρόφιμα", rawDate = "2026-12-01",
+            canonicalKind = "transfer", canonicalSourceOrdinal = 0,
+            financeIncomeContribution = 0.0, financeExpenseContribution = 2.5,
+            sharedPurchaseReadOnly = true,
+            sharedPurchase = ActivitySharedPurchase("root","own",true,500L,250L,250L,
+                "Alex","Lunch","Lunch",null,listOf(
+                    ActivitySharedPurchaseLeg("root","Πληρωμή για τρίτο","cash","Μετρητά",-250L),
+                    ActivitySharedPurchaseLeg("root","Άμεση επιστροφή","bank","Μισθοδοσία",250L),
+                    ActivitySharedPurchaseLeg("own","Προσωπικό έξοδο","cash","Μετρητά",-250L),
+                ),emptyList(),0L),
+        )
+        rule.setContent { MyFinHubTheme {
+            ActivityReadDetailScreen(row,emptyList(),mutationBlocked = false,
+                onBack = {},onEdit = {},onDelete = {},onDeleted = {})
+        } }
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Συνολικό ποσό"))
+        rule.onNodeWithText("Συνολικό ποσό").assertIsDisplayed()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Άμεση επιστροφή · Μισθοδοσία"))
+        rule.onNodeWithText("Άμεση επιστροφή · Μισθοδοσία").assertIsDisplayed()
+        rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
+        rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
     }
 
     @Test fun invalidSplitConstituentNeverDisplaysFakeEurosAndMasksUnderPrivacy() {

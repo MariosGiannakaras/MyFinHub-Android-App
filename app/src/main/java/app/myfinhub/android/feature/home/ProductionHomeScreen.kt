@@ -347,13 +347,26 @@ private fun HomeRecentSection(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            item.personalShare?.let { share ->
+                                Text(
+                                    "Προσωπικό: " + if (amountsVisible) formatHomeEuro(share) else "•••• €",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("home_shared_personal_${item.id}"),
+                                )
+                            }
                         }
                     }
                     val recentAmount: @Composable () -> Unit = {
-                        MyFinHubAmountText(
-                            text = if (amountsVisible) formatHomeEuro(item.amount) else "•••• €",
-                            tone = amountTone,
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (item.personalShare != null) Text("Σύνολο πληρωμής",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            MyFinHubAmountText(
+                                text = if (amountsVisible) formatHomeEuro(item.amount) else "•••• €",
+                                tone = amountTone,
+                            )
+                        }
                     }
                     Surface(
                         onClick = { onOpen(item.id) },

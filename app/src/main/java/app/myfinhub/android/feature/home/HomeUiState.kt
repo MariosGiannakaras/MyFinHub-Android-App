@@ -62,6 +62,7 @@ data class HomeRecentItem(
     val dateLabel: String,
     val amount: Double,
     val tone: HomeRecentTone,
+    val personalShare: Double? = null,
 )
 
 enum class HomeRecentTone {

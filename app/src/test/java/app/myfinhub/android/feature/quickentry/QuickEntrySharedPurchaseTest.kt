@@ -25,6 +25,7 @@ class QuickEntrySharedPurchaseTest {
         assertEquals(499L,ready.personalShareCents)
         assertEquals(SharedPurchaseMode.IMMEDIATE,ready.sharedPurchaseDraft().mode)
         assertEquals(ready.accountId,ready.sharedPurchaseDraft().reimbursementAccountId)
+        assertEquals("Alex",reduceQuickEntry(ready,QuickEntryAction.PersonChanged(" Alex ")).sharedPurchaseDraft().person)
         assertFalse(amount(ready,"25.02").canSubmitDraft())
         assertFalse(amount(ready,"20.021").canSubmitDraft())
         assertFalse(ready.copy(accounts = ready.accounts + ready.accounts.first { it.id == ready.accountId }).canSubmitDraft())

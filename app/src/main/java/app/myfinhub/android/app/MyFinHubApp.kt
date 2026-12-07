@@ -557,7 +557,7 @@ internal fun MyFinHubAppContent(
                         )
                 }
                 entry<AppRoute.ActivityDetail> { route ->
-                    val item = activityState.uniqueItem(route.eventId)
+                    val item = activityState.readItem(route.eventId)
                     ActivityReadDetailScreen(
                         item = item,
                         accountOptions = activityState.accountOptions,

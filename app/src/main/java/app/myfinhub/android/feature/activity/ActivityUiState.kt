@@ -90,6 +90,9 @@ data class ActivityItem(
     val scheduledCorrectionSnapshot: JsonObject? = null,
     val linkedPlanPayment: Boolean = false,
     val sharedPurchaseReadOnly: Boolean = false,
+    val sharedPurchase: ActivitySharedPurchase? = null,
+    val sharedAdvanceRootId: String? = null,
+    val sharedPartyName: String? = null,
 )
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
@@ -117,6 +120,11 @@ internal fun ActivityItem.webLedgerDisplayTitle(): String {
 
 /** Mobile-only title enhancement: never redefine Web's persisted-note contract. */
 internal fun ActivityItem.nativeLedgerDisplayTitle(): String {
+    sharedPurchase?.let { group ->
+        return webNoteParts().title.takeUnless { note.isBlank() } ?: group.counterpartyLabel
+            ?: category?.takeIf(String::isNotBlank)?.let { webLedgerCategoryLabel() }
+            ?: group.modeLabel
+    }
     val originalTitle = webLedgerDisplayTitle()
     if (!isLegacyTransaction && canonicalSourceOrdinal < 0) return originalTitle
     return if ((originalTitle == "Χωρίς περιγραφή" || originalTitle == typeLabel) &&
@@ -220,7 +228,9 @@ internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
     val parts = splitParts.joinToString(" ") { part ->
         part.label + " " + part.category + " " + part.subcategory.orEmpty()
     }
-    val webIndex = listOf(note, webCategory, subcategory.orEmpty(), canonicalKind, parts).joinToString(" ")
+    val webIndex = listOf(note, webCategory, subcategory.orEmpty(), canonicalKind, parts,
+        sharedPurchase?.searchText().orEmpty(), sharedAdvanceRootId.orEmpty(), sharedPartyName.orEmpty(),
+        if (sharedPurchase != null) counterpartyId.orEmpty() else "").joinToString(" ")
     val sourceMatch = webIndex.lowercase(greekLedgerSearchLocale)
         .contains(needle.lowercase(greekLedgerSearchLocale))
     // Synthetic screenshot fixtures intentionally retain their preview search.
@@ -349,6 +359,12 @@ data class ActivityUiState(
     fun uniqueItem(id: String?): ActivityItem? = id?.takeIf(::isUniqueMutationTarget)
         ?.let { exact -> items.firstOrNull { it.id == exact } }
 
+    /** A pre-existing read route to a now-collapsed own member resolves to its
+     * verified root. Never use this alias resolution for any mutation. */
+    fun readItem(id: String?): ActivityItem? = id?.takeIf { it.isNotBlank() && it == it.trim() }?.let { selected ->
+        items.singleOrNull { it.id == selected || selected in it.sharedPurchase?.memberIds.orEmpty() }
+    }
+
     /** Every native edit/delete/counterparty callback must recheck the current source.
      * Compose buttons can outlive a changing pending-sync/duplicate/deleted row.
      */
@@ -404,12 +420,13 @@ data class ActivityUiState(
                 add("${option.name} › $subcategory")
             }
         }
-        sourceRowsForFilterChoices.forEach { item -> add(item.webLedgerCategoryLabel()) }
+        sourceRowsForFilterChoices.forEach { item -> addAll(item.ledgerCategoryPaths()) }
     }.distinct().sortedWith(greekLabelOrder)
 
     val typeOptions: List<ActivityTypeOption> = buildList {
         sourceRowsForFilterChoices.forEach { item ->
             add(ActivityTypeOption(item.canonicalKind, item.typeLabel))
+            if ((item.sharedPurchase?.personalCents ?: 0L) > 0L) add(ActivityTypeOption("expense", activityTypeLabel("expense")))
         }
         typeFilterId?.takeIf(String::isNotBlank)?.let { selected ->
             if (selected !in setOf("card_purchase", "card_payment") &&
@@ -450,9 +467,10 @@ data class ActivityUiState(
         val effectiveDateFrom = if (isAnalyticsScope) dateFrom else ledgerDateFrom
         val effectiveDateTo = if (isAnalyticsScope) dateTo else ledgerDateTo
         val matching = scopeSourceItems.filter { item ->
-            val matchesFilter = typeFilterId?.let { item.canonicalKind == it } ?: when (filter) {
+            val personalExpense = (item.sharedPurchase?.personalCents ?: 0L) > 0L
+            val matchesFilter = typeFilterId?.let { item.canonicalKind == it || (it == "expense" && personalExpense) } ?: when (filter) {
                 ActivityFilter.ALL -> true
-                ActivityFilter.EXPENSE -> item.kind == ActivityKind.EXPENSE
+                ActivityFilter.EXPENSE -> if (item.sharedPurchase != null) personalExpense else item.kind == ActivityKind.EXPENSE
                 ActivityFilter.INCOME -> item.kind == ActivityKind.INCOME
                 ActivityFilter.TRANSFER -> item.kind == ActivityKind.TRANSFER
             }
@@ -481,7 +499,7 @@ data class ActivityUiState(
             val matchesQuery = item.matchesWebLedgerSearch(needle)
             val matchesCategory = when {
                 !isAnalyticsScope -> ledgerCategoryFilter == null ||
-                    item.webLedgerCategoryLabel() == ledgerCategoryFilter
+                    ledgerCategoryFilter in item.ledgerCategoryPaths()
                 // Normalized analytics category IDs always use *signed* financial
                 // contributions, never the presentation path from the ledger.
                 selectedAnalyticsCategories.isEmpty() -> false
@@ -610,7 +628,7 @@ data class ActivityUiState(
                 } else {
                     val contribution = contributions.selectedExpenseContribution(exact)
                     if (kotlin.math.abs(contribution) <= 0.005) item else item.copy(
-                        amount = -contribution,
+                        amount = if (item.sharedPurchase != null) item.amount else -contribution,
                         financeIncomeContribution = 0.0,
                         financeExpenseContribution = contribution,
                     )
@@ -819,6 +837,17 @@ fun ActivityItem.supportsCategoryEdit(): Boolean = canonicalKind in setOf(
 /** Exact Web TransactionsPage categoryLabel/categoryPath for main-ledger filters. */
 /** A transfer route exists only for actual transfers, not withdrawals or corrections. */
 internal fun ActivityItem.isInternalTransfer(): Boolean = canonicalKind == "transfer"
+
+internal fun ActivityItem.ledgerCategoryPaths(): Set<String> = buildSet {
+    add(webLedgerCategoryLabel())
+    if (canonicalKind == "split") splitParts.forEach { part ->
+        if (part.category.isNotBlank()) {
+            add(part.category)
+            part.subcategory?.takeIf(String::isNotBlank)?.let { add("${part.category} › $it") }
+        }
+    }
+    if (sharedPurchase != null) category?.takeIf(String::isNotBlank)?.let(::add)
+}
 
 internal fun ActivityItem.webLedgerCategoryLabel(): String {
     if (canonicalKind == "split") return "Επιμέρους κατηγορίες"

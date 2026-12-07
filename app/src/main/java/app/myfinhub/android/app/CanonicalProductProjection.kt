@@ -60,6 +60,7 @@ import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.feature.activity.greekActivityLabelOrder
 import app.myfinhub.android.feature.activity.activityTypeLabel
 import app.myfinhub.android.feature.activity.cleanLegacyActivityNote
+import app.myfinhub.android.feature.activity.nativeLedgerDisplayTitle
 import app.myfinhub.android.feature.home.HomeAccount
 import app.myfinhub.android.feature.home.HomeAccountGroup
 import app.myfinhub.android.feature.home.HomeAttentionItem
@@ -179,9 +180,16 @@ internal fun projectCanonicalActivityMonthOverview(
     val previous = selectedMonth.minusMonths(1).toString()
     val flow = document.canonicalOperationalMonthlyFlow(selected)
     val prior = document.canonicalOperationalMonthlyFlow(previous)
+    val eventIds = events.groupingBy { it.id }.eachCount()
+    val collapsedOwnIds = document.validSharedPurchaseSnapshots().mapNotNull { group ->
+        group.own?.string("id")?.takeIf { ownId ->
+            eventIds[group.rootId] == 1 && eventIds[ownId] == 1 &&
+                group.repayments.all { eventIds[it.string("id")] == 1 }
+        }
+    }.toSet()
     fun sourceCount(month: String): Int =
         legacy.count { it.date.startsWith("$month-") } +
-            events.count { it.date.startsWith("$month-") }
+            events.count { it.id !in collapsedOwnIds && it.date.startsWith("$month-") }
     return ActivityMonthlyOverview(
         month = selected, income = flow.income, expense = flow.expense, net = flow.net,
         transactionCount = sourceCount(selected),
@@ -260,7 +268,7 @@ val linkedIds = document.state.array("events").filterIsInstance<JsonObject>()
     .flatMap { row -> row.string("feeForEventId")?.let { listOfNotNull(it, row.string("id")) }.orEmpty() }
     .toSet()
 val linkedGroups = linkedIds.associateWith { id -> runCatching { document.linkedFeeGroup(id) } }
-val activityItems = buildActivityItems(
+val physicalActivityItems = buildActivityItems(
     legacy, events, accountNames, activityCardLabels, legacyOverrideIds,
 ).map { item ->
     val sourceKind = if (item.isLegacyTransaction) "legacy" else "event"
@@ -290,6 +298,7 @@ val activityItems = buildActivityItems(
     )
 }
 
+    val activityItems = projectSharedPurchaseActivity(document, physicalActivityItems, accountNames)
     val oldHome = previous?.homeState
     val homeRoles = primaryHomeRoles(accounts)
     val rolesById = homeRoles.entries.associate { (role, id) -> id to role }
@@ -336,13 +345,16 @@ val activityItems = buildActivityItems(
     val homeRecentItems = activityItems.take(6).map { item ->
         HomeRecentItem(
             id = item.id,
-            title = item.title,
+            title = if (item.sharedPurchase != null) item.nativeLedgerDisplayTitle() else item.title,
             subtitle = item.accountLabel,
+            personalShare = item.sharedPurchase?.personalCents?.div(100.0),
             dateLabel = item.dateLabel,
             amount = item.amount,
-            tone = when (item.kind) {
-                ActivityKind.INCOME -> HomeRecentTone.INCOME
-                ActivityKind.TRANSFER -> HomeRecentTone.TRANSFER
+            tone = when {
+                item.sharedPurchase != null -> if (item.sharedPurchase.personalCents > 0) HomeRecentTone.EXPENSE
+                    else HomeRecentTone.TRANSFER
+                item.kind == ActivityKind.INCOME -> HomeRecentTone.INCOME
+                item.kind == ActivityKind.TRANSFER -> HomeRecentTone.TRANSFER
                 else -> HomeRecentTone.EXPENSE
             },
         )
@@ -435,8 +447,8 @@ val activityItems = buildActivityItems(
         accountFilterId = oldActivity?.accountFilterId?.takeIf { selectedId ->
             activityAccountOptions.any { it.id == selectedId }
         },
-        selectedId = oldActivity?.selectedId?.takeIf { id ->
-            activityItems.count { it.id == id } == 1
+        selectedId = oldActivity?.selectedId?.let { id ->
+            activityItems.singleOrNull { it.id == id || id in it.sharedPurchase?.memberIds.orEmpty() }?.id
         },
         items = activityItems,
         monthOverview = monthOverview,

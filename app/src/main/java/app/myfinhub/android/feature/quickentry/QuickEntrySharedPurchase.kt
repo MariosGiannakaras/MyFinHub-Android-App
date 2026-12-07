@@ -65,7 +65,7 @@ internal fun QuickEntryUiState.sharedPurchaseDraft(): SharedPurchaseDraft {
         thirdPartyAmount = requireNotNull(thirdPartyAmountText.toCurrencyCentsOrNull()) / 100.0,
         paymentAccountId = accountId,
         reimbursementAccountId = reimbursementAccountId.takeIf { immediate },
-        person = person.trim().takeIf { !immediate },
+        person = person.trim().takeIf(String::isNotBlank),
         category = category.takeIf { own > 0 }.orEmpty(),
         subcategory = subcategory.takeIf { own > 0 && it.isNotBlank() },
         note = note,

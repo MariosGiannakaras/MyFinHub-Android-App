@@ -190,6 +190,7 @@ internal fun formatActivityFlowEuro(item: ActivityItem): String {
     val money = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("el-GR"))
         .format(kotlin.math.abs(item.amount))
     return when {
+        item.sharedPurchase != null -> "−$money"
         item.canonicalKind == "transfer" || item.canonicalKind == "card_payment" -> "↔ $money"
         // Lending changes cash and receivables, not operating income/expense.
         // Show the cash direction without reclassifying financial flow.
@@ -658,6 +659,7 @@ internal fun activityLedgerRowMeta(
 ): String {
     val realWebRow = item.isLegacyTransaction || item.canonicalSourceOrdinal >= 0
     val source = when {
+        item.sharedPurchase != null -> "Σύνολο πληρωμής · ${item.accountLabel}"
         item.isInternalTransfer() -> if (realWebRow)
             "${item.typeLabel} · ${item.accountLabel}" else "Εσωτερική μεταφορά"
         item.canonicalKind == "lending" || item.canonicalKind == "repayment" ->
@@ -975,6 +977,12 @@ private fun ActivityFlatLedgerRow(
     val noteParts = item.webNoteParts()
     val realWebRow = item.isLegacyTransaction || item.canonicalSourceOrdinal >= 0
     val secondary = when {
+        item.sharedPurchase != null -> {
+            val group = item.sharedPurchase
+            val personal = amountVisibilityText(formatActivityPartEuro(group.personalCents / 100.0), amountsVisible)
+            "${group.modeLabel} · Προσωπικό: $personal"
+        }
+        item.sharedAdvanceRootId != null -> listOfNotNull("Συνδεδεμένη επιστροφή", item.sharedPartyName).joinToString(" · ")
         realWebRow && noteParts.comment.isNotEmpty() -> noteParts.comment
         realWebRow && item.canonicalKind == "split" && item.splitParts.size >= 2 ->
             "${item.webLedgerCategoryLabel()} · ${item.splitParts.size} μέρη"
@@ -1266,7 +1274,7 @@ fun ActivityReadDetailScreen(
                             style = MaterialTheme.typography.headlineLarge,
                         )
                         Text(
-                            text = item.typeLabel,
+                            text = item.sharedPurchase?.let { "Σύνολο πληρωμής · ${it.modeLabel}" } ?: item.typeLabel,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1304,7 +1312,9 @@ fun ActivityReadDetailScreen(
                 item.subcategory?.takeIf(String::isNotBlank)?.let { subcategory ->
                     item { ActivityReadField("Υποκατηγορία", subcategory) }
                 }
-                val counterpartyKind = when (item.canonicalKind) {
+                val counterpartyKind = if (item.sharedPurchase != null) {
+                    "merchant".takeIf { item.sharedPurchase.personalCents > 0L }
+                } else when (item.canonicalKind) {
                     "expense", "card_purchase", "split", "refund" -> "merchant"
                     "income", "lending", "repayment", "lending_writeoff" -> "beneficiary"
                     else -> null
@@ -1387,6 +1397,42 @@ fun ActivityReadDetailScreen(
                 }
                 item.cardLabel?.takeIf(String::isNotBlank)?.let { cardLabel ->
                     item { ActivityReadField("Συνδεδεμένη κάρτα", cardLabel) }
+                }
+                item.sharedPurchase?.let { group ->
+                    item(key = "shared-purchase-breakdown") {
+                        Text("Ανάλυση ομαδοποιημένης πληρωμής", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("activity_shared_purchase_breakdown"))
+                    }
+                    item(key = "shared-gross") { ActivityReadField("Συνολικό ποσό", amountVisibilityText(
+                        formatActivityPartEuro(group.grossCents / 100.0), amountsVisible)) }
+                    item(key = "shared-own") { ActivityReadField("Προσωπικό έξοδο", amountVisibilityText(
+                        formatActivityPartEuro(group.personalCents / 100.0), amountsVisible)) }
+                    item(key = "shared-third") { ActivityReadField("Ποσό τρίτου", amountVisibilityText(
+                        formatActivityPartEuro(group.thirdPartyCents / 100.0), amountsVisible)) }
+                    group.person?.let { person -> item(key = "shared-person") { ActivityReadField("Πρόσωπο", person) } }
+                    if (!group.immediate) {
+                        item(key = "shared-returns") { ActivityReadField("Συνδεδεμένες επιστροφές", group.repaymentIds.size.toString()) }
+                        item(key = "shared-outstanding") { ActivityReadField("Υπόλοιπο μετά τις καταχωρισμένες επιστροφές", amountVisibilityText(
+                            formatActivityPartEuro(group.linkedOutstandingCents / 100.0), amountsVisible)) }
+                    }
+                    if (group.ownNote != null && group.ownNote != group.rootNote && group.ownNote.isNotBlank()) {
+                        item(key = "shared-own-note") { ActivityReadField("Σημείωση προσωπικού εξόδου", group.ownNote) }
+                    }
+                    item(key = "shared-leg-heading") {
+                        Text("Πραγματικές κινήσεις λογαριασμών", style = MaterialTheme.typography.titleSmall)
+                    }
+                    items(count = group.legs.size, key = { "shared-leg-$it" }) { index ->
+                        val leg = group.legs[index]
+                        ActivityReadField("${leg.roleLabel} · ${leg.accountLabel}",
+                            amountVisibilityText(formatSignedEuro(leg.cents / 100.0), amountsVisible))
+                    }
+                    item(key = "shared-provenance") { ActivityReadField("Προέλευση", "Συνδεδεμένες εγγραφές του κοινού καθολικού") }
+                }
+                item.sharedAdvanceRootId?.let {
+                    item(key = "shared-repayment-link") {
+                        ActivityReadField("Προέλευση", "Ρητά συνδεδεμένη επιστροφή προκαταβολής")
+                        item.sharedPartyName?.let { person -> ActivityReadField("Πρόσωπο", person) }
+                    }
                 }
                 item.linkedFeeGroup?.let { group ->
                     item(key = "linked-fee-details") {
@@ -1485,7 +1531,9 @@ fun ActivityReadDetailScreen(
                     ) {
                         if (item.sharedPurchaseReadOnly) {
                             Text(
-                                "Η ομαδοποιημένη πληρωμή είναι μόνο για προβολή σε αυτή την έκδοση. Χρειάζεται ενιαία επεξεργασία της ομάδας.",
+                                if (item.sharedPurchase != null || item.sharedAdvanceRootId != null)
+                                    "Η συνδεδεμένη κίνηση είναι μόνο για προβολή έως την ενεργοποίηση της συμβατής αποθήκευσης."
+                                else "Η σύνδεση ομαδοποιημένης πληρωμής χρειάζεται έλεγχο. Η κίνηση είναι μόνο για προβολή.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -2707,6 +2755,7 @@ private fun formatActivityDate(raw: String?): String {
 
 private fun ActivityItem.s3Tone(): FinanceTone = when {
     pendingSync -> FinanceTone.Neutral
+    sharedPurchase != null -> if (sharedPurchase.personalCents > 0L) FinanceTone.Expense else FinanceTone.Neutral
     // Use signed canonical flow, not the original import type. A confirmed
     // expense-as-refund must render positive, while neutral reviews stay neutral.
     financeIncomeContribution != null && financeExpenseContribution != null -> when {
