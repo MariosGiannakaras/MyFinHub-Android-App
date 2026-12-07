@@ -8,6 +8,9 @@ import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.matchesSensitiveUiSession
 import app.myfinhub.android.core.config.AppConfiguration
 import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
+import app.myfinhub.android.core.data.applyValidatedPendingMutations
+import app.myfinhub.android.core.data.nextPendingReplayBatch
+import app.myfinhub.android.core.data.pendingBatchReceiptMatches
 import app.myfinhub.android.core.data.AppendCanonicalEvent
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalFinanceMutation
@@ -1899,6 +1902,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         }
 
         repository.load(session)
+        if (!matchesSensitiveUiSession(currentSession, session)) return
         when (val loaded = repository.state.value) {
             is FinanceSyncState.Ready -> {
                 serverReadBlocked = false
@@ -1910,20 +1914,18 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 reconcileCommittedPending(loaded.envelope.document)
                 persistLocalSnapshot()
 
-                val eligible = if (includeNeedsReview) {
-                    pendingMutations
-                } else {
-                    pendingMutations.takeWhile { it.syncState == PendingMutationSyncState.NEVER_SENT }
-                }
-                if (eligible.isNotEmpty()) {
-                    replayPendingMutations(
-                        session = session,
-                        serverDocument = loaded.envelope.document,
-                        previousProjection = previousProjection,
-                        eligible = eligible,
-                    )
-                } else {
-                    renderLocalState(previous = previousProjection, offline = disconnectedDuringRead)
+                // Drain consecutive acknowledged batches without exposing an editable
+                // frame between revisions. Each group has its own exact receipt; a stale
+                // or ambiguous batch stops the entire causal suffix.
+                var serverDocument = loaded.envelope.document
+                while (matchesSensitiveUiSession(currentSession, session)) {
+                    val eligible = nextPendingReplayBatch(pendingMutations, includeNeedsReview)
+                    if (eligible.isEmpty() || !canUseServer()) {
+                        renderLocalState(previous = previousProjection, offline = !canUseServer())
+                        break
+                    }
+                    if (!replayPendingMutations(session, serverDocument, previousProjection, eligible)) break
+                    serverDocument = lastServerDocument ?: break
                 }
             }
             is FinanceSyncState.Error -> {
@@ -1948,21 +1950,25 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         serverDocument: CanonicalFinanceDocument,
         previousProjection: CanonicalProductProjection?,
         eligible: List<PendingCanonicalMutationIntent>,
-    ) {
+    ): Boolean {
+        if (!matchesSensitiveUiSession(currentSession, session)) return false
         if (!canUseServer()) {
             renderLocalState(previousProjection, offline = true)
-            return
+            return false
         }
         val eligibleIds = eligible.map(PendingCanonicalMutationIntent::intentId).toSet()
-        // Persist NEEDS_REVIEW before crossing the network write boundary. Any transport failure
-        // after this point is ambiguous and automatic reconnect must not replay these intents.
-        pendingMutations = pendingMutations.map { pending ->
-            if (pending.intentId in eligibleIds) pending.copy(syncState = PendingMutationSyncState.NEEDS_REVIEW) else pending
+        val baseline = (repository.state.value as? FinanceSyncState.Ready)?.envelope
+        if (baseline == null || baseline.document != serverDocument) {
+            renderLocalState(previousProjection, offline = false, issue = FinanceSyncIssue(
+                FinanceSyncIssueKind.REVISION_CONFLICT,
+                "Η κατάσταση του server άλλαξε. Οι εκκρεμείς αλλαγές διατηρήθηκαν για νέα φόρτωση.",
+            ))
+            return false
         }
-        persistLocalSnapshot()
-
+        // A preflight conflict has not crossed the network boundary. Keep its
+        // original NEVER_SENT/NEEDS_REVIEW distinction and the entire suffix.
         val candidateDocument = runCatching {
-            eligible.fold(serverDocument) { document, pending -> pending.asMutation().apply(document) }
+            applyValidatedPendingMutations(serverDocument, eligible)
         }.getOrElse { error ->
             renderLocalState(previousProjection, offline = false)
             mutableNotices.emit(
@@ -1972,7 +1978,18 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                     message = "Οι εκκρεμείς αλλαγές διατηρήθηκαν αλλά δεν μπόρεσαν να προετοιμαστούν για συγχρονισμό.",
                 ),
             )
-            return
+            return false
+        }
+        // Persist only the next actual write batch as ambiguous before transport.
+        // A failed/disconnected write cannot make unsent successors uncertain.
+        pendingMutations = pendingMutations.map { pending ->
+            if (pending.intentId in eligibleIds) pending.copy(syncState = PendingMutationSyncState.NEEDS_REVIEW) else pending
+        }
+        persistLocalSnapshot()
+        if (!matchesSensitiveUiSession(currentSession, session)) return false
+        if (!canUseServer()) {
+            renderLocalState(previousProjection, offline = true)
+            return false
         }
 
         mutableState.value = readyForPendingDocument(
@@ -1982,8 +1999,17 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             offline = false,
         )
         repository.save(session, candidateDocument)
+        if (!matchesSensitiveUiSession(currentSession, session)) return false
         when (val saved = repository.state.value) {
             is FinanceSyncState.Ready -> {
+                // A Ready state left by a non-started/superseded save is not a receipt.
+                if (!pendingBatchReceiptMatches(baseline, candidateDocument, saved.envelope)) {
+                    renderLocalState(previousProjection, offline = !hasOnlineSession(), issue = FinanceSyncIssue(
+                        FinanceSyncIssueKind.SAVE_FAILED,
+                        "Δεν επιβεβαιώθηκε η αποθήκευση. Οι εκκρεμείς αλλαγές διατηρήθηκαν για έλεγχο.",
+                    ))
+                    return false
+                }
                 pendingMutations = pendingMutations.filterNot { it.intentId in eligibleIds }
                 lastServerDocument = saved.envelope.document
                 recordSuccessfulSync(saved.envelope.lastSavedAt)
@@ -1991,7 +2017,12 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 if (disconnectedDuringWrite) reloadWhenOnline = true
                 reconcileCommittedPending(saved.envelope.document)
                 persistLocalSnapshot()
-                renderLocalState(previousProjection, offline = disconnectedDuringWrite)
+                if (!matchesSensitiveUiSession(currentSession, session)) return false
+                if (disconnectedDuringWrite) {
+                    renderLocalState(previousProjection, offline = true)
+                    return false
+                }
+                return true
             }
             is FinanceSyncState.Conflict -> {
                 persistLocalSnapshot()
@@ -2034,6 +2065,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
         }
+        return false
     }
 
     private fun applyMutation(mutation: CanonicalFinanceMutation) {
@@ -2442,7 +2474,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private fun applyAllPending(serverDocument: CanonicalFinanceDocument): CanonicalFinanceDocument =
-        pendingMutations.fold(serverDocument) { document, pending -> pending.asMutation().apply(document) }
+        applyValidatedPendingMutations(serverDocument, pendingMutations)
 
     private fun markPendingTransactions(
         projection: CanonicalProductProjection,

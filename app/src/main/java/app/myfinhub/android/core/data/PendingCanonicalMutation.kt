@@ -1437,7 +1437,85 @@ fun undoLatestNeverSentPendingMutation(
 fun reconcileSatisfiedPendingMutations(
     serverDocument: CanonicalFinanceDocument,
     pending: List<PendingCanonicalMutationIntent>,
-): List<PendingCanonicalMutationIntent> = pending.dropWhile { it.isSatisfiedBy(serverDocument) }
+): List<PendingCanonicalMutationIntent> = pending.dropWhile {
+    runCatching { it.isSatisfiedBy(serverDocument) }.getOrDefault(false)
+}
+
+/**
+ * One grouped operation is exactly one server revision/history point. Never send
+ * a subsequent edit/repayment/removal with the preceding group: after an ambiguous
+ * response its exact reviewed receipt would no longer describe the saved state.
+ * Ordinary intents keep their existing batching, and ambiguous work is never
+ * crossed automatically. No compatibility flag is changed by selecting a batch.
+ */
+internal fun nextPendingReplayBatch(
+    pending: List<PendingCanonicalMutationIntent>,
+    includeNeedsReview: Boolean,
+): List<PendingCanonicalMutationIntent> {
+    val eligible = if (includeNeedsReview) pending else pending.takeWhile {
+        it.syncState == PendingMutationSyncState.NEVER_SENT
+    }
+    if (eligible.firstOrNull()?.kind == PendingMutationKind.SHARED_PURCHASE) return eligible.take(1)
+    return eligible.takeWhile { it.kind != PendingMutationKind.SHARED_PURCHASE }
+}
+
+/** One successful mutable save advances exactly one finance revision. A stale
+ * repository Ready value or a mismatched write candidate cannot acknowledge a queue. */
+internal fun pendingBatchReceiptMatches(
+    baseline: CanonicalFinanceEnvelope,
+    candidate: CanonicalFinanceDocument,
+    saved: CanonicalFinanceEnvelope,
+): Boolean {
+    val previousRevision = baseline.revision.toBigIntegerOrNull() ?: return false
+    val savedRevision = saved.revision.toBigIntegerOrNull() ?: return false
+    return savedRevision == previousRevision + java.math.BigInteger.ONE && saved.document == candidate
+}
+
+private fun applyValidatedPendingMutation(
+    document: CanonicalFinanceDocument,
+    mutation: CanonicalFinanceMutation,
+): CanonicalFinanceDocument = mutation.apply(document).also {
+    require(CanonicalDataIntegrity.validateDocument(it) == null) {
+        "Μη έγκυρη εκκρεμής οικονομική αλλαγή."
+    }
+}
+
+/** Strict authoring/save preparation: never write the valid prefix of a failed batch. */
+internal fun applyValidatedPendingMutations(
+    serverDocument: CanonicalFinanceDocument,
+    pending: List<PendingCanonicalMutationIntent>,
+): CanonicalFinanceDocument = pending.fold(serverDocument) { document, intent ->
+    applyValidatedPendingMutation(document, intent.asMutation())
+}
+
+/**
+ * Stored receipts and recipes, not their transient projection, are durable.
+ * Decode the complete queue even after a blocked prefix; unknown/malformed
+ * serialized recipes and structurally invalid successful results still fail
+ * closed. A known recipe whose preconditions no longer hold (including the
+ * disabled shared-purchase contract) must remain encrypted for review/undo,
+ * rather than put the entire owner's valid server snapshot into recovery hold.
+ */
+internal fun requireReconstructablePendingQueue(
+    serverDocument: CanonicalFinanceDocument,
+    pending: List<PendingCanonicalMutationIntent>,
+) {
+    val mutations = pending.map { it.asMutation() }
+    var document = serverDocument
+    for (mutation in mutations) {
+        val next = try {
+            mutation.apply(document)
+        } catch (_: IllegalArgumentException) {
+            return
+        } catch (_: IllegalStateException) {
+            return
+        }
+        require(CanonicalDataIntegrity.validateDocument(next) == null) {
+            "Encrypted finance cache contains an invalid pending mutation result."
+        }
+        document = next
+    }
+}
 
 /**
  * Presentation only: keep the valid causal prefix visible when an unresolved
@@ -1456,7 +1534,7 @@ internal fun projectPendingMutationPrefix(
 ): PendingMutationProjection {
     var document = serverDocument
     for ((index, intent) in pending.withIndex()) {
-        document = runCatching { intent.asMutation().apply(document) }.getOrElse {
+        document = runCatching { applyValidatedPendingMutation(document, intent.asMutation()) }.getOrElse {
             return PendingMutationProjection(document, index, intent.intentId)
         }
     }

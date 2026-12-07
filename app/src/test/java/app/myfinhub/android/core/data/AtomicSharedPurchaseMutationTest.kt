@@ -120,4 +120,51 @@ class AtomicSharedPurchaseMutationTest {
         assertEquals(base.state, stale.state)
     }
 
+    @Test fun oneGroupPerReplayBatchPreservesExactReceiptsAcrossCausalLifecycle() {
+        val creation = roundTrip(create)
+        val created = creation.applyCandidate(base)
+        val edit = roundTrip(AtomicSharedPurchaseMutation.replace(created, advance.copy(grossAmount = 20.0),
+            "root", null, t2, created.requireSharedPurchaseSnapshot("root")))
+        val edited = edit.applyCandidate(created)
+        val repay = roundTrip(AtomicSharedPurchaseMutation.repay(edited, edited.requireSharedPurchaseSnapshot("root"),
+            "repay", "2026-12-03", 7.0, "bank", "Alex", "", t3))
+        val repaid = repay.applyCandidate(edited)
+        val paidSnapshot = repaid.requireSharedPurchaseSnapshot("root")
+        val undoRepayment = roundTrip(AtomicSharedPurchaseMutation.removeRepayment(repaid, paidSnapshot,
+            paidSnapshot.repayments.single(), "2026-12-04T10:00:00Z"))
+        val reverted = undoRepayment.applyCandidate(repaid)
+        val removal = roundTrip(AtomicSharedPurchaseMutation.remove(reverted,
+            reverted.requireSharedPurchaseSnapshot("root"), "2026-12-05T10:00:00Z"))
+        val removed = removal.applyCandidate(reverted)
+        assertTrue(creation.candidateSatisfiedBy(created))
+        assertFalse(creation.candidateSatisfiedBy(edited))
+        assertTrue(edit.candidateSatisfiedBy(edited))
+        assertFalse(edit.candidateSatisfiedBy(repaid))
+        assertTrue(repay.candidateSatisfiedBy(repaid))
+        assertFalse(repay.candidateSatisfiedBy(reverted))
+        assertTrue(undoRepayment.candidateSatisfiedBy(reverted))
+        assertFalse(undoRepayment.candidateSatisfiedBy(removed))
+        assertTrue(removal.candidateSatisfiedBy(removed))
+        assertEquals(base.state, removed.state)
+        val groupIntents = listOf(creation, edit, repay, undoRepayment, removal).mapIndexed { index, mutation ->
+            PendingCanonicalMutationIntent.fromMutation(mutation, "group-$index")
+        }
+        fun ordinary(id: String) = PendingCanonicalMutationIntent.fromMutation(
+            UpsertOverallBudget("2026-12", 120.0, 75, id, t1), id)
+        val prefix = listOf(ordinary("ordinary-1"), ordinary("ordinary-2"))
+        val tail = ordinary("tail")
+        val queue = prefix + groupIntents + tail
+        assertEquals(prefix, nextPendingReplayBatch(queue, false))
+        groupIntents.forEachIndexed { index, group ->
+            assertEquals(listOf(group), nextPendingReplayBatch(queue.drop(2 + index), false))
+        }
+        assertEquals(listOf(tail), nextPendingReplayBatch(queue.drop(2 + groupIntents.size), false))
+        val ambiguous = groupIntents[0].copy(syncState = PendingMutationSyncState.NEEDS_REVIEW)
+        assertTrue(nextPendingReplayBatch(listOf(ambiguous) + groupIntents.drop(1), false).isEmpty())
+        assertEquals(listOf(ambiguous), nextPendingReplayBatch(listOf(ambiguous) + groupIntents.drop(1), true))
+        // Production still does not apply or acknowledge a grouped recipe while disabled.
+        assertThrows(IllegalArgumentException::class.java) { applyValidatedPendingMutations(base, groupIntents.take(1)) }
+        assertEquals(groupIntents, reconcileSatisfiedPendingMutations(created, groupIntents))
+    }
+
 }

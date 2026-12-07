@@ -113,6 +113,69 @@ class EncryptedFinanceLocalStoreTest {
     }
 
     @Test
+    fun freshServerConflictPreservesWholeEncryptedQueueAndOriginalDeliveryStates() = runBlocking {
+        val baseline = document("RETAIN-CONFLICT")
+        val first = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-prefix", "Prefix"), NOW), "prefix")
+        val conflicting = PendingCanonicalMutationIntent.fromMutation(
+            AppendCanonicalEvent(event("evt-collision", "Local amount"), NOW), "conflict",
+            PendingMutationSyncState.NEEDS_REVIEW)
+        val tail = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("evt-existing", NOW), "tail")
+        val queue = listOf(first, conflicting, tail)
+        val previous = FinanceLocalSnapshot("owner-user", baseline, queue, NOW)
+        store.save(previous)
+        val latest = baseline.copy(raw = baseline.raw.updated("state", baseline.state.updated("events",
+            JsonArray(baseline.state.array("events") + event("evt-collision", "Different server event")))))
+        // Reconnecting may reveal a conflict after the old snapshot had been valid.
+        store.save(previous.copy(serverDocument = latest))
+        val reopened = requireNotNull(EncryptedFinanceLocalStore(context).load(previous.userId))
+        assertEquals(latest.raw, reopened.serverDocument.raw)
+        assertEquals(queue, reopened.pendingMutations)
+        val projection = projectPendingMutationPrefix(reopened.serverDocument, reopened.pendingMutations)
+        assertEquals(1, projection.appliedCount)
+        assertEquals("conflict", projection.blockedIntentId)
+        assertEquals(first.asMutation().apply(latest).raw, projection.document.raw)
+        assertTrue(reconcileSatisfiedPendingMutations(latest, queue) == queue)
+        assertTrue(runCatching { applyValidatedPendingMutations(latest, queue) }.isFailure)
+        assertFalse(context.financeOfflineDataStore.data.first()[booleanPreferencesKey(
+            "finance_recovery_hold_owner_${financeCacheOwnerSlotHash(previous.userId)}")] == true)
+    }
+
+    @Test
+    fun disabledGroupRecipeRemainsReadableAndDurableButMalformedSuffixCannotOverwriteIt() = runBlocking {
+        val baseline = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}]},
+             "state":{"settings":{"expenseCategoryTree":[{"name":"Food"}]},"events":[]}}
+        """.trimIndent()).jsonObject)
+        // Synthetic future-compatible recipe, never a production save.
+        val recipe = AtomicSharedPurchaseMutation.replace(baseline,
+            SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE, "2026-09-03", 5.0, 2.5, "cash", "bank", category = "Food"),
+            "root", "own", NOW)
+        val group = PendingCanonicalMutationIntent.fromMutation(recipe, "group", PendingMutationSyncState.NEEDS_REVIEW)
+        val tail = PendingCanonicalMutationIntent.fromMutation(AppendCanonicalEvent(event("evt-tail", "Tail"), NOW), "tail")
+        val snapshot = FinanceLocalSnapshot("owner-user", baseline, listOf(group, tail), NOW)
+        store.save(snapshot)
+        val recreated = requireNotNull(EncryptedFinanceLocalStore(context).load(snapshot.userId))
+        assertEquals(snapshot, recreated)
+        val projection = projectPendingMutationPrefix(baseline, recreated.pendingMutations)
+        assertEquals(0, projection.appliedCount)
+        assertEquals("group", projection.blockedIntentId)
+        assertEquals(baseline.raw, projection.document.raw)
+        assertFalse(group.isSatisfiedBy(recipe.applyCandidate(baseline)))
+        assertTrue(nextPendingReplayBatch(recreated.pendingMutations, false).isEmpty())
+        val undone = undoLatestNeverSentPendingMutation(recreated.pendingMutations)
+        assertEquals(listOf(group), undone)
+        assertEquals(undone, undoLatestNeverSentPendingMutation(undone))
+        // Decode every payload, including successors that cannot yet be applied.
+        val malformed = group.copy(intentId = "malformed", payload = group.payload.updated("after", JsonPrimitive(false)))
+        assertTrue(runCatching { store.save(snapshot.copy(pendingMutations = listOf(group, malformed))) }.isFailure)
+        assertEquals(snapshot, EncryptedFinanceLocalStore(context).load(snapshot.userId))
+        val file = File(context.filesDir, "datastore/finance_offline_v1.preferences_pb")
+        assertFalse(file.readBytes().decodeToString().contains("sharedPurchaseGroupId"))
+    }
+
+    @Test
     fun failedDecryptKeepsCiphertextAndPreventsSilentOverwriteEvenAfterRecreation() = runBlocking {
         val original = FinanceLocalSnapshot(
             userId = "owner-user", serverDocument = document("PENDING-DO-NOT-LOSE"),

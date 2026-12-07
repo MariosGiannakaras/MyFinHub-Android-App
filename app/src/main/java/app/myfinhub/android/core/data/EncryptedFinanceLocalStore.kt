@@ -156,15 +156,11 @@ class EncryptedFinanceLocalStore(
                     "Encrypted finance cache contains duplicate pending mutation ids."
                 }
 
-                // Validate the complete optimistic local document before exposing it to projectors.
-                // This also validates reconstruction of every serialized mutation kind.
-                var projectedDocument = serverDocument
-                pending.forEach { item ->
-                    projectedDocument = item.asMutation().apply(projectedDocument)
-                    check(CanonicalDataIntegrity.validateDocument(projectedDocument) == null) {
-                        "Encrypted finance cache contains an invalid pending mutation."
-                    }
-                }
+                // Validate every serialized recipe. A reconstructable queue blocked by a
+                // newer server revision or compatibility gate is not corrupt ciphertext.
+                // Return its original intents and server baseline; presentation validates
+                // the causal prefix independently and never displays the blocked suffix.
+                requireReconstructablePendingQueue(serverDocument, pending)
 
                 FinanceLocalSnapshot(
                     userId = stored.userId,
@@ -209,13 +205,7 @@ class EncryptedFinanceLocalStore(
             "Finance cache cannot persist duplicate pending mutation ids."
         }
 
-        var projectedDocument = snapshot.serverDocument
-        snapshot.pendingMutations.forEach { item ->
-            projectedDocument = item.asMutation().apply(projectedDocument)
-            require(CanonicalDataIntegrity.validateDocument(projectedDocument) == null) {
-                "Finance cache cannot persist an invalid pending mutation."
-            }
-        }
+        requireReconstructablePendingQueue(snapshot.serverDocument, snapshot.pendingMutations)
 
         val stored = StoredFinanceLocalSnapshot(
             userId = snapshot.userId,
