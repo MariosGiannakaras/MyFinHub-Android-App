@@ -345,7 +345,8 @@ internal fun MobileRecurringOverviewContent(
                             )
                             recurring.actualPaymentHistory.take(shown).forEachIndexed { paymentIndex, payment ->
                                 Text(
-                                    "${mobileRecurringDateLabel(payment.dateIso)} · ${displayAmount(payment.amount)}",
+                                    "${mobileRecurringDateLabel(payment.dateIso)} · ${displayAmount(payment.amount)}" +
+                                        if (payment.legacyTransactionId != null) " · Ιστορική κατανομή" else "",
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.testTag("mobile_recurring_payment_${index}_$paymentIndex"),
                                 )

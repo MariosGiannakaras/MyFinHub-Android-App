@@ -236,7 +236,7 @@ fun CanonicalRecurringManagementScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            payment.dateIso,
+                                            payment.dateIso + if (payment.legacyTransactionId != null) " · Ιστορική κατανομή" else "",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

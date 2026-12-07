@@ -58,10 +58,6 @@ fun CanonicalFinanceDocument.canonicalBudgetProjectedCommitments(
         )
     }.toMutableList()
 
-    val linkedThisMonth = state.array("events").filterIsInstance<JsonObject>()
-        .filter { it.string("date")?.startsWith("$month-") == true }
-        .mapNotNull { it.string("recurringId")?.takeIf(String::isNotBlank) }.toSet()
-
     // Web budgets.ts targets the requested future month rather than only the
     // next payment from today. Estimates are advisory, not booked commitments.
     val targetAsOf = maxOf(today, period.atDay(1))
@@ -71,7 +67,7 @@ fun CanonicalFinanceDocument.canonicalBudgetProjectedCommitments(
         val next = nextCanonicalRecurringDate(item, targetAsOf)?.toString() ?: return@forEach
         if (next <= asOf || next > endIso || !next.startsWith("$month-") ||
             item.category.isEmpty() || item.amount <= 0.0 || !item.amount.isFinite() ||
-            item.id in linkedThisMonth ||
+            recurringPaymentDates(item.id).any { it.toString().startsWith("$month-") } ||
             !runCatching { moneyToCents(item.amount) > 0L }.getOrDefault(false)
         ) return@forEach
 

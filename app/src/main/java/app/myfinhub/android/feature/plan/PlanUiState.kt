@@ -69,6 +69,7 @@ data class RecurringActualPaymentRow(
     val eventId: String,
     val dateIso: String,
     val amount: Double,
+    val legacyTransactionId: String? = null,
 )
 
 data class ScheduledManageItem(

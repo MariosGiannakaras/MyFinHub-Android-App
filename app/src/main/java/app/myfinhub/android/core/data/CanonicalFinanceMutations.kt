@@ -951,4 +951,5 @@ internal fun CanonicalFinanceDocument.withMutableState(
 ): CanonicalFinanceDocument {
     requireUnchangedSharedPurchaseRows(state.array("events"), newState.array("events"))
     return CanonicalFinanceDocument(raw.updated("state", newState).updated("updatedAt", JsonPrimitive(nowIso)))
+        .also { it.requireValidChangedLegacyAllocations(this) }
 }

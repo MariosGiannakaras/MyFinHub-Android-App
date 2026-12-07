@@ -268,7 +268,7 @@ internal fun projectCanonicalPlanState(
 
     val recurringIdentityCounts = document.allCanonicalRecurringItems().groupingBy { it.id }.eachCount()
     val management = document.canonicalWebRecurringManagementOrder(today).map { recurring ->
-        val payments = document.canonicalRecurringPaymentHistory(recurring.id)
+        val payments = document.canonicalRecurringPaymentHistory(recurring.id, today)
         // Historical duplicate IDs remain viewable but cannot uniquely own payments.
         val unique = recurringIdentityCounts[recurring.id] == 1
         val actualToDate = if (unique) document.canonicalRecurringActualPayments(
@@ -292,7 +292,7 @@ internal fun projectCanonicalPlanState(
             endDateIso = recurring.endDate,
             paymentCount = payments.paymentCount,
             lastPaymentDateIso = payments.lastPaymentDateIso,
-            typicalPaymentDay = document.canonicalTypicalRecurringPaymentDay(recurring),
+            typicalPaymentDay = document.canonicalTypicalRecurringPaymentDay(recurring, today),
             lastActualPaymentDateIso = actualToDate?.lastPaymentDateIso,
             lastActualPaymentAmount = actualToDate?.lastPaymentAmount,
             actualPaidThisMonth = actualThisMonth?.takeIf { it.count > 0 }?.totalAmount,
@@ -300,6 +300,7 @@ internal fun projectCanonicalPlanState(
             actualPaymentHistory = actualToDate?.records.orEmpty().map { record ->
                 RecurringActualPaymentRow(
                     eventId = record.eventId, dateIso = record.dateIso, amount = record.amount,
+                    legacyTransactionId = record.legacyTransactionId,
                 )
             },
             amountMode = recurring.amountMode,

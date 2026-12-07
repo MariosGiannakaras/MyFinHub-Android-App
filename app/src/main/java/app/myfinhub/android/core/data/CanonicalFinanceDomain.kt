@@ -38,6 +38,7 @@ data class CanonicalLegacyTransaction(
     val category: String?,
     val subcategory: String? = null,
     val counterpartyId: String? = null,
+    val recurringId: String? = null,
 )
 
 data class CanonicalLedgerLeg(val accountId: String, val amount: Double)
@@ -49,6 +50,7 @@ data class CanonicalSplitPart(
     val subcategory: String?,
     val amount: Double,
     val kind: String? = null,
+    val recurringId: String? = null,
 )
 
 data class CanonicalEvent(
@@ -496,10 +498,10 @@ internal fun eventFlowImpact(event: CanonicalEvent): FlowImpact = when (event.ki
     else -> FlowImpact()
 }
 
-private fun CanonicalFinanceDocument.reviewDecision(transactionId: String): JsonObject? =
+internal fun CanonicalFinanceDocument.reviewDecision(transactionId: String): JsonObject? =
     state.obj("reviewDecisions")[transactionId] as? JsonObject
 
-private fun CanonicalFinanceDocument.deletedTransactionIds(): Set<String> = when (val deleted = state["deleted"]) {
+internal fun CanonicalFinanceDocument.deletedTransactionIds(): Set<String> = when (val deleted = state["deleted"]) {
     is JsonArray -> deleted.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
     is JsonObject -> deleted.filterValues { (it as? JsonPrimitive)?.booleanOrNull == true }.keys
     else -> emptySet()
@@ -516,6 +518,7 @@ private fun JsonElement.toSplitPart(): CanonicalSplitPart? {
         subcategory = part.string("subcategory"),
         amount = part.number("amount") ?: return null,
         kind = part.string("kind"),
+        recurringId = part.string("recurringId"),
     )
 }
 
@@ -531,6 +534,7 @@ private fun JsonObject.toLegacyTransaction(): CanonicalLegacyTransaction? = Cano
     counterpartyId = string("counterpartyId"),
     category = string("category"),
     subcategory = string("subcategory"),
+    recurringId = string("recurringId"),
 )
 
 private fun CanonicalEvent.isSelfLoanReturn(): Boolean =
