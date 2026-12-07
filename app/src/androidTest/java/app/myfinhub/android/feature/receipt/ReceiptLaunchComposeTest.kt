@@ -96,30 +96,49 @@ class ReceiptLaunchComposeTest {
     }
 
     /**
-     * Compose exchanges two real dialog windows when entering/cancelling manual SMS.
-     * Espresso's generic isDialog matcher can select the outgoing window while it is
-     * still being removed. Wait for the intended semantics and a single attached
-     * Compose dialog; for clipboard operations also require actual foreground focus.
+     * Follow the matching semantics node to its backing Android View and enclosing
+     * Compose dialog. Other attached windows (including a departing inbox) must not
+     * prevent selecting this exact SMS window. For clipboard actions still require
+     * actual foreground window focus; do not grant clipboard access or fake a paste.
      */
     @androidx.annotation.RequiresApi(29)
     private fun awaitSmsDialogWindow(tag: String, requireFocus: Boolean): android.view.Window {
-        fun findDialog(view: android.view.View): android.view.Window? {
-            if (view is androidx.compose.ui.window.DialogWindowProvider) return view.window
-            if (view is android.view.ViewGroup) {
-                for (i in 0 until view.childCount) findDialog(view.getChildAt(i))?.let { return it }
-            }
-            return null
-        }
         var matched: android.view.Window? = null
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            if (composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size != 1) return@waitUntil false
-            matched = composeRule.runOnIdle {
-                android.view.inspector.WindowInspector.getGlobalWindowViews()
-                    .mapNotNull(::findDialog).distinct()
-                    .filter { it.decorView.isAttachedToWindow && it.decorView.isShown }
-                    .singleOrNull()?.takeIf { !requireFocus || it.decorView.hasWindowFocus() }
+        var observation = "no matching semantics node"
+        try {
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                val nodes = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes()
+                val node = nodes.singleOrNull()
+                if (node == null) {
+                    observation = "matching nodes: ${nodes.size}"
+                    return@waitUntil false
+                }
+                matched = composeRule.runOnIdle {
+                    val rootView = (node.root as? androidx.compose.ui.platform.ViewRootForTest)?.view
+                    if (rootView == null || !rootView.isAttachedToWindow || !rootView.isShown) {
+                        observation = "matching Compose root not attached/shown"
+                        return@runOnIdle null
+                    }
+                    var parent: android.view.View? = rootView
+                    while (parent != null && parent !is androidx.compose.ui.window.DialogWindowProvider) {
+                        parent = parent.parent as? android.view.View
+                    }
+                    val window = (parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                    if (window == null || !window.decorView.isAttachedToWindow || !window.decorView.isShown) {
+                        observation = "matching dialog not attached/shown"
+                        return@runOnIdle null
+                    }
+                    if (requireFocus && !window.decorView.hasWindowFocus()) {
+                        observation = "matching dialog attached but not focused"
+                        return@runOnIdle null
+                    }
+                    window
+                }
+                matched != null
             }
-            matched != null
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            // No clipboard value, SMS content, or other sensitive data in logs.
+            throw AssertionError("SMS dialog $tag did not become ready: $observation", timeout)
         }
         return requireNotNull(matched)
     }
