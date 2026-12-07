@@ -1219,8 +1219,10 @@ fun ActivityReadDetailScreen(
     sharedPurchaseActionsBlocked: Boolean = true,
     sharedPurchaseCategories: List<ActivityCategoryOption> = emptyList(),
     onOpenCreditContext: (() -> Unit)? = null,
+    showSyntheticAmountsInPreview: Boolean = false,
 ) {
-    val amountsVisible = rememberAmountVisibilityPreference()
+    val storedAmountsVisible = rememberAmountVisibilityPreference()
+    val amountsVisible = storedAmountsVisible || (LocalInspectionMode.current && showSyntheticAmountsInPreview)
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     var counterpartyMenuOpen by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -1290,6 +1292,19 @@ fun ActivityReadDetailScreen(
                         )
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = MyFinHubSpacing.md))
+                }
+                // Show personal spending beside the gross payment before generic ledger metadata.
+                item.sharedPurchase?.let { group ->
+                    item(key = "shared-purchase-breakdown") {
+                        Text("Ανάλυση ομαδοποιημένης πληρωμής", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("activity_shared_purchase_breakdown"))
+                    }
+                    item(key = "shared-gross") { ActivityReadField("Συνολικό ποσό", amountVisibilityText(
+                        formatActivityPartEuro(group.grossCents / 100.0), amountsVisible)) }
+                    item(key = "shared-own") { ActivityReadField("Προσωπικό έξοδο", amountVisibilityText(
+                        formatActivityPartEuro(group.personalCents / 100.0), amountsVisible)) }
+                    item(key = "shared-third") { ActivityReadField("Ποσό τρίτου", amountVisibilityText(
+                        formatActivityPartEuro(group.thirdPartyCents / 100.0), amountsVisible)) }
                 }
                 item { ActivityReadField("Ημερομηνία", formatActivityDate(item.rawDate.ifBlank { item.dateLabel })) }
                 item {
@@ -1409,16 +1424,6 @@ fun ActivityReadDetailScreen(
                     item { ActivityReadField(if (item.isCanonicalCreditHistory) "Πιστωτικό ιστορικό" else "Συνδεδεμένη κάρτα", cardLabel) }
                 }
                 item.sharedPurchase?.let { group ->
-                    item(key = "shared-purchase-breakdown") {
-                        Text("Ανάλυση ομαδοποιημένης πληρωμής", style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("activity_shared_purchase_breakdown"))
-                    }
-                    item(key = "shared-gross") { ActivityReadField("Συνολικό ποσό", amountVisibilityText(
-                        formatActivityPartEuro(group.grossCents / 100.0), amountsVisible)) }
-                    item(key = "shared-own") { ActivityReadField("Προσωπικό έξοδο", amountVisibilityText(
-                        formatActivityPartEuro(group.personalCents / 100.0), amountsVisible)) }
-                    item(key = "shared-third") { ActivityReadField("Ποσό τρίτου", amountVisibilityText(
-                        formatActivityPartEuro(group.thirdPartyCents / 100.0), amountsVisible)) }
                     group.person?.let { person -> item(key = "shared-person") { ActivityReadField("Πρόσωπο", person) } }
                     if (!group.immediate) {
                         item(key = "shared-returns") { ActivityReadField("Συνδεδεμένες επιστροφές", group.repaymentIds.size.toString()) }

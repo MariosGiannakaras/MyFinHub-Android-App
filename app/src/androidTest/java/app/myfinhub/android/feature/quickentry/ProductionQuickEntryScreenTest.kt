@@ -4,7 +4,11 @@ import app.myfinhub.android.core.data.CanonicalReconciliationPreview
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -526,6 +530,40 @@ class ProductionQuickEntryScreenTest {
             state = state.copy(sharedPurchaseAvailable = false)
         }
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun immediatePassThroughSearchesLongReturnAccountListAtLargeFont() {
+        val longLabel = "Λογαριασμός μισθοδοσίας και καθημερινών πληρωμών"
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(
+            amountText = "5.00", thirdPartyAmountText = "5.00", person = "",
+            sharedPurchaseAvailable = true, expenseShareMode = QuickEntryExpenseShareMode.IMMEDIATE,
+            accountId = "cash", reimbursementAccountId = "",
+            accounts = listOf(QuickEntryAccountOption("cash", "Μετρητά", "cash")) +
+                (1..25).map { QuickEntryAccountOption("bank-$it", "Λογαριασμός $it", "bank") } +
+                QuickEntryAccountOption("payroll", longLabel, "bank"),
+        ))
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                MyFinHubTheme(darkTheme = true) {
+                    ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+                }
+            }
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Λογαριασμός άμεσης επιστροφής: Επιλογή. Αλλαγή επιλογής")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("quick_entry_choice_search").performTextReplacement("μισθοδοσίας")
+        composeRule.onNodeWithText(longLabel).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals("payroll", state.reimbursementAccountId)
+            assertEquals(0L, state.personalShareCents)
+            assertEquals("cash", state.sharedPurchaseDraft().paymentAccountId)
+            assertEquals("payroll", state.sharedPurchaseDraft().reimbursementAccountId)
+            assertEquals("", state.sharedPurchaseDraft().category)
+        }
     }
 
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(

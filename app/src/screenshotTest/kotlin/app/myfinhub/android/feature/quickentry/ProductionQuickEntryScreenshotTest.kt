@@ -173,3 +173,44 @@ private fun ProductionQuickEntryFixture(
         )
     }
 }
+
+@PreviewTest
+@Preview(name = "grouped_immediate_quick_entry_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun GroupedImmediateQuickEntryLightScreenshot() {
+    GroupedQuickEntryFixture(darkTheme = false, immediate = true)
+}
+
+@PreviewTest
+@Preview(name = "grouped_advance_quick_entry_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f, showBackground = true)
+@Composable
+fun GroupedAdvanceQuickEntryDarkLargeFontScreenshot() {
+    GroupedQuickEntryFixture(darkTheme = true, immediate = false)
+}
+
+/** Synthetic reviewed candidate only; the production compatibility gate is unchanged. */
+@Composable
+private fun GroupedQuickEntryFixture(darkTheme: Boolean, immediate: Boolean) {
+    MyFinHubTheme(darkTheme = darkTheme) {
+        ProductionQuickEntryScreen(
+            state = QuickEntryUiState(
+                amountText = if (immediate) "5.00" else "25.00",
+                thirdPartyAmountText = if (immediate) "2.50" else "20.00",
+                sharedPurchaseAvailable = true,
+                expenseShareMode = if (immediate) QuickEntryExpenseShareMode.IMMEDIATE else QuickEntryExpenseShareMode.ADVANCE,
+                accountId = "cash",
+                reimbursementAccountId = if (immediate) "bank" else "",
+                accounts = listOf(
+                    QuickEntryAccountOption("cash", "Μετρητά", "cash"),
+                    QuickEntryAccountOption("bank", "Λογαριασμός μισθοδοσίας και καθημερινών πληρωμών", "bank"),
+                ),
+                person = if (immediate) "" else "Αλέξης",
+                dateText = "2026-12-01",
+                category = "Τρόφιμα",
+                dirty = true,
+            ),
+            onAction = {},
+            onBack = {},
+        )
+    }
+}

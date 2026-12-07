@@ -112,8 +112,9 @@ class ActivitySplitDetailComposeTest {
             ActivityReadDetailScreen(row,emptyList(),mutationBlocked = false,
                 onBack = {},onEdit = {},onDelete = {},onDeleted = {})
         } }
-        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Συνολικό ποσό"))
+        // The gross/personal distinction must be visible before the user scrolls past metadata.
         rule.onNodeWithText("Συνολικό ποσό").assertIsDisplayed()
+        rule.onNodeWithText("Προσωπικό έξοδο").assertIsDisplayed()
         rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Άμεση επιστροφή · Μισθοδοσία"))
         rule.onNodeWithText("Άμεση επιστροφή · Μισθοδοσία").assertIsDisplayed()
         rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
