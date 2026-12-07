@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -553,8 +554,15 @@ class ProductionQuickEntryScreenTest {
         }
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("Λογαριασμός άμεσης επιστροφής: Επιλογή. Αλλαγή επιλογής")
-            .performScrollTo().performClick()
-        composeRule.onNodeWithTag("quick_entry_choice_search").performTextReplacement("μισθοδοσίας")
+            .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        // ModalBottomSheet attaches a separate Compose window. The click's idle
+        // synchronization can finish before that new root is registered. Wait
+        // for its unique search node rather than inputting into an absent root.
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("quick_entry_choice_search").fetchSemanticsNodes().size == 1
+        }
+        composeRule.onNodeWithTag("quick_entry_choice_search").assertIsDisplayed()
+            .performTextReplacement("μισθοδοσίας")
         composeRule.onNodeWithText(longLabel).assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
         composeRule.runOnIdle {
