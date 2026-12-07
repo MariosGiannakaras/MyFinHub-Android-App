@@ -332,6 +332,8 @@ class ReceiptLaunchComposeTest {
             composeRule.onNodeWithTag("bank_sms_enable_recovery").assertDoesNotExist()
             composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
             composeRule.onNodeWithTag(tag).assertDoesNotExist()
+            composeRule.onNodeWithTag("bank_sms_background_restricted").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("bank_sms_background_app_settings").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
             composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("•••• €", substring = true).assertExists()

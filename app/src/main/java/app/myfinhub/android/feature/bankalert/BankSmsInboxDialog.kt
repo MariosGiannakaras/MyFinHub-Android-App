@@ -2,6 +2,7 @@ package app.myfinhub.android.feature.bankalert
 
 import android.Manifest
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +91,7 @@ internal fun BankSmsInboxDialog(
     var notificationPermissionGranted by remember { mutableStateOf(hasBankSmsNotificationPermission(context)) }
     var notificationsGranted by remember { mutableStateOf(bankSmsNotificationsEnabled(context)) }
     var settingsOpenFailed by remember(owner) { mutableStateOf(false) }
+    var backgroundStatus by remember { mutableStateOf(BankSmsBackgroundStatus()) }
     var discard by remember(owner) { mutableStateOf<PendingBankSms?>(null) }
     var discarding by remember(owner) { mutableStateOf(false) }
     // A previous async refresh must not re-expose a discarded row before a new read finishes.
@@ -118,6 +120,7 @@ internal fun BankSmsInboxDialog(
         recoveryOptedIn = store.recoveryConsent(owner) != null
         readGranted = hasBankSmsReadPermission(context)
         lastBroadcast = store.broadcastStatus(owner)
+        if (BuildConfig.BANK_SMS_CAPTURE_ENABLED) backgroundStatus = observeBankSmsBackground(context)
         notificationPermissionGranted = hasBankSmsNotificationPermission(context)
         notificationsGranted = bankSmsNotificationsEnabled(context)
         try {
@@ -172,6 +175,9 @@ internal fun BankSmsInboxDialog(
     }
     fun openAppPermissions() = openSettings { listOf(bankSmsAppPermissionsIntent(context.packageName)) }
     fun openNotificationSettings() = openSettings { bankSmsNotificationSettingsIntents(context) }
+    fun openOptimizationSettings() = openSettings {
+        bankSmsBatteryOptimizationIntents(context.packageName, Build.MANUFACTURER.equals("samsung", ignoreCase = true))
+    }
     val permissionUi = bankSmsPermissionUi(
         optedIn, smsGranted, notificationPermissionGranted, notificationsGranted, recoveryOptedIn, readGranted,
     )
@@ -302,6 +308,12 @@ internal fun BankSmsInboxDialog(
                             BankSmsAdmission.FAILED -> "Αποτυχία επεξεργασίας"
                         }, modifier = Modifier.testTag("bank_sms_last_delivery"))
                     }
+                    BankSmsBackgroundControls(
+                        state = backgroundStatus,
+                        canOpenSettings = mayEdit(),
+                        onOpenAppBattery = ::openAppPermissions,
+                        onOpenOptimizationSettings = ::openOptimizationSettings,
+                    )
                     Text("Ανάκτηση χαμένων SMS", style = MaterialTheme.typography.titleSmall)
                     Text("Προαιρετικά, με ξεχωριστή άδεια ανάγνωσης SMS, έλεγχος μόνο μηνυμάτων Πειραιώς των τελευταίων 48 ωρών όταν ανοίγει η εφαρμογή. Χωρίς ανάγνωση άλλων αποστολέων.")
                     if (!recoveryOptedIn || !readGranted) {
