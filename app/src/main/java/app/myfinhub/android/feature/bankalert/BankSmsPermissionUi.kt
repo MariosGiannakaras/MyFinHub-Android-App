@@ -1,5 +1,6 @@
 package app.myfinhub.android.feature.bankalert
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,4 +81,33 @@ internal fun BankSmsReadPermissionSettings(
     if (state.showReadSettings) TextButton(
         onClick = onReadSettings, enabled = canOpenSettings, modifier = Modifier.testTag("bank_sms_read_settings"),
     ) { Text("Άνοιγμα αδειών ανάγνωσης Android") }
+}
+
+
+/** Diagnostics remain separate from consent and permission: a positive status is not delivery proof. */
+@Composable
+internal fun BankSmsBackgroundControls(
+    state: BankSmsBackgroundStatus,
+    canOpenSettings: Boolean,
+    onOpenAppBattery: () -> Unit,
+    onOpenOptimizationSettings: () -> Unit,
+) {
+    Text("Λήψη με κλειστή εφαρμογή", style = MaterialTheme.typography.titleSmall)
+    Text("Το Android παραδίδει νέα SMS στην εφαρμογή χωρίς να χρειάζεται συνεχής υπηρεσία. Η αναγκαστική διακοπή ή οι περιορισμοί της συσκευής μπορούν να εμποδίσουν τη λήψη.")
+    Text(
+        state.restrictionText,
+        color = if (state.restricted == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.testTag("bank_sms_background_restricted"),
+    )
+    Text(state.powerSaveText, modifier = Modifier.testTag("bank_sms_power_save"))
+    Text(state.optimizationText, modifier = Modifier.testTag("bank_sms_power_optimization"))
+    Text("Σε Samsung: Μπαταρία → Όρια χρήσης στο παρασκήνιο. Έλεγξε αν το MyFinHub είναι σε αδράνεια ή βαθιά αδράνεια. Αν χρειάζεται, πρόσθεσέ το στις εφαρμογές που δεν τίθενται ποτέ σε αδράνεια. Οι ενδείξεις Android δεν επιβεβαιώνουν την παράδοση SMS.")
+    TextButton(onClick = onOpenAppBattery, enabled = canOpenSettings,
+        modifier = Modifier.testTag("bank_sms_background_app_settings")) {
+        Text("Άνοιγμα ρυθμίσεων εφαρμογής / μπαταρίας")
+    }
+    TextButton(onClick = onOpenOptimizationSettings, enabled = canOpenSettings,
+        modifier = Modifier.testTag("bank_sms_background_optimization_settings")) {
+        Text("Άνοιγμα ρυθμίσεων αδράνειας / βελτιστοποίησης")
+    }
 }
