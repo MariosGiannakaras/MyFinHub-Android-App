@@ -63,7 +63,7 @@ class WebLoanLendingSavingsMoneyProjectionTest {
         assertEquals(-25.37, item.amount, .00001)
         assertEquals("Πληρωμή δανείου", item.typeLabel)
         assertEquals(5.27, item.financeExpenseContribution!!, .00001)
-        assertEquals(5.27, item.categoryContributions.getValue("Δάνεια"), .00001)
+        assertEquals(5.27, requireNotNull(item.categoryContributions).getValue("Δάνεια"), .00001)
         assertTrue(item.isUnsupportedCanonicalEvent)
         val loan = product.moneyState.loans.single()
         assertTrue(loan.hasProtectedLiabilityEvidence)

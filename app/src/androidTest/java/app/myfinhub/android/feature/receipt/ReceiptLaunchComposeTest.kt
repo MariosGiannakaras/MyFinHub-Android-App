@@ -27,6 +27,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -98,8 +100,10 @@ class ReceiptLaunchComposeTest {
     /**
      * Follow the matching semantics node to its backing Android View and enclosing
      * Compose dialog. Other attached windows (including a departing inbox) must not
-     * prevent selecting this exact SMS window. For clipboard actions still require
-     * actual foreground window focus; do not grant clipboard access or fake a paste.
+     * prevent selecting this exact SMS window. Clipboard permission is checked
+     * by Android for the foreground application, not for one particular decor
+     * view. Require real focus in an attached app-owned window and subsequently
+     * require an actual system clipboard read; never grant access or fake a paste.
      */
     @androidx.annotation.RequiresApi(29)
     private fun awaitSmsDialogWindow(tag: String, requireFocus: Boolean): android.view.Window {
@@ -128,8 +132,12 @@ class ReceiptLaunchComposeTest {
                         observation = "matching dialog not attached/shown"
                         return@runOnIdle null
                     }
-                    if (requireFocus && !window.decorView.hasWindowFocus()) {
-                        observation = "matching dialog attached but not focused"
+                    val hostDecor = composeRule.activity.window.decorView
+                    val dialogFocused = window.decorView.hasWindowFocus() || rootView.hasWindowFocus()
+                    val hostFocused = hostDecor.isAttachedToWindow && hostDecor.isShown && hostDecor.hasWindowFocus()
+                    if (requireFocus && !dialogFocused && !hostFocused) {
+                        observation = "matching dialog and activity attached but neither focused; " +
+                            "dialogFlags=${window.attributes.flags}, hostShown=${hostDecor.isShown}"
                         return@runOnIdle null
                     }
                     window
@@ -158,17 +166,29 @@ class ReceiptLaunchComposeTest {
     @Test
     fun userClipboardPasteAcceptsFlattenedBankTextAndAllowsNonSecretScreenshots() {
         showHost()
-        startReceipt("bank_alert_import")
         val message = "ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ 18/10/26 08:17 ΛΟΓ/ΜΟΣ:TEST ACCOUNT " +
             "ΠΟΣΟ=-13 EUR (ΧΡ) ΛΟΓ.ΥΠΟΛ=111.22 ΔΙΑΘ.ΥΠΟΛ=100.50 SAMPLE OWNER SHOP CITY"
         val clipboard = requireNotNull(composeRule.activity.getSystemService(android.content.ClipboardManager::class.java))
         try {
+            // Stage a real copied SMS before navigation, as a user would do in
+            // their messaging app. The foreground transition must not replace
+            // the clipboard with a synthetic field value or grant extra access.
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.runOnIdle {
+                    val decor = composeRule.activity.window.decorView
+                    decor.isAttachedToWindow && decor.isShown && decor.hasWindowFocus()
+                }
+            }
+            composeRule.runOnIdle { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message)) }
+            startReceipt("bank_alert_import")
+            // The matching Compose root can be attached before Android finishes
+            // the inbox-to-manual window handoff. Activate the visible dialog
+            // with a real touch on its title, without typing or opening the IME.
+            composeRule.onNodeWithText("Τραπεζικό SMS").assertIsDisplayed().performTouchInput { click() }
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 awaitSmsDialogWindow("bank_alert_text", requireFocus = true)
             }
-            composeRule.runOnIdle { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message)) }
-            // Verify that the real system clipboard is readable after the window
-            // transition. Do not replace the paste path with synthetic field input.
+            // Verify actual Android clipboard readability AFTER the handoff.
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.runOnIdle {
                     clipboard.primaryClip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString() == message
@@ -177,7 +197,7 @@ class ReceiptLaunchComposeTest {
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 awaitSmsDialogWindow("bank_alert_text", requireFocus = true)
             }
-            composeRule.onNodeWithTag("bank_alert_paste").performClick()
+            composeRule.onNodeWithTag("bank_alert_paste").assertIsEnabled().performTouchInput { click() }
             composeRule.onNodeWithTag("bank_alert_text").assertTextContains(message)
             composeRule.onNodeWithTag("bank_alert_parse").assertIsEnabled().performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
