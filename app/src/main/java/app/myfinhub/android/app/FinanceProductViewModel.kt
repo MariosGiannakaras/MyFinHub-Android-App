@@ -13,6 +13,7 @@ import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
 import app.myfinhub.android.core.data.applyValidatedPendingMutations
 import app.myfinhub.android.core.data.nextPendingReplayBatch
 import app.myfinhub.android.core.data.pendingBatchReceiptMatches
+import app.myfinhub.android.core.data.reviewedAtomicSaveRecipeOrNull
 import app.myfinhub.android.core.data.AppendCanonicalEvent
 import app.myfinhub.android.core.data.CanonicalDataIntegrity
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
@@ -2004,8 +2005,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         }
         // A preflight conflict has not crossed the network boundary. Keep its
         // original NEVER_SENT/NEEDS_REVIEW distinction and the entire suffix.
-        val candidateDocument = runCatching {
-            applyValidatedPendingMutations(serverDocument, eligible)
+        val (candidateDocument, reviewedAtomicMutation) = runCatching {
+            val candidate = applyValidatedPendingMutations(serverDocument, eligible)
+            val recipe = eligible.singleOrNull()?.asMutation()?.reviewedAtomicSaveRecipeOrNull()
+            candidate to recipe
         }.getOrElse { error ->
             renderLocalState(previousProjection, offline = false)
             mutableNotices.emit(
@@ -2035,7 +2038,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             saving = true,
             offline = false,
         )
-        val saved = repository.save(session, candidateDocument, expectedBaseline = baseline)
+        val saved = repository.save(session, candidateDocument, expectedBaseline = baseline,
+            reviewedAtomicMutation = reviewedAtomicMutation)
         if (!matchesSensitiveUiSession(currentSession, session)) return false
         when (saved) {
             is FinanceSyncState.Ready -> {
@@ -2248,7 +2252,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             offline = false,
         )
 
-        val saved = repository.save(session, candidateDocument, expectedBaseline = baseline)
+        val saved = repository.save(session, candidateDocument, expectedBaseline = baseline,
+            reviewedAtomicMutation = mutation.reviewedAtomicSaveRecipeOrNull())
         if (!matchesSensitiveUiSession(currentSession, session)) return
         when (saved) {
             is FinanceSyncState.Ready -> {

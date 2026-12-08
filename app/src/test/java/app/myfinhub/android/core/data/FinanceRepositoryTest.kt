@@ -10,8 +10,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -356,6 +361,95 @@ class FinanceRepositoryTest {
         repository.save(session, document)
         assertEquals(1, api.saveCalls)
         assertEquals("8", (repository.state.value as FinanceSyncState.Ready).envelope.revision)
+    }
+
+    private val atomicBase = CanonicalFinanceDocument(Json.parseToJsonElement("""
+        {"updatedAt":"2026-12-01T00:00:00Z","seed":{
+          "accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}],
+          "snapshots":[{"date":"2026-12-01","balances":{"cash":200,"bank":100}}],
+          "loans":[{"id":"loan","name":"Synthetic loan","accountingMode":"liability-repayment",
+            "total":100,"installment":25,"installments":4,"day":"15",
+            "principalBaseline":{"date":"2026-12-01","principal":80}}]},
+          "state":{"settings":{"expenseCategoryTree":[{"name":"Food","subcategories":[]}]},
+            "events":[],"futureState":{"keep":true}},"futureRoot":{"opaque":42}}
+    """.trimIndent()).jsonObject)
+    private val atomicTime = "2026-12-08T12:00:00Z"
+    private val groupedRecipe get() = AtomicSharedPurchaseMutation.replace(atomicBase,
+        SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE,"2026-12-08",5.0,2.5,"cash","bank",category="Food"),
+        "group","own",atomicTime)
+    private val liabilityRecipe get() = AtomicLoanLiabilityMutation.replace(atomicBase,
+        ExplicitLoanPaymentDraft("payment","loan","2026-12-08","cash",25.37,20.10,4.27,1.0,0,"Food"),atomicTime)
+
+    @Test
+    fun reviewedAtomicCandidateMustBeTheExactRecipeAgainstTheReservedBaseline() {
+        val group = groupedRecipe
+        val liability = liabilityRecipe
+        val grouped = group.applyCandidate(atomicBase)
+        val loan = liability.applyCandidate(atomicBase)
+        requireExactReviewedAtomicSave(atomicBase, grouped, group)
+        requireExactReviewedAtomicSave(atomicBase, loan, liability)
+        assertEquals(group,group.reviewedAtomicSaveRecipeOrNull())
+        assertEquals(liability,liability.reviewedAtomicSaveRecipeOrNull())
+        assertNull(DeleteCanonicalActivity("ordinary",atomicTime).reviewedAtomicSaveRecipeOrNull())
+        val unrelated = atomicBase.copy(raw = atomicBase.raw.updated("state",
+            atomicBase.state.updated("futureState",JsonPrimitive(false))))
+        val replay = group.applyCandidate(unrelated)
+        requireExactReviewedAtomicSave(unrelated,replay,group)
+        assertThrows(IllegalArgumentException::class.java) {
+            requireExactReviewedAtomicSave(unrelated,grouped,group)
+        }
+        val partial = grouped.copy(raw = grouped.raw.updated("state", grouped.state.updated("events",
+            JsonArray(grouped.state.array("events").take(1)))))
+        val piggyback = grouped.copy(raw = grouped.raw.updated("state",grouped.state.updated("futureState",JsonPrimitive(false))))
+        val mixed = liability.applyCandidate(grouped)
+        val alteredLoan = loan.copy(raw = loan.raw.updated("state",loan.state.updated("loanExtra",
+            JsonObject(mapOf("loan" to JsonPrimitive(1))))))
+        for (candidate in listOf(partial,piggyback,mixed,loan)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                requireExactReviewedAtomicSave(atomicBase,candidate,group)
+            }
+        }
+        for (candidate in listOf(alteredLoan,mixed,grouped)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                requireExactReviewedAtomicSave(atomicBase,candidate,liability)
+            }
+        }
+        val changedAnchor = atomicBase.copy(raw = atomicBase.raw.updated("state",atomicBase.state.updated("loanOverrides",
+            JsonObject(mapOf("loan" to atomicBase.seed.array("loans").single().jsonObject.updated("principalBaseline",
+                Json.parseToJsonElement("""{"date":"2026-12-01","principal":79}""").jsonObject))))))
+        assertThrows(IllegalArgumentException::class.java) {
+            requireExactReviewedAtomicSave(changedAnchor,loan,liability)
+        }
+    }
+
+    @Test
+    fun validAtomicRecipesAndOrdinaryRawWritesCannotCrossClosedRepositoryGates() = runBlocking {
+        assertFalse(SHARED_PURCHASE_WRITES_ENABLED)
+        assertFalse(LOAN_LIABILITY_WRITES_ENABLED)
+        val group = groupedRecipe
+        val liability = liabilityRecipe
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(atomicBase,"7","saved")) },
+            save = { ApiResult.Success(CanonicalWriteReceipt("8","saved-again")) },
+        )
+        val repository = repository(api)
+        for ((recipe,candidate) in listOf(group to group.applyCandidate(atomicBase),
+            liability to liability.applyCandidate(atomicBase))) {
+            requireExactReviewedAtomicSave(atomicBase,candidate,recipe)
+            for (review in listOf(null,recipe,DeleteCanonicalActivity("ordinary",atomicTime))) {
+                repository.load(session)
+                val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+                val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
+                assertEquals(ApiFailureKind.INVALID_DATA,result.failure.kind)
+                assertEquals(baseline,result.recoverableEnvelope)
+                assertEquals(0,api.saveCalls)
+            }
+        }
+        repository.load(session)
+        val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+        val unrelated = atomicBase.copy(raw = atomicBase.raw.updated("state",atomicBase.state.updated("futureState",JsonPrimitive(false))))
+        assertTrue(repository.save(session,unrelated,baseline) is FinanceSyncState.Ready)
+        assertEquals(1,api.saveCalls)
     }
 
     @Test

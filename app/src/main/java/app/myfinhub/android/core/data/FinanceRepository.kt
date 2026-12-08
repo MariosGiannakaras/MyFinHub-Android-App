@@ -82,6 +82,7 @@ class FinanceRepository(
         session: AuthSession,
         document: CanonicalFinanceDocument,
         expectedBaseline: CanonicalFinanceEnvelope? = null,
+        reviewedAtomicMutation: CanonicalFinanceMutation? = null,
     ): FinanceSyncState? {
         // Compare the reviewed baseline under the same gate that reserves the write.
         // No overlapping write may reuse an optimistic revision.
@@ -103,10 +104,28 @@ class FinanceRepository(
                         // actual authoritative baseline, including candidates that bypassed
                         // an ordinary mutation helper or were rebuilt during reconnect.
                         require(document.seed == baseline.document.seed)
-                        document.requireValidChangedLegacyAllocations(baseline.document)
-                        if (!SHARED_PURCHASE_WRITES_ENABLED) requireUnchangedSharedPurchaseRows(
-                            baseline.document.state.array("events"), document.state.array("events"),
-                        )
+                        when (reviewedAtomicMutation) {
+                            null -> {
+                                document.requireValidChangedLegacyAllocations(baseline.document)
+                                // Ordinary writes must preserve protected groups even after activation.
+                                requireUnchangedSharedPurchaseRows(
+                                    baseline.document.state.array("events"), document.state.array("events"),
+                                )
+                            }
+                            is AtomicSharedPurchaseMutation -> {
+                                require(expectedBaseline != null && SHARED_PURCHASE_WRITES_ENABLED) {
+                                    SHARED_PURCHASE_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
+                            is AtomicLoanLiabilityMutation -> {
+                                require(expectedBaseline != null && LOAN_LIABILITY_WRITES_ENABLED) {
+                                    LOAN_LIABILITY_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
+                            else -> error("Only a dedicated atomic finance recipe can authorize protected changes.")
+                        }
                     }.isSuccess) {
                     FinanceSyncState.Error(
                         failure = ApiResult.Failure(ApiFailureKind.INVALID_DATA),

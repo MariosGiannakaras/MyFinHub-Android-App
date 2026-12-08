@@ -61,13 +61,16 @@ internal suspend fun runDisposableFinanceParity(
     suspend fun group(recipe: AtomicSharedPurchaseMutation) {
         val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-group").asMutation() as AtomicSharedPurchaseMutation
         val candidate = durable.applyCandidate(current.document)
+        requireExactReviewedAtomicSave(current.document,candidate,durable)
         write("group candidate",candidate)
         assertTrue("Complete grouped receipt must survive server roundtrip",durable.candidateSatisfiedBy(current.document))
         assertFalse("Production gate must remain closed",durable.satisfiedBy(current.document))
     }
     suspend fun liability(recipe: AtomicLoanLiabilityMutation, source: CanonicalFinanceDocument = current.document) {
         val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-loan").asMutation() as AtomicLoanLiabilityMutation
-        write("liability candidate",durable.applyCandidate(source))
+        val candidate = durable.applyCandidate(source)
+        requireExactReviewedAtomicSave(source,candidate,durable)
+        write("liability candidate",candidate)
         assertTrue("Complete loan receipt must survive server roundtrip",durable.candidateSatisfiedBy(current.document))
         assertFalse("Production gate must remain closed",durable.satisfiedBy(current.document))
     }
