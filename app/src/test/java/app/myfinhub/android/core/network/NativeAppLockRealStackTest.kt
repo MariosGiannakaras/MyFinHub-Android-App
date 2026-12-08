@@ -16,6 +16,7 @@ import java.net.Proxy
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.delay
@@ -28,6 +29,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
@@ -51,6 +53,7 @@ class NativeAppLockRealStackTest {
     private val jsonType = "application/json".toMediaType()
     private lateinit var key: String
     private lateinit var client: OkHttpClient
+    private lateinit var rawFixtureClient: OkHttpClient
     private lateinit var gateway: SupabaseAuthGateway
     private lateinit var lock: NativeAppLockApi
 
@@ -71,16 +74,25 @@ class NativeAppLockRealStackTest {
                 .eventListener(object : EventListener() {
                     override fun callFailed(call: Call, ioe: IOException) {
                         // Fixed categories only. Never print request, URL, exception message or headers.
-                        val kind = when (ioe) {
-                            is SocketTimeoutException -> "TIMEOUT"
-                            is EOFException -> "EOF"
-                            is ProtocolException -> "PROTOCOL"
-                            is SocketException -> "SOCKET"
+                        val causes = generateSequence<Throwable>(ioe) { it.cause }.take(8).toList()
+                        val kind = when {
+                            causes.any { it is SocketTimeoutException } -> "TIMEOUT"
+                            causes.any { it is EOFException } -> "EOF"
+                            causes.any { it is ProtocolException } -> "PROTOCOL"
+                            causes.any { it is SocketException } -> "SOCKET"
                             else -> "OTHER_IO"
                         }
                         println("ISOLATED_HTTP_TRANSPORT=$kind")
                     }
                 }).build()
+            // Raw HTTP setup/negative probes are test harness traffic, not the
+            // native API. Keep them on fresh loopback connections: the TOTP
+            // wait can outlive the local Node server's idle keep-alive window.
+            // Never resend an ambiguous POST. The actual native auth/finance
+            // clients retain the real production connection and retry policy.
+            rawFixtureClient = client.newBuilder()
+                .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+                .build()
             val configuration = AppConfiguration(web, supabase, key)
             gateway = SupabaseAuthGateway(configuration, client)
             lock = NativeAppLockApi(configuration, client)
@@ -258,7 +270,7 @@ class NativeAppLockRealStackTest {
         bearer?.let { builder.header("Authorization", "Bearer $it") }
         headers.forEach { (name, value) -> builder.header(name, value) }
         builder.method(method, body?.toRequestBody(jsonType))
-        return client.newCall(builder.build()).execute().use { response ->
+        return rawFixtureClient.newCall(builder.build()).execute().use { response ->
             Reply(response.code, runCatching { Json.parseToJsonElement(response.body.string()) }.getOrNull())
         }
     }
