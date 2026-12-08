@@ -5,8 +5,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Synthetic reviewed candidate only. No UI, queue intent, repository save, or
- * CanonicalFinanceMutation can invoke a production liability write yet. */
+/** Synthetic reviewed candidate only. The dedicated recipe must still pass
+ * the closed compatibility gate before any live write can occur. */
 internal data class ExplicitLoanPaymentDraft(
     val id: String, val loanId: String, val date: String, val accountId: String,
     val gross: Double, val principal: Double, val interest: Double, val fee: Double,
@@ -46,11 +46,11 @@ private fun CanonicalFinanceDocument.liabilityLoans(): List<JsonObject> {
 
 private fun JsonObject.isExternalLiability() = !isOwnLoan() && string("accountingMode") == "liability-repayment"
 
-private fun CanonicalFinanceDocument.requireCandidateLoan(loanId: String): JsonObject =
+internal fun CanonicalFinanceDocument.requireCandidateLoan(loanId: String): JsonObject =
     requireNotNull(liabilityLoans().singleOrNull { it.loanText("id") == loanId && it.isExternalLiability() })
         .also { require(liabilityLoans().count { row -> row.string("id") == loanId } == 1) }
 
-private fun CanonicalFinanceDocument.requireLiabilityCandidateState() {
+internal fun CanonicalFinanceDocument.requireLiabilityCandidateState() {
     val events = state.array("events").filterIsInstance<JsonObject>()
     val loans = liabilityLoans()
     for (event in events) {
@@ -101,7 +101,8 @@ internal fun CanonicalFinanceDocument.previewExplicitLoanPayment(
     val rows = rawEvents.filterIsInstance<JsonObject>()
     require(rows.size == rawEvents.size)
     val matches = rows.filter { it.string("id") == draft.id }
-    require(effectiveLegacyTransactions().none { it.id == draft.id })
+    require(!hasLoanPaymentLegacyId(draft.id))
+    requireLoanPaymentUnreferenced(draft.id)
     if (expected == null) require(matches.isEmpty()) else {
         require(matches.singleOrNull() == expected && expected.loanText("kind") == "loan_payment" &&
             expected.loanText("loanId") == draft.loanId && !expected.loanText("updatedAt").isNullOrBlank() &&
@@ -112,19 +113,7 @@ internal fun CanonicalFinanceDocument.previewExplicitLoanPayment(
     val excluding = copy(raw = raw.updated("state", state.updated("events", JsonArray(rows.filter { it.string("id") != draft.id }))))
     val remaining = excluding.canonicalLoanBalanceRows().single { it.id == draft.loanId }.remainingInstallments
     require(draft.completedInstallments in 0..remaining)
-    val event = JsonObject(buildMap {
-        putAll(expected.orEmpty())
-        put("id", JsonPrimitive(draft.id)); put("kind", JsonPrimitive("loan_payment")); put("loanId", JsonPrimitive(draft.loanId))
-        put("date", JsonPrimitive(draft.date)); put("accountId", JsonPrimitive(draft.accountId)); put("amount", JsonPrimitive(draft.gross))
-        put("note", JsonPrimitive(draft.note)); put("installmentCount", JsonPrimitive(draft.completedInstallments))
-        if (draft.category.isNotBlank()) put("category", JsonPrimitive(draft.category)) else remove("category")
-        if (draft.subcategory.isNotBlank()) put("subcategory", JsonPrimitive(draft.subcategory)) else remove("subcategory")
-        put("loanAllocation", JsonObject(mapOf("principal" to JsonPrimitive(draft.principal),
-            "interest" to JsonPrimitive(draft.interest), "fee" to JsonPrimitive(draft.fee))))
-        put("legs", JsonArray(listOf(JsonObject(mapOf("accountId" to JsonPrimitive(draft.accountId), "amount" to JsonPrimitive(-draft.gross))))))
-        put("createdAt", expected?.get("createdAt") ?: JsonPrimitive(nowIso)); put("updatedAt", JsonPrimitive(nowIso))
-    })
-    event.requireExplicitLoanWire()
+    val event = draft.toExplicitLoanEvent(nowIso, expected)
     return candidateWithEvents(if (expected == null) rows + event else rows.map { if (it == expected) event else it })
 }
 
@@ -132,10 +121,38 @@ internal fun CanonicalFinanceDocument.previewRemoveExplicitLoanPayment(expected:
     require(expected.loanText("kind") == "loan_payment" && !expected.loanText("updatedAt").isNullOrBlank())
     val id = requireNotNull(expected.loanText("id"))
     val loan = requireCandidateLoan(requireNotNull(expected.loanText("loanId")))
+    require(!hasLoanPaymentLegacyId(id))
+    requireLoanPaymentUnreferenced(id)
     val anchor = loan.obj("principalBaseline").string("date")
     require(anchor == null || expected.string("date").orEmpty() > anchor)
     val rawEvents = state.array("events")
     val rows = rawEvents.filterIsInstance<JsonObject>()
     require(rows.size == rawEvents.size && rows.singleOrNull { it.string("id") == id } == expected)
     return candidateWithEvents(rows.filterNot { it == expected })
+}
+
+/** Deterministic receipt construction shared by preview and durable recipe decoding. */
+internal fun ExplicitLoanPaymentDraft.toExplicitLoanEvent(nowIso: String, expected: JsonObject?): JsonObject {
+    return JsonObject(buildMap {
+        putAll(expected.orEmpty())
+        put("id", JsonPrimitive(id)); put("kind", JsonPrimitive("loan_payment")); put("loanId", JsonPrimitive(loanId))
+        put("date", JsonPrimitive(date)); put("accountId", JsonPrimitive(accountId)); put("amount", JsonPrimitive(gross))
+        put("note", JsonPrimitive(note)); put("installmentCount", JsonPrimitive(completedInstallments))
+        if (category.isNotBlank()) put("category", JsonPrimitive(category)) else remove("category")
+        if (subcategory.isNotBlank()) put("subcategory", JsonPrimitive(subcategory)) else remove("subcategory")
+        put("loanAllocation", JsonObject(mapOf("principal" to JsonPrimitive(principal),
+            "interest" to JsonPrimitive(interest), "fee" to JsonPrimitive(fee))))
+        put("legs", JsonArray(listOf(JsonObject(mapOf("accountId" to JsonPrimitive(accountId), "amount" to JsonPrimitive(-gross))))))
+        put("createdAt", expected?.get("createdAt") ?: JsonPrimitive(nowIso)); put("updatedAt", JsonPrimitive(nowIso))
+    }).also { it.requireExplicitLoanWire() }
+}
+
+internal fun CanonicalFinanceDocument.hasLoanPaymentLegacyId(id: String): Boolean =
+    effectiveLegacyTransactions().any { it.id == id } ||
+        (seed.array("transactions") + state.array("customTransactions")).filterIsInstance<JsonObject>()
+            .any { it.string("id") == id }
+
+internal fun CanonicalFinanceDocument.requireLoanPaymentUnreferenced(id: String) {
+    require(id !in sharedPurchaseProtectedEventIds())
+    require(state.array("events").filterIsInstance<JsonObject>().none { it.string("feeForEventId") == id })
 }

@@ -143,6 +143,34 @@ class EncryptedFinanceLocalStoreTest {
     }
 
     @Test
+    fun disabledLoanRecipeSurvivesEncryptedReconstructionWithoutAcknowledgingOrApplying() = runBlocking {
+        val baseline = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash"}],"loans":[{"id":"loan","name":"Δάνειο",
+              "accountingMode":"liability-repayment","total":100,"installment":25,"installments":4,
+              "principalBaseline":{"date":"2026-09-01","principal":80}}]},"state":{"settings":{},"events":[]}}
+        """.trimIndent()).jsonObject)
+        val recipe = AtomicLoanLiabilityMutation.replace(baseline, ExplicitLoanPaymentDraft("payment", "loan",
+            "2026-09-03", "cash", 25.37, 20.10, 4.27, 1.0, 1, "Δάνεια"), NOW)
+        val intent = PendingCanonicalMutationIntent.fromMutation(recipe, "loan", PendingMutationSyncState.NEEDS_REVIEW)
+        val tail = PendingCanonicalMutationIntent.fromMutation(AppendCanonicalEvent(event("evt-tail", "Tail"), NOW), "tail")
+        val snapshot = FinanceLocalSnapshot("owner-user", baseline, listOf(intent, tail), NOW)
+        store.save(snapshot)
+        val reopened = requireNotNull(EncryptedFinanceLocalStore(context).load(snapshot.userId))
+        assertEquals(snapshot, reopened)
+        val restored = reopened.pendingMutations.first().asMutation() as AtomicLoanLiabilityMutation
+        assertEquals(recipe.applyCandidate(baseline), restored.applyCandidate(baseline))
+        assertFalse(intent.isSatisfiedBy(restored.applyCandidate(baseline)))
+        assertEquals("loan", projectPendingMutationPrefix(reopened.serverDocument, reopened.pendingMutations).blockedIntentId)
+        assertEquals(baseline, projectPendingMutationPrefix(reopened.serverDocument, reopened.pendingMutations).document)
+        assertTrue(nextPendingReplayBatch(reopened.pendingMutations, false).isEmpty())
+        assertEquals(listOf(intent), nextPendingReplayBatch(reopened.pendingMutations, true))
+        assertEquals(listOf(intent), undoLatestNeverSentPendingMutation(reopened.pendingMutations))
+        val bad = intent.copy(payload = intent.payload.updated("after", JsonPrimitive(false)))
+        assertTrue(runCatching { store.save(snapshot.copy(pendingMutations = listOf(intent, bad.copy(intentId = "bad")))) }.isFailure)
+        assertEquals(snapshot, EncryptedFinanceLocalStore(context).load(snapshot.userId))
+    }
+
+    @Test
     fun disabledGroupRecipeRemainsReadableAndDurableButMalformedSuffixCannotOverwriteIt() = runBlocking {
         val baseline = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}]},

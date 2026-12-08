@@ -64,6 +64,7 @@ enum class PendingMutationKind {
     UPSERT_LOAN_METADATA,
     DELETE_SAVINGS_GOAL,
     SHARED_PURCHASE,
+    LOAN_LIABILITY_PAYMENT,
 }
 
 data class PendingCanonicalMutationIntent(
@@ -83,6 +84,7 @@ data class PendingCanonicalMutationIntent(
         get() = when (kind) {
             PendingMutationKind.APPEND_EVENT -> appendedEventId
             PendingMutationKind.SHARED_PURCHASE -> payload.string("rootId")
+            PendingMutationKind.LOAN_LIABILITY_PAYMENT -> payload.string("eventId")
             PendingMutationKind.EDIT_ACTIVITY,
             PendingMutationKind.DELETE_ACTIVITY -> payload.string("transactionId")
             else -> null
@@ -112,6 +114,10 @@ data class PendingCanonicalMutationIntent(
             if (kind == PendingMutationKind.SHARED_PURCHASE) return runCatching {
                 AtomicSharedPurchaseMutation.fromPayload(payload).deletedIds
             }.getOrDefault(emptySet())
+            if (kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT) return runCatching {
+                val mutation = AtomicLoanLiabilityMutation.fromPayload(payload)
+                if (mutation.isRemoval) setOf(mutation.eventId) else emptySet()
+            }.getOrDefault(emptySet())
             if (kind != PendingMutationKind.DELETE_ACTIVITY) return emptySet()
             val id = affectedTransactionId ?: return emptySet()
             val group = (payload["expectedLinkedFee"] as? JsonObject)?.let {
@@ -127,6 +133,7 @@ data class PendingCanonicalMutationIntent(
 
     fun asMutation(): CanonicalFinanceMutation = when (kind) {
         PendingMutationKind.SHARED_PURCHASE -> AtomicSharedPurchaseMutation.fromPayload(payload)
+        PendingMutationKind.LOAN_LIABILITY_PAYMENT -> AtomicLoanLiabilityMutation.fromPayload(payload)
         PendingMutationKind.UPSERT_LOAN_METADATA -> UpsertCanonicalLoanMetadata(
             source = payload.string("source").orEmpty(),
             loan = payload["loan"] as? JsonObject
@@ -515,7 +522,10 @@ data class PendingCanonicalMutationIntent(
      * target left to mutate, so it must not poison persistence or be replayed against a missing id.
      */
     fun isSatisfiedBy(document: CanonicalFinanceDocument): Boolean =
-        if (affectedTransactionIds.any { it in document.unsupportedCanonicalEventIds() } ||
+        if (kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT) runCatching {
+            AtomicLoanLiabilityMutation.fromPayload(payload).satisfiedBy(document)
+        }.getOrDefault(false)
+        else if (affectedTransactionIds.any { it in document.unsupportedCanonicalEventIds() } ||
             (kind == PendingMutationKind.LINK_EVENT_COUNTERPARTY &&
                 payload.string("eventId") in document.unsupportedCanonicalEventIds())) false
         else if (kind in setOf(PendingMutationKind.APPEND_EVENT, PendingMutationKind.EDIT_ACTIVITY,
@@ -527,6 +537,8 @@ data class PendingCanonicalMutationIntent(
         PendingMutationKind.SHARED_PURCHASE -> runCatching {
             AtomicSharedPurchaseMutation.fromPayload(payload).satisfiedBy(document)
         }.getOrDefault(false)
+        // handled before the generic unsupported-event check
+        PendingMutationKind.LOAN_LIABILITY_PAYMENT -> false
         PendingMutationKind.UPSERT_LOAN_METADATA ->
             runCatching { (asMutation() as UpsertCanonicalLoanMetadata).satisfiedBy(document) }
                 .getOrDefault(false)
@@ -832,6 +844,9 @@ data class PendingCanonicalMutationIntent(
         ): PendingCanonicalMutationIntent = when (mutation) {
             is AtomicSharedPurchaseMutation -> PendingCanonicalMutationIntent(
                 intentId,PendingMutationKind.SHARED_PURCHASE,mutation.payload,syncState,
+            )
+            is AtomicLoanLiabilityMutation -> PendingCanonicalMutationIntent(
+                intentId, PendingMutationKind.LOAN_LIABILITY_PAYMENT, mutation.payload, syncState,
             )
             is UpsertCanonicalLoanMetadata -> PendingCanonicalMutationIntent(
                 intentId = intentId, kind = PendingMutationKind.UPSERT_LOAN_METADATA,
@@ -1359,9 +1374,9 @@ fun compactPendingMutationIntents(
     val transactionId = next.affectedTransactionId
     // A linked group is one durable intent. Never collapse an edit/delete against
     // one of its rows or discard an earlier pair snapshot.
-    val nextIsGroup = next.kind == PendingMutationKind.SHARED_PURCHASE || "expectedLinkedFee" in next.payload || "linkedFee" in next.payload
+    val nextIsGroup = next.kind.isAtomicFinanceRecipe() || "expectedLinkedFee" in next.payload || "linkedFee" in next.payload
     if (nextIsGroup || current.any { queued ->
-            (queued.kind == PendingMutationKind.SHARED_PURCHASE || "expectedLinkedFee" in queued.payload || "linkedFee" in queued.payload) &&
+            (queued.kind.isAtomicFinanceRecipe() || "expectedLinkedFee" in queued.payload || "linkedFee" in queued.payload) &&
                 queued.affectedTransactionIds.any { it in next.affectedTransactionIds }
         }) return current + next
     if (next.kind == PendingMutationKind.DELETE_ACTIVITY && !transactionId.isNullOrBlank()) {
@@ -1445,7 +1460,7 @@ fun reconcileSatisfiedPendingMutations(
 }
 
 /**
- * One grouped operation is exactly one server revision/history point. Never send
+ * One grouped or explicit liability operation is exactly one server revision/history point. Never send
  * a subsequent edit/repayment/removal with the preceding group: after an ambiguous
  * response its exact reviewed receipt would no longer describe the saved state.
  * Ordinary intents keep their existing batching, and ambiguous work is never
@@ -1458,9 +1473,12 @@ internal fun nextPendingReplayBatch(
     val eligible = if (includeNeedsReview) pending else pending.takeWhile {
         it.syncState == PendingMutationSyncState.NEVER_SENT
     }
-    if (eligible.firstOrNull()?.kind == PendingMutationKind.SHARED_PURCHASE) return eligible.take(1)
-    return eligible.takeWhile { it.kind != PendingMutationKind.SHARED_PURCHASE }
+    if (eligible.firstOrNull()?.kind?.isAtomicFinanceRecipe() == true) return eligible.take(1)
+    return eligible.takeWhile { !it.kind.isAtomicFinanceRecipe() }
 }
+
+private fun PendingMutationKind.isAtomicFinanceRecipe() =
+    this == PendingMutationKind.SHARED_PURCHASE || this == PendingMutationKind.LOAN_LIABILITY_PAYMENT
 
 /** One successful mutable save advances exactly one finance revision. A stale
  * repository Ready value or a mismatched write candidate cannot acknowledge a queue. */
@@ -1496,7 +1514,7 @@ internal fun applyValidatedPendingMutations(
  * Decode the complete queue even after a blocked prefix; unknown/malformed
  * serialized recipes and structurally invalid successful results still fail
  * closed. A known recipe whose preconditions no longer hold (including the
- * disabled shared-purchase contract) must remain encrypted for review/undo,
+ * disabled shared-purchase/liability contract) must remain encrypted for review/undo,
  * rather than put the entire owner's valid server snapshot into recovery hold.
  */
 internal fun requireReconstructablePendingQueue(

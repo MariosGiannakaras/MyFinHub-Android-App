@@ -2561,6 +2561,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             label = when (pending.kind) {
                 PendingMutationKind.APPEND_EVENT -> "Νέα κίνηση"
                 PendingMutationKind.SHARED_PURCHASE -> "Ομαδοποιημένη πληρωμή"
+                PendingMutationKind.LOAN_LIABILITY_PAYMENT -> "Πληρωμή δανείου"
                 PendingMutationKind.CONFIRM_LENDING_PLAN -> "Επιβεβαίωση προγράμματος επιστροφής"
                 PendingMutationKind.EDIT_ACTIVITY -> "Επεξεργασία κίνησης"
                 PendingMutationKind.DELETE_ACTIVITY -> "Διαγραφή κίνησης"

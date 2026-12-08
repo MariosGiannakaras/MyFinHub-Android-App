@@ -46,7 +46,7 @@ fun CanonicalFinanceDocument.canonicalLoanInstallmentPaymentPlan(
 }
 
 /** Web #702 rejects changed card_payment rows with loanId but no cardId.
- * The non-card principal/interest/fee model is still pending (M4b). */
+ * The accepted #704 non-card contract is not deployed; the ordinary path remains closed. */
 internal const val UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE =
     "Η καταχώριση πληρωμής αυτής της υποχρέωσης δεν υποστηρίζεται ακόμη. Το ιστορικό παραμένει διαθέσιμο."
 
@@ -57,7 +57,7 @@ internal fun JsonObject.isUnsupportedGenericLoanSettlement(): Boolean =
 /**
  * Web ContextualQuickAdd loan payment semantics routed through the SAME strict
  * createCanonicalTransactionEntryMutation / AppendCanonicalEvent pipeline.
- * Does not create an invented "loan_payment" EventKind or an extra finance store.
+ * Does not route accepted explicit "loan_payment" rows through the ordinary finance store.
  */
 fun createCanonicalLoanPaymentMutation(
     document: CanonicalFinanceDocument,
