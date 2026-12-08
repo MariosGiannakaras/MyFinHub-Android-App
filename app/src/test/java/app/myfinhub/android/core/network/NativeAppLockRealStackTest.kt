@@ -346,7 +346,14 @@ class NativeAppLockRealStackTest {
         repeat(35) {
             val code = totp(secret)
             // Avoid expiration at the end of a TOTP time window.
-            if (code != previous && (System.currentTimeMillis() / 1000) % 30 < 23) return code
+            if (code != previous && (System.currentTimeMillis() / 1000) % 30 < 23) {
+                // The controlled cross-window TOTP pause can leave a closed
+                // local server socket in the native client's idle pool. End
+                // that test-only transport epoch before the next request,
+                // without replacing the client or replaying any HTTP call.
+                client.connectionPool.evictAll()
+                return code
+            }
             delay(1_000)
         }
         error("Fresh TOTP window unavailable")
