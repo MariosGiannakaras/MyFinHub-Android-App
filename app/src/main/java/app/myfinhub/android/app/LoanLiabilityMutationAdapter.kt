@@ -36,8 +36,8 @@ internal sealed interface LoanLiabilityEditorAction {
     data object Remove: LoanLiabilityEditorAction
 }
 
-/** No active UI invokes this entry point yet. No optimistic save or queue
- * dispatch while compatibility is unverified, even for an already-known row. */
+/** No optimistic save or queue dispatch while compatibility is unverified,
+ * even for an already-known row. The contextual UI also has a closed gate. */
 internal fun createLoanLiabilityEditorMutation(document: CanonicalFinanceDocument, review: LoanLiabilityEditorReview,
                                                action: LoanLiabilityEditorAction, nowIso: String): AtomicLoanLiabilityMutation {
     require(LOAN_LIABILITY_WRITES_ENABLED) { LOAN_LIABILITY_DEPLOYMENT_PENDING }

@@ -228,6 +228,7 @@ internal fun MyFinHubAppContent(
     onCompleteScheduled: (app.myfinhub.android.feature.plan.ScheduledCompletionRequest) -> Unit = {},
     onCloseScheduled: (String, String) -> Unit = { _, _ -> },
     onRecordLoanPayment: (String, String, String, Int, Double?, String?) -> Unit = { _, _, _, _, _, _ -> },
+    onManageLoanLiability: ((LoanLiabilityEditorReview, LoanLiabilityEditorAction) -> Unit)? = null,
     onSaveLoanMetadata: ((app.myfinhub.android.feature.money.LoanMetadataEditRequest) -> Unit)? = null,
     onConfirmLendingPlan: ((app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit)? = null,
     onWriteOffLending: ((app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit)? = null,
@@ -981,6 +982,15 @@ internal fun MyFinHubAppContent(
                         onBack = { activeBackStack.removeLastOrNull() },
                         onRecordPayment = onRecordLoanPayment,
                         onSaveLoanMetadata = onSaveLoanMetadata,
+                        liabilityDocument = if (app.myfinhub.android.core.data.LOAN_LIABILITY_WRITES_ENABLED) {
+                            remember(backupFinanceDocument) {
+                                backupFinanceDocument?.let { app.myfinhub.android.core.data.CanonicalFinanceDocument(it) }
+                            }
+                        } else null,
+                        liabilityCategories = quickEntryState.expenseCategories,
+                        onManageLiability = onManageLoanLiability.takeIf {
+                            app.myfinhub.android.core.data.LOAN_LIABILITY_WRITES_ENABLED
+                        },
                         expenseCategories = planState.budgetCategories,
                         mutationBlocked = planMutationInFlight || planMutationBlocked,
                     )

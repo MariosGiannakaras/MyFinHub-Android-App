@@ -1074,6 +1074,31 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         applyMutation(mutation)
     }
 
+    /** Exact reviewed loan closure, through the same session-fenced mutation boundary. */
+    internal fun manageLoanLiability(review: LoanLiabilityEditorReview, action: LoanLiabilityEditorAction) {
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (!app.myfinhub.android.core.data.LOAN_LIABILITY_WRITES_ENABLED) {
+            mutableNotices.tryEmit(UserNotice(
+                message = app.myfinhub.android.core.data.LOAN_LIABILITY_DEPLOYMENT_PENDING,
+                details = "Η κοινή παραγωγική σύμβαση δεν έχει επιβεβαιωθεί.",
+                diagnosticCode = "MFH-APP-LOAN-LIABILITY-DEPLOYMENT",
+            ))
+            return
+        }
+        val mutation = runCatching {
+            createLoanLiabilityEditorMutation(ready.projection.document, review, action, Instant.now().toString())
+        }.getOrElse {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η πληρωμή δανείου δεν μπορεί να εφαρμοστεί με ασφάλεια.",
+                details = "Έλεγξε ξανά την κατανομή και την τρέχουσα κατάσταση του δανείου.",
+                diagnosticCode = "MFH-APP-LOAN-LIABILITY-INVALID",
+            ))
+            return
+        }
+        applyMutation(mutation)
+    }
+
     /** Reviewed lending actions use the same durable, session-fenced finance mutation path. */
     fun confirmLendingPlan(review: CanonicalLendingPlanReview) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return

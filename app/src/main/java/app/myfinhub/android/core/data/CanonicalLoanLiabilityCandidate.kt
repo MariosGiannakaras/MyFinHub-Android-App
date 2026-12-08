@@ -108,6 +108,23 @@ internal fun CanonicalFinanceDocument.previewExplicitLoanPayment(
             expected.loanText("loanId") == draft.loanId && !expected.loanText("updatedAt").isNullOrBlank() &&
             !expected.loanText("createdAt").isNullOrBlank())
     }
+    // Validate changed purpose against the current canonical taxonomy. A
+    // retained historical category/alias is not rewritten merely by editing.
+    val category = draft.category
+    val sub = draft.subcategory
+    if (expected == null || expected.string("category").orEmpty() != category ||
+        expected.string("subcategory").orEmpty() != sub) {
+        require(category == category.trim() && sub == sub.trim())
+        require(category.isNotBlank() || sub.isBlank())
+        val tree = canonicalCategoryTaxonomy("expense")
+        val flat = settingsObject().array("expenseCategories").mapNotNull { (it as? JsonPrimitive)?.content }
+        if (category.isNotBlank()) {
+            if (tree.isNotEmpty()) {
+                val row = requireNotNull(tree.singleOrNull { it.name == category })
+                require(sub.isBlank() || sub in row.subcategories)
+            } else if (flat.isNotEmpty()) require(category in flat && sub.isBlank())
+        }
+    }
     val anchor = loan.obj("principalBaseline").string("date")
     require(anchor == null || (draft.date > anchor && (expected == null || expected.string("date").orEmpty() > anchor)))
     val excluding = copy(raw = raw.updated("state", state.updated("events", JsonArray(rows.filter { it.string("id") != draft.id }))))
@@ -142,7 +159,13 @@ internal fun ExplicitLoanPaymentDraft.toExplicitLoanEvent(nowIso: String, expect
         if (subcategory.isNotBlank()) put("subcategory", JsonPrimitive(subcategory)) else remove("subcategory")
         put("loanAllocation", JsonObject(mapOf("principal" to JsonPrimitive(principal),
             "interest" to JsonPrimitive(interest), "fee" to JsonPrimitive(fee))))
-        put("legs", JsonArray(listOf(JsonObject(mapOf("accountId" to JsonPrimitive(accountId), "amount" to JsonPrimitive(-gross))))))
+        val previousLeg = (expected?.get("legs") as? JsonArray)?.singleOrNull() as? JsonObject
+        val extra = previousLeg?.filterKeys { it != "accountId" && it != "amount" }.orEmpty()
+        // Unknown leg metadata cannot be silently discarded or reassigned.
+        require(extra.isEmpty() || (previousLeg?.string("accountId") == accountId &&
+            previousLeg?.number("amount") == -gross))
+        put("legs", JsonArray(listOf(JsonObject(extra + mapOf(
+            "accountId" to JsonPrimitive(accountId), "amount" to JsonPrimitive(-gross))))))
         put("createdAt", expected?.get("createdAt") ?: JsonPrimitive(nowIso)); put("updatedAt", JsonPrimitive(nowIso))
     }).also { it.requireExplicitLoanWire() }
 }

@@ -2,6 +2,13 @@ package app.myfinhub.android.feature.money
 
 import app.myfinhub.android.core.data.UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE
 import app.myfinhub.android.core.data.CanonicalLoanPrincipalProjection
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.string
+import app.myfinhub.android.app.LoanLiabilityEditorReview
+import app.myfinhub.android.app.LoanLiabilityEditorAction
+import app.myfinhub.android.app.captureLoanLiabilityEditorReview
+import app.myfinhub.android.feature.quickentry.QuickEntryCategoryOption
+import java.util.UUID
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1040,6 +1047,8 @@ private fun CanonicalLoanFinanceRow(
     accounts: List<MoneyAccount>,
     onPay: () -> Unit,
     onEdit: (() -> Unit)? = null,
+    onExplicitPayment: (() -> Unit)? = null,
+    onExplicitCorrection: ((String) -> Unit)? = null,
 ) {
     var showHistory by rememberSaveable(loan.id) { mutableStateOf(false) }
     var historyLimit by rememberSaveable(loan.id) { mutableStateOf(10) }
@@ -1119,7 +1128,14 @@ private fun CanonicalLoanFinanceRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (!eligible && !duplicateIdentity && loan.liabilityRepayment && !loan.isSelfLoan &&
+            if (onExplicitPayment != null) {
+                TextButton(
+                    enabled = !mutationBlocked,
+                    onClick = onExplicitPayment,
+                    modifier = Modifier.fillMaxWidth().testTag("loan_explicit_payment_" + loan.id),
+                ) { Text("Καταχώριση πληρωμής δανείου") }
+            }
+            if (onExplicitPayment == null && !eligible && !duplicateIdentity && loan.liabilityRepayment && !loan.isSelfLoan &&
                 loan.remaining > 0.005 && loan.remainingInstallments > 0) {
                 Text(
                     UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE,
@@ -1186,6 +1202,14 @@ private fun CanonicalLoanFinanceRow(
                                         Text("$label: ${amountVisibilityText(formatCanonicalEuro(amount), amountsVisible)}",
                                             style = MaterialTheme.typography.bodySmall)
                                     }
+                                    if (allocation != null && onExplicitCorrection != null &&
+                                        entry.eventId.isNotBlank() && history.count { it.eventId == entry.eventId } == 1) {
+                                        TextButton(
+                                            enabled = !mutationBlocked,
+                                            onClick = { onExplicitCorrection(entry.eventId) },
+                                            modifier = Modifier.fillMaxWidth().testTag("loan_explicit_edit_" + entry.eventId),
+                                        ) { Text("Διόρθωση / διαγραφή πληρωμής") }
+                                    }
                                 }
                             }
                         }
@@ -1207,15 +1231,51 @@ private fun CanonicalLoanFinanceRow(
 
 /** Mirrors Web LoansPage active/completed groups and client-only sorting. */
 @Composable
-fun CanonicalLoansScreen(
+internal fun CanonicalLoansScreen(
     state: MoneyUiState,
     onBack: () -> Unit,
     onRecordPayment: (String, String, String, Int, Double?, String?) -> Unit = { _, _, _, _, _, _ -> },
     onSaveLoanMetadata: ((LoanMetadataEditRequest) -> Unit)? = null,
     expenseCategories: List<String> = emptyList(),
     mutationBlocked: Boolean = false,
+    liabilityDocument: CanonicalFinanceDocument? = null,
+    liabilityCategories: List<QuickEntryCategoryOption> = emptyList(),
+    onManageLiability: ((LoanLiabilityEditorReview, LoanLiabilityEditorAction) -> Unit)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
+    // Opening captures the exact loan and all linked rows, not just their IDs.
+    var liabilityReview by remember { mutableStateOf<LoanLiabilityEditorReview?>(null) }
+    var liabilityUnavailable by remember { mutableStateOf(false) }
+    fun explicitEligible(loan: LoanItem): Boolean = liabilityDocument != null && onManageLiability != null &&
+        loan.liabilityRepayment && !loan.isSelfLoan && loan.id.isNotBlank() && loan.remaining.isFinite() &&
+        state.loans.count { it.id == loan.id } == 1
+    fun openExplicit(loan: LoanItem, eventId: String? = null) {
+        if (mutationBlocked || !explicitEligible(loan)) return
+        val opened = runCatching {
+            captureLoanLiabilityEditorReview(requireNotNull(liabilityDocument), loan.id,
+                eventId ?: "evt-android-${UUID.randomUUID()}").also {
+                require(if (eventId == null) it.previous == null else it.previous?.string("kind") == "loan_payment")
+            }
+        }.getOrNull()
+        if (opened == null) liabilityUnavailable = true else liabilityReview = opened
+    }
+    val opened = liabilityReview
+    if (opened != null) {
+        val loan = state.loans.singleOrNull { it.id == opened.loanId && explicitEligible(it) }
+        if (loan == null || liabilityDocument == null || onManageLiability == null) {
+            UnavailableEditorTargetDialog { liabilityReview = null }
+        } else {
+            ExplicitLoanLiabilityDialog(liabilityDocument, loan, opened, state.accounts, liabilityCategories,
+                amountsVisible, mutationBlocked, onDismiss = { liabilityReview = null },
+                onAction = { action ->
+                    if (!mutationBlocked) {
+                        onManageLiability(opened, action)
+                        liabilityReview = null
+                    }
+                })
+        }
+    }
+    if (liabilityUnavailable) UnavailableEditorTargetDialog { liabilityUnavailable = false }
     var selectedLoanId by rememberSaveable { mutableStateOf<String?>(null) }
     var creatingLoan by rememberSaveable { mutableStateOf(false) }
     var editingLoanId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1405,6 +1465,10 @@ fun CanonicalLoansScreen(
                             indexed.value.kind in setOf("loan", "installment") &&
                             state.loans.count { it.id == indexed.value.id } == 1
                         ) ({ editingLoanId = indexed.value.id }) else null,
+                        onExplicitPayment = if (explicitEligible(indexed.value))
+                            ({ openExplicit(indexed.value) }) else null,
+                        onExplicitCorrection = if (explicitEligible(indexed.value))
+                            ({ id -> openExplicit(indexed.value, id) }) else null,
                     )
                 }
                 if (active.size > activeLimit) item {
@@ -1462,6 +1526,10 @@ fun CanonicalLoansScreen(
                                 indexed.value.kind in setOf("loan", "installment") &&
                                 state.loans.count { it.id == indexed.value.id } == 1
                             ) ({ editingLoanId = indexed.value.id }) else null,
+                            onExplicitPayment = if (explicitEligible(indexed.value))
+                                ({ openExplicit(indexed.value) }) else null,
+                            onExplicitCorrection = if (explicitEligible(indexed.value))
+                                ({ id -> openExplicit(indexed.value, id) }) else null,
                         )
                     }
                     if (completed.size > completedLimit) item {

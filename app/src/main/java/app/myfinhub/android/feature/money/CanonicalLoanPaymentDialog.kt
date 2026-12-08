@@ -291,7 +291,7 @@ fun CanonicalLoanPaymentDialog(
 
 /** Full-row single-tap selection with a visible and announced selected state. */
 @Composable
-private fun LoanAccountChoiceRow(
+internal fun LoanAccountChoiceRow(
     name: String,
     selected: Boolean,
     testTag: String,
