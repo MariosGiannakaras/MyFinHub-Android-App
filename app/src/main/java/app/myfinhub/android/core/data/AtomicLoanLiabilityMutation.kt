@@ -112,14 +112,16 @@ internal data class AtomicLoanLiabilityMutation private constructor(val payload:
             val row = next.toExplicitLoanEvent(nowIso, old)
             if (old == null) before.linked + row else before.linked.map { if (it == old) row else it }
         }
-        require(after.linked == expected) { "Η αποθηκευμένη επιβεβαίωση πληρωμής δεν συμφωνεί με τη συνταγή." }
+        require(sameExpenseSnapshot(JsonArray(after.linked), JsonArray(expected))) {
+            "Η αποθηκευμένη επιβεβαίωση πληρωμής δεν συμφωνεί με τη συνταγή."
+        }
     }
 
     internal fun candidateSatisfiedBy(document: CanonicalFinanceDocument): Boolean = runCatching {
         require(CanonicalDataIntegrity.validateDocument(document) == null)
         document.requireLiabilityCandidateState()
         document.requireValidChangedLegacyAllocations(document)
-        document.liabilityClosure(loanId, eventId) == after
+        sameExpenseSnapshot(document.liabilityClosure(loanId, eventId).toWire(), after.toWire())
     }.getOrDefault(false)
 
     fun satisfiedBy(document: CanonicalFinanceDocument) = LOAN_LIABILITY_WRITES_ENABLED && candidateSatisfiedBy(document)
@@ -130,10 +132,13 @@ internal data class AtomicLoanLiabilityMutation private constructor(val payload:
 
     internal fun applyCandidate(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
         if (candidateSatisfiedBy(document)) return document
-        require(document.liabilityClosure(loanId, eventId) == before) { "Η κατάσταση του δανείου άλλαξε. Έλεγξε ξανά την πληρωμή." }
+        val fresh = document.liabilityClosure(loanId, eventId)
+        require(sameExpenseSnapshot(fresh.toWire(), before.toWire())) {
+            "Η κατάσταση του δανείου άλλαξε. Έλεγξε ξανά την πληρωμή."
+        }
         document.requireValidChangedLegacyAllocations(document)
-        val result = if (isRemoval) document.previewRemoveExplicitLoanPayment(requireNotNull(before.event(eventId)))
-            else document.previewExplicitLoanPayment(requireNotNull(draft), nowIso, before.event(eventId))
+        val result = if (isRemoval) document.previewRemoveExplicitLoanPayment(requireNotNull(fresh.event(eventId)))
+            else document.previewExplicitLoanPayment(requireNotNull(draft), nowIso, fresh.event(eventId))
         require(candidateSatisfiedBy(result)) { "Η πληρωμή δεν συμφωνεί με την επιβεβαίωση." }
         return result.copy(raw = result.raw.updated("updatedAt", JsonPrimitive(nowIso)))
     }

@@ -152,6 +152,14 @@ internal fun CanonicalFinanceDocument.previewRemoveExplicitLoanPayment(expected:
 internal fun ExplicitLoanPaymentDraft.toExplicitLoanEvent(nowIso: String, expected: JsonObject?): JsonObject {
     return JsonObject(buildMap {
         putAll(expected.orEmpty())
+        if (expected == null) {
+            // Match the accepted Web createEvent factory on new rows; do not
+            // synthesize these optional values on unchanged historical rows.
+            put("source", JsonPrimitive("user"))
+            put("savingAmount", JsonPrimitive(0))
+            put("receivableDelta", JsonPrimitive(0))
+            put("creditDelta", JsonPrimitive(0))
+        }
         put("id", JsonPrimitive(id)); put("kind", JsonPrimitive("loan_payment")); put("loanId", JsonPrimitive(loanId))
         put("date", JsonPrimitive(date)); put("accountId", JsonPrimitive(accountId)); put("amount", JsonPrimitive(gross))
         put("note", JsonPrimitive(note)); put("installmentCount", JsonPrimitive(completedInstallments))

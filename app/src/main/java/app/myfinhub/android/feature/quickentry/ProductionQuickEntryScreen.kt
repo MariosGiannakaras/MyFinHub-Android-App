@@ -163,8 +163,19 @@ fun ProductionQuickEntryScreen(
     }
 
     LaunchedEffect(state.kind) {
-        if (editorEnabled && state.kind !in setOf(QuickEntryKind.RECONCILIATION, QuickEntryKind.SPLIT)) {
+        if (editorEnabled && !state.isGroupedExpense &&
+            state.kind !in setOf(QuickEntryKind.RECONCILIATION, QuickEntryKind.SPLIT)) {
             amountFocus.requestFocus()
+        }
+    }
+    // A group mode introduces several selectors below the amount. Do not
+    // reopen the numeric IME on an already-open grouped draft, and release
+    // it after the explicit mode choice so the account selector is reachable,
+    // especially with large system fonts. The user can refocus any field.
+    LaunchedEffect(state.expenseShareMode) {
+        if (state.isGroupedExpense) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
         }
     }
     // Connected saves close only after server acknowledgement. Offline saves close after the durable

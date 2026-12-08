@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from run_shared_pin_real_stack import WEB_SHA, local_status, require_test_executed, safe_test_failure, safe_transport_diagnostics
+from run_shared_pin_real_stack import WEB_SHA, FINANCE_WEB_SHA, local_status, require_test_executed, safe_test_failure, safe_transport_diagnostics
 
 
 class IsolatedRunnerSafetyTest(unittest.TestCase):
@@ -12,6 +12,19 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
         workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/android-shared-pin-real-stack.yml').read_text()
         self.assertRegex(WEB_SHA, r'^[0-9a-f]{40}$')
         self.assertEqual(re.findall(r'(?m)^\s+ref: ([0-9a-f]{40})\s*$', workflow), [WEB_SHA])
+
+    def test_finance_workflow_pins_reviewed_web_sha_and_requires_actual_scenario_marker(self):
+        workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/android-finance-parity-real-stack.yml').read_text()
+        self.assertEqual(re.findall(r'(?m)^\s+ref: ([0-9a-f]{40})\s*$', workflow), [FINANCE_WEB_SHA])
+        self.assertIn("run_shared_pin_real_stack.py isolated-web --finance-parity", workflow)
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "test.xml"
+            body = '<testcase name="nativeIndependentLockAgainstRealLocalStack"/>'
+            report.write_text(f"<testsuite>{body}</testsuite>")
+            with self.assertRaises(RuntimeError):
+                require_test_executed(report, finance_parity=True)
+            report.write_text(f"<testsuite>{body}<system-out>ISOLATED_FINANCE_PARITY=PASS</system-out></testsuite>")
+            require_test_executed(report, finance_parity=True)
 
     def test_only_exact_loopback_and_distinct_keys(self):
         config = {"API_URL": "http://127.0.0.1:54321", "PUBLISHABLE_KEY": "p" * 30, "SERVICE_ROLE_KEY": "s" * 30}

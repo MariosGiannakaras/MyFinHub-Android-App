@@ -69,6 +69,22 @@ class AtomicLoanLiabilityMutationTest {
         assertThrows(IllegalArgumentException::class.java) { edit.applyCandidate(saved) }
     }
 
+    @Test fun equivalentJsonNumberSpellingSurvivesActualServerStyleReceiptWithoutAcceptingChangedValues() {
+        val mutation = create
+        val saved = mutation.applyCandidate(base)
+        val event = saved.event()
+        val allocation = event.obj("loanAllocation")
+        val normalized = event.updated("loanAllocation", allocation.updated("fee", JsonPrimitive(1)))
+        val normalizedReadback = saved.withRows(normalized)
+        assertTrue(mutation.candidateSatisfiedBy(normalizedReadback))
+        assertFalse(mutation.candidateSatisfiedBy(saved.withRows(
+            event.updated("loanAllocation",allocation.updated("fee",JsonPrimitive("1"))))))
+        val remove = AtomicLoanLiabilityMutation.remove(saved,event,t2)
+        assertTrue(remove.candidateSatisfiedBy(remove.applyCandidate(normalizedReadback)))
+        val edited = AtomicLoanLiabilityMutation.replace(saved,draft.copy(note="corrected"),t2,event)
+        assertTrue(edited.candidateSatisfiedBy(edited.applyCandidate(normalizedReadback)))
+    }
+
     @Test fun staleLoanEvidenceOrOtherLinkedPaymentBlocksReplayEvenIfTargetStillAbsent() {
         val source = base.seed.array("loans").single() as JsonObject
         val changed = base.copy(raw = base.raw.updated("state", base.state.updated("loanOverrides",

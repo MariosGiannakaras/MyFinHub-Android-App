@@ -1,0 +1,176 @@
+package app.myfinhub.android.core.network
+
+import app.myfinhub.android.app.projectCanonicalProduct
+import app.myfinhub.android.core.auth.AuthSession
+import app.myfinhub.android.core.data.*
+import java.time.Instant
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
+
+/**
+ * Only invoked by the hosted loopback runner against a freshly provisioned
+ * synthetic owner. This test exercises the candidate recipes and the actual
+ * bearer transport, not production repository writes or a gate override.
+ */
+internal suspend fun runDisposableFinanceParity(
+    api: MyFinHubApi, session: AuthSession, baseline: CanonicalFinanceEnvelope,
+) {
+    check(System.getenv("RUNNER_ENVIRONMENT") == "github-hosted" &&
+        System.getenv("GITHUB_ACTIONS") == "true" &&
+        System.getenv("MYFINHUB_RUN_ISOLATED_FINANCE_PARITY") == "1")
+    assertFalse(SHARED_PURCHASE_WRITES_ENABLED)
+    assertFalse(LOAN_LIABILITY_WRITES_ENABLED)
+    var current = baseline
+    val day = "2026-10-28"
+    val asOf = "2026-10-31"
+    val month = "2026-10"
+    val cash = "qa-cash"
+    val bank = "qa-bank-account"
+    val person = "Synthetic explicit advance"
+    val category = "Synthetic expense"
+    val original = baseline.document
+    val originalBalances = original.accountBalances(asOf)
+    val originalFlow = original.monthlyFlow(month,asOf)
+    fun now() = Instant.now().toString()
+    fun <T> success(label: String, result: ApiResult<T>): T =
+        (result as? ApiResult.Success<T>)?.value ?: error(
+            "$label: finance request failed (${(result as? ApiResult.Failure)?.kind}, HTTP ${(result as? ApiResult.Failure)?.statusCode})")
+    suspend fun write(label: String, candidate: CanonicalFinanceDocument) {
+        val oldRevision = current.revision
+        val receipt = success(label,api.saveMutableState(session,candidate,oldRevision))
+        assertTrue("Candidate must advance revision",receipt.revision != oldRevision)
+        current = success("parity readback",api.loadFinanceData(session))
+        assertEquals(receipt.revision,current.revision)
+    }
+    suspend fun reject(candidate: CanonicalFinanceDocument, revision: String, reason: ApiFailureKind) {
+        val before = current
+        val history = success("parity history before denial",api.loadServerFinanceHistory(session))
+        val result = api.saveMutableState(session,candidate,revision)
+        assertTrue("Invalid or stale synthetic write must be rejected",result is ApiResult.Failure)
+        assertEquals(reason,(result as ApiResult.Failure).kind)
+        current = success("parity read after denial",api.loadFinanceData(session))
+        assertEquals(before.revision,current.revision)
+        assertEquals(before.document.raw,current.document.raw)
+        assertEquals(history,success("parity history after denial",api.loadServerFinanceHistory(session)))
+    }
+    suspend fun group(recipe: AtomicSharedPurchaseMutation) {
+        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-group").asMutation() as AtomicSharedPurchaseMutation
+        val candidate = durable.applyCandidate(current.document)
+        write("group candidate",candidate)
+        assertTrue("Complete grouped receipt must survive server roundtrip",durable.candidateSatisfiedBy(current.document))
+        assertFalse("Production gate must remain closed",durable.satisfiedBy(current.document))
+    }
+    suspend fun liability(recipe: AtomicLoanLiabilityMutation, source: CanonicalFinanceDocument = current.document) {
+        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-loan").asMutation() as AtomicLoanLiabilityMutation
+        write("liability candidate",durable.applyCandidate(source))
+        assertTrue("Complete loan receipt must survive server roundtrip",durable.candidateSatisfiedBy(current.document))
+        assertFalse("Production gate must remain closed",durable.satisfiedBy(current.document))
+    }
+    fun row(id: String) = current.document.state.array("events").filterIsInstance<JsonObject>()
+        .single { it.string("id") == id }
+    // Deliberately model an older/malformed client for the loopback server
+    // denial proof. The normal Android withMutableState guard stays intact.
+    fun changeRows(transform: (JsonObject) -> JsonObject) = current.document.copy(raw =
+        current.document.raw.updated("state",current.document.state.updated("events",JsonArray(
+            current.document.state.array("events").map { transform(it as JsonObject) })))
+            .updated("updatedAt",JsonPrimitive(now())))
+    fun checkFlow(expenseCents: Long,cashCents: Long,bankCents: Long) {
+        val flow = current.document.monthlyFlow(month,asOf)
+        val balances = current.document.accountBalances(asOf)
+        assertEquals(expenseCents,moneyToCents(flow.expense-originalFlow.expense))
+        assertEquals(0L,moneyToCents(flow.income-originalFlow.income))
+        assertEquals(cashCents,moneyToCents(balances.getValue(cash)-originalBalances.getValue(cash)))
+        assertEquals(bankCents,moneyToCents(balances.getValue(bank)-originalBalances.getValue(bank)))
+    }
+    val different = SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE,day,5.0,2.5,cash,bank,
+        category=category,note="Synthetic different-account return")
+    val same = different.copy(reimbursementAccountId=cash,note="Synthetic same-account return")
+    val pure = different.copy(grossAmount=5.0,thirdPartyAmount=5.0,category="",note="Synthetic pass-through")
+    val advance = different.copy(mode=SharedPurchaseMode.ADVANCE,grossAmount=25.0,thirdPartyAmount=20.0,
+        reimbursementAccountId=null,person=person,note="Synthetic advance")
+    val stale = current.revision
+    group(AtomicSharedPurchaseMutation.replace(current.document,different,"qa-parity-different","qa-parity-different-own",now()))
+    checkFlow(250,-500,250)
+    reject(current.document,stale,ApiFailureKind.REVISION_CONFLICT)
+    group(AtomicSharedPurchaseMutation.replace(current.document,same,"qa-parity-same","qa-parity-same-own",now()))
+    group(AtomicSharedPurchaseMutation.replace(current.document,pure,"qa-parity-pure",null,now()))
+    group(AtomicSharedPurchaseMutation.replace(current.document,advance,"qa-parity-advance","qa-parity-advance-own",now()))
+    checkFlow(1000,-3750,750)
+    fun snapshot(id: String) = current.document.requireSharedPurchaseSnapshot(id)
+    fun outstanding() = current.document.canonicalLendingPersonRows(asOf).singleOrNull { it.person == person }?.outstanding ?: 0.0
+    assertEquals(20.0,outstanding(),0.00001)
+    group(AtomicSharedPurchaseMutation.repay(current.document,snapshot("qa-parity-advance"),
+        "qa-parity-repay-1","2026-10-29",8.0,bank,person,"Synthetic partial return",now()))
+    assertEquals(12.0,outstanding(),0.00001)
+    group(AtomicSharedPurchaseMutation.repay(current.document,snapshot("qa-parity-advance"),
+        "qa-parity-repay-2","2026-10-30",12.0,bank,person,"Synthetic final return",now()))
+    assertEquals(0.0,outstanding(),0.00001)
+    checkFlow(1000,-3750,2750)
+    val activity = projectCanonicalProduct(current.document,LocalDate.parse(asOf)).activityState.items
+    for ((id,expected) in mapOf("qa-parity-different" to (500L to 250L),
+        "qa-parity-same" to (500L to 250L), "qa-parity-pure" to (500L to 0L),
+        "qa-parity-advance" to (2500L to 500L))) {
+        assertEquals("One canonical Activity item per logical group",1,activity.count { it.id == id })
+        val item = activity.single { it.id == id }
+        val logical = requireNotNull(item.sharedPurchase)
+        assertEquals(expected.first,logical.grossCents)
+        assertEquals(expected.second,logical.personalCents)
+        assertEquals(expected.second,moneyToCents(requireNotNull(item.financeExpenseContribution)))
+        assertFalse(activity.any { it.id == "$id-own" })
+    }
+    reject(changeRows { row ->
+        if (row.string("id") == "qa-parity-different") row.updated("sharedPurchaseGroupId",null) else row
+    },current.revision,ApiFailureKind.INVALID_DATA)
+    val reviewed = snapshot("qa-parity-different")
+    group(AtomicSharedPurchaseMutation.replace(current.document,different.copy(grossAmount=6.0,thirdPartyAmount=3.0),
+        reviewed.rootId,null,now(),reviewed))
+    checkFlow(1050,-3850,2800)
+    // Remove independent repayments explicitly before deleting their parent.
+    for (id in listOf("qa-parity-repay-2","qa-parity-repay-1")) {
+        group(AtomicSharedPurchaseMutation.removeRepayment(current.document,snapshot("qa-parity-advance"),row(id),now()))
+    }
+    for (id in listOf("qa-parity-different","qa-parity-same","qa-parity-pure","qa-parity-advance")) {
+        group(AtomicSharedPurchaseMutation.remove(current.document,snapshot(id),now()))
+    }
+    checkFlow(0,0,0)
+    assertEquals(0.0,outstanding(),0.00001)
+
+    // Same exact synthetic loan shape already used by the accepted Web #704
+    // real-stack proof. Its verified anchor precedes the payment.
+    val loanId = "qa-parity-liability"
+    val loan = Json.parseToJsonElement("""{"id":"qa-parity-liability","name":"Synthetic external loan","total":120,"installment":30,"installments":4,"accountingMode":"liability-repayment","principalBaseline":{"date":"2026-10-27","principal":100}}""").jsonObject
+    val withLoan = current.document.withMutableState(current.document.state.updated("customLoans",
+        JsonArray(current.document.state.array("customLoans") + loan)),now())
+    val draft = ExplicitLoanPaymentDraft("qa-parity-payment",loanId,day,cash,25.37,20.10,4.27,1.0,0,category,
+        note="Synthetic explicit loan payment")
+    liability(AtomicLoanLiabilityMutation.replace(withLoan,draft,now()),withLoan)
+    checkFlow(527,-2537,0)
+    fun loanRow() = current.document.canonicalLoanBalanceRows(asOf).single { it.id == loanId }
+    assertEquals(4,loanRow().remainingInstallments)
+    assertEquals(79.9,(loanRow().principal as CanonicalLoanPrincipalProjection.Known).principal,0.00001)
+    assertEquals(originalBalances["credit-card"],current.document.accountBalances(asOf)["credit-card"])
+    val loanProjection = projectCanonicalProduct(current.document,LocalDate.parse(asOf))
+    val loanActivity = loanProjection.activityState.items.single { it.id == draft.id }
+    assertTrue(loanActivity.linkedLoanPayment)
+    assertEquals(-25.37,loanActivity.amount,0.00001)
+    assertEquals(1,loanProjection.moneyState.loanPaymentsById.getValue(loanId).size)
+    reject(changeRows { row ->
+        if (row.string("id") == draft.id) row.updated("loanAllocation",null) else row
+    },current.revision,ApiFailureKind.INVALID_DATA)
+    liability(AtomicLoanLiabilityMutation.replace(current.document,
+        draft.copy(gross=20.0,principal=18.0,interest=1.0,fee=1.0,completedInstallments=1),
+        now(),row(draft.id)))
+    checkFlow(200,-2000,0)
+    assertEquals(3,loanRow().remainingInstallments)
+    assertEquals(82.0,(loanRow().principal as CanonicalLoanPrincipalProjection.Known).principal,0.00001)
+    liability(AtomicLoanLiabilityMutation.remove(current.document,row(draft.id),now()))
+    checkFlow(0,0,0)
+    assertEquals(4,loanRow().remainingInstallments)
+    assertEquals(100.0,(loanRow().principal as CanonicalLoanPrincipalProjection.Known).principal,0.00001)
+    assertFalse(projectCanonicalProduct(current.document,LocalDate.parse(asOf)).activityState.items.any { it.id == draft.id })
+}

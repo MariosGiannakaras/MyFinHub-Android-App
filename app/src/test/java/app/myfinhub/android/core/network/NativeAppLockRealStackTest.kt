@@ -177,6 +177,10 @@ class NativeAppLockRealStackTest {
             val readback = apiSuccess("synthetic write readback", finance.loadFinanceData(owner))
             val readbackNames = readback.document.state["settings"]!!.jsonObject["accountNames"]!!.jsonObject
             assertTrue("Synthetic account label persisted", readbackNames["qa-cash"]!!.jsonPrimitive.content == label)
+            if (System.getenv("MYFINHUB_RUN_ISOLATED_FINANCE_PARITY") == "1") {
+                runDisposableFinanceParity(finance, owner, readback)
+                println("ISOLATED_FINANCE_PARITY=PASS")
+            }
             lockSuccess("real touch", lock.touch(owner, verified))
             lockSuccess("real lock", lock.revoke(owner, verified))
             expectGate("server-revoked ticket", finance.loadFinanceData(owner), true)

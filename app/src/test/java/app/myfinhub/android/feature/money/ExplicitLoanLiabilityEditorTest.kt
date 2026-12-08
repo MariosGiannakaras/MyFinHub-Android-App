@@ -55,7 +55,8 @@ class ExplicitLoanLiabilityEditorTest {
         val edited = prepareLoanLiabilityEditorCandidate(saved, opened,
             LoanLiabilityEditorAction.Confirm(initial.copy(note="διορθωμένη")), "2026-12-08T12:01:00Z")
             .applyCandidate(saved)
-        assertEquals("keep", ((edited.state.array("events").single() as JsonObject).array("legs").single() as JsonObject).string("unowned"))
+        val editedLeg = (edited.state.array("events").single() as JsonObject).array("legs").single() as JsonObject
+        assertEquals(JsonPrimitive("keep"), editedLeg["unowned"])
         assertThrows(IllegalArgumentException::class.java) {
             prepareLoanLiabilityEditorCandidate(saved, opened,
                 LoanLiabilityEditorAction.Confirm(initial.copy(gross="26.37",fee="2")), now)

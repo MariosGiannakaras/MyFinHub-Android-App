@@ -7,6 +7,7 @@ import app.myfinhub.android.core.data.LOAN_LIABILITY_DEPLOYMENT_PENDING
 import app.myfinhub.android.core.data.LOAN_LIABILITY_WRITES_ENABLED
 import app.myfinhub.android.core.data.captureLoanLiabilityReview
 import app.myfinhub.android.core.data.string
+import app.myfinhub.android.core.data.sameExpenseSnapshot
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -46,11 +47,12 @@ internal fun createLoanLiabilityEditorMutation(document: CanonicalFinanceDocumen
 
 internal fun prepareLoanLiabilityEditorCandidate(document: CanonicalFinanceDocument, review: LoanLiabilityEditorReview,
                                                  action: LoanLiabilityEditorAction, nowIso: String): AtomicLoanLiabilityMutation {
-    require(document.captureLoanLiabilityReview(review.loanId, review.eventId) == review.closure) {
+    val fresh = captureLoanLiabilityEditorReview(document, review.loanId, review.eventId)
+    require(sameExpenseSnapshot(fresh.closure, review.closure)) {
         "Η κατάσταση του δανείου άλλαξε. Έλεγξε ξανά την πληρωμή."
     }
     return when (action) {
-        LoanLiabilityEditorAction.Remove -> AtomicLoanLiabilityMutation.remove(document, requireNotNull(review.previous), nowIso)
+        LoanLiabilityEditorAction.Remove -> AtomicLoanLiabilityMutation.remove(document, requireNotNull(fresh.previous), nowIso)
         is LoanLiabilityEditorAction.Confirm -> {
             val fields = action.fields
             fun cents(text: String): Long = requireNotNull(text.toCurrencyCentsOrNull()) { "Συμπλήρωσε όλα τα ποσά σε λεπτά του ευρώ." }
@@ -66,7 +68,7 @@ internal fun prepareLoanLiabilityEditorCandidate(document: CanonicalFinanceDocum
             require(count != null && count in 0..100000)
             AtomicLoanLiabilityMutation.replace(document, ExplicitLoanPaymentDraft(review.eventId, review.loanId,
                 fields.date, fields.accountId, gross / 100.0, principal / 100.0, interest / 100.0, fee / 100.0,
-                count, fields.category, fields.subcategory, fields.note), nowIso, review.previous)
+                count, fields.category, fields.subcategory, fields.note), nowIso, fresh.previous)
         }
     }
 }
