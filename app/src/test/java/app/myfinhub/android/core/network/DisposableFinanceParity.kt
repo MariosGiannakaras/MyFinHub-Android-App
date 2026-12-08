@@ -87,6 +87,7 @@ internal suspend fun runDisposableFinanceParity(
         assertEquals(cashCents,moneyToCents(balances.getValue(cash)-originalBalances.getValue(cash)))
         assertEquals(bankCents,moneyToCents(balances.getValue(bank)-originalBalances.getValue(bank)))
     }
+    println("ISOLATED_FINANCE_STAGE=GROUPS")
     val different = SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE,day,5.0,2.5,cash,bank,
         category=category,note="Synthetic different-account return")
     val same = different.copy(reimbursementAccountId=cash,note="Synthetic same-account return")
@@ -140,14 +141,21 @@ internal suspend fun runDisposableFinanceParity(
     checkFlow(0,0,0)
     assertEquals(0.0,outstanding(),0.00001)
 
+    println("ISOLATED_FINANCE_STAGE=LOAN_FIXTURE")
     // Same exact synthetic loan shape already used by the accepted Web #704
     // real-stack proof. Its verified anchor precedes the payment.
     val loanId = "qa-parity-liability"
     val loan = Json.parseToJsonElement("""{"id":"qa-parity-liability","name":"Synthetic external loan","total":120,"installment":30,"installments":4,"accountingMode":"liability-repayment","principalBaseline":{"date":"2026-10-27","principal":100}}""").jsonObject
-    val withLoan = current.document.withMutableState(current.document.state.updated("customLoans",
-        JsonArray(current.document.state.array("customLoans") + loan)),now())
+    // The existing Android metadata writer intentionally blocks creation or
+    // replacement of verified principal anchors. This is a disposable fixture,
+    // identical to the accepted Web #704 real-stack setup, not an Android
+    // metadata-editor mutation or a relaxation of the production guard.
+    val withLoan = current.document.copy(raw = current.document.raw.updated("state",
+        current.document.state.updated("customLoans",JsonArray(current.document.state.array("customLoans") + loan)))
+        .updated("updatedAt",JsonPrimitive(now())))
     val draft = ExplicitLoanPaymentDraft("qa-parity-payment",loanId,day,cash,25.37,20.10,4.27,1.0,0,category,
         note="Synthetic explicit loan payment")
+    println("ISOLATED_FINANCE_STAGE=LOAN_CREATE")
     liability(AtomicLoanLiabilityMutation.replace(withLoan,draft,now()),withLoan)
     checkFlow(527,-2537,0)
     fun loanRow() = current.document.canonicalLoanBalanceRows(asOf).single { it.id == loanId }
@@ -159,15 +167,18 @@ internal suspend fun runDisposableFinanceParity(
     assertTrue(loanActivity.linkedLoanPayment)
     assertEquals(-25.37,loanActivity.amount,0.00001)
     assertEquals(1,loanProjection.moneyState.loanPaymentsById.getValue(loanId).size)
+    println("ISOLATED_FINANCE_STAGE=LOAN_DENIAL")
     reject(changeRows { row ->
         if (row.string("id") == draft.id) row.updated("loanAllocation",null) else row
     },current.revision,ApiFailureKind.INVALID_DATA)
+    println("ISOLATED_FINANCE_STAGE=LOAN_EDIT")
     liability(AtomicLoanLiabilityMutation.replace(current.document,
         draft.copy(gross=20.0,principal=18.0,interest=1.0,fee=1.0,completedInstallments=1),
         now(),row(draft.id)))
     checkFlow(200,-2000,0)
     assertEquals(3,loanRow().remainingInstallments)
     assertEquals(82.0,(loanRow().principal as CanonicalLoanPrincipalProjection.Known).principal,0.00001)
+    println("ISOLATED_FINANCE_STAGE=LOAN_REMOVE")
     liability(AtomicLoanLiabilityMutation.remove(current.document,row(draft.id),now()))
     checkFlow(0,0,0)
     assertEquals(4,loanRow().remainingInstallments)

@@ -10,8 +10,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.provider.MediaStore
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -71,21 +75,41 @@ class ReceiptLaunchComposeTest {
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
-    private fun showHost() {
+    private fun showHost(copyBeforeOpening: (() -> Unit)? = null) {
         val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE, "test-owner", AssuranceLevel.AAL2)
+        val showReceiptHost = mutableStateOf(copyBeforeOpening == null)
         composeRule.setContent {
             MyFinHubTheme {
-                ReceiptImportHost(
-                    auth = AuthShellUiState.Ready(owner),
-                    authorized = true,
-                    activityItems = emptyList(),
-                    currentOwnerMayEdit = { it == owner.userId },
-                ) {
-                    ProductionQuickEntryScreen(QuickEntryUiState(), {}, {})
+                if (!showReceiptHost.value) {
+                    // Simulate the user's visible copy action before opening
+                    // the app's autofocus/IME. No clipboard access override.
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Button(
+                            onClick = {
+                                requireNotNull(copyBeforeOpening).invoke()
+                                showReceiptHost.value = true
+                            },
+                            modifier = Modifier.testTag("test_copy_before_receipt"),
+                        ) { Text("Αντιγραφή SMS") }
+                    }
+                } else {
+                    ReceiptImportHost(
+                        auth = AuthShellUiState.Ready(owner),
+                        authorized = true,
+                        activityItems = emptyList(),
+                        currentOwnerMayEdit = { it == owner.userId },
+                    ) {
+                        ProductionQuickEntryScreen(QuickEntryUiState(), {}, {})
+                    }
                 }
             }
         }
         composeRule.waitForIdle()
+        if (copyBeforeOpening != null) {
+            composeRule.onNodeWithTag("test_copy_before_receipt").assertIsDisplayed()
+                .performTouchInput { click() }
+            composeRule.onNodeWithTag("quick_entry_receipt").assertExists()
+        }
     }
 
     private fun startReceipt(tag: String) {
@@ -165,21 +189,15 @@ class ReceiptLaunchComposeTest {
 
     @Test
     fun userClipboardPasteAcceptsFlattenedBankTextAndAllowsNonSecretScreenshots() {
-        showHost()
         val message = "ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ 18/10/26 08:17 ΛΟΓ/ΜΟΣ:TEST ACCOUNT " +
             "ΠΟΣΟ=-13 EUR (ΧΡ) ΛΟΓ.ΥΠΟΛ=111.22 ΔΙΑΘ.ΥΠΟΛ=100.50 SAMPLE OWNER SHOP CITY"
         val clipboard = requireNotNull(composeRule.activity.getSystemService(android.content.ClipboardManager::class.java))
         try {
-            // Stage a real copied SMS before navigation, as a user would do in
-            // their messaging app. The foreground transition must not replace
-            // the clipboard with a synthetic field value or grant extra access.
-            composeRule.waitUntil(timeoutMillis = 10_000) {
-                composeRule.runOnIdle {
-                    val decor = composeRule.activity.window.decorView
-                    decor.isAttachedToWindow && decor.isShown && decor.hasWindowFocus()
-                }
-            }
-            composeRule.runOnIdle { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message)) }
+            // Stage a real system copy on a separate, visible test surface
+            // before the Quick Entry Amount field can acquire IME focus.
+            showHost(copyBeforeOpening = {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message))
+            })
             startReceipt("bank_alert_import")
             // The matching Compose root can be attached before Android finishes
             // the inbox-to-manual window handoff. Activate the visible dialog

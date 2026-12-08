@@ -103,6 +103,16 @@ def safe_transport_diagnostics(report: Path) -> list[str]:
         return []
 
 
+def safe_finance_stages(report: Path) -> list[str]:
+    """Only fixed scenario stage names may leave the test result."""
+    try:
+        root = ET.parse(report).getroot()
+        return re.findall(r"(?m)^ISOLATED_FINANCE_STAGE=(GROUPS|LOAN_FIXTURE|LOAN_CREATE|LOAN_DENIAL|LOAN_EDIT|LOAN_REMOVE)$",
+                          root.findtext("system-out", ""))[-6:]
+    except (OSError, ET.ParseError):
+        return []
+
+
 def safe_test_failure(report: Path) -> str | None:
     """Emit only approved stage labels, typed failure, HTTP code and source lines.
 
@@ -127,8 +137,11 @@ def safe_test_failure(report: Path) -> str | None:
         finance_source = (Path(__file__).resolve().parent.parent /
                           "app/src/test/java/app/myfinhub/android/core/network/DisposableFinanceParity.kt").read_text()
         labels.update(re.findall(r'(?:success|write)\("([A-Za-z0-9 -]{1,80})"', finance_source))
-        lines = re.findall(r"(?:NativeAppLockRealStackTest|DisposableFinanceParity)\.kt:([0-9]{1,4})", fail.text or "")[:5]
-        where = ", ".join(lines) or "unknown"
+        native_lines = re.findall(r"NativeAppLockRealStackTest\.kt:([0-9]{1,4})", fail.text or "")[:5]
+        finance_lines = re.findall(r"DisposableFinanceParity\.kt:([0-9]{1,4})", fail.text or "")[:5]
+        where = ", ".join(native_lines) or "unknown"
+        if finance_lines:
+            where += "; disposable finance source lines " + ", ".join(finance_lines)
         if match and match.group(1) in labels:
             stage, kind, reason, status, _ = match.groups()
             return f"Isolated native test stage: {stage}; {kind}: {reason}; HTTP {status or 'n/a'}; source lines {where}"
@@ -237,12 +250,16 @@ def main(web: Path, finance_parity: bool = False) -> None:
                 kinds = safe_transport_diagnostics(report)
                 if kinds:
                     print("Isolated transport categories: " + ", ".join(kinds), file=sys.stderr)
+                stages = safe_finance_stages(report)
+                if stages:
+                    print("Isolated finance stages entered: " + ", ".join(stages), file=sys.stderr)
                 raise
             require_test_executed(report, finance_parity)
             kinds = safe_transport_diagnostics(report)
             if kinds:
                 print("Isolated transport categories: " + ", ".join(kinds))
             if finance_parity:
+                print("Isolated finance stages entered: " + ", ".join(safe_finance_stages(report)))
                 print("PASS: executed actual Kotlin grouped and loan finance parity against accepted isolated Web source")
             else:
                 print("PASS: executed native independent-lock, device and account loopback proof against isolated Web PR #699 candidate")

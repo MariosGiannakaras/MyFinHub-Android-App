@@ -1,11 +1,16 @@
 package app.myfinhub.android.feature.money
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -74,11 +79,19 @@ class ExplicitLoanLiabilityDialogComposeTest {
         val current = mutableStateOf(stored)
         val review = captureLoanLiabilityEditorReview(stored,"loan","payment")
         val actions = mutableListOf<LoanLiabilityEditorAction>()
-        rule.setContent { MyFinHubTheme {
-            ExplicitLoanLiabilityDialog(current.value,loan,review,accounts,categories,
-                amountsVisible=true,mutationBlocked=false,onDismiss={},onAction={actions+=it},today="2026-12-08")
-        } }
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                MyFinHubTheme(darkTheme = true) {
+                    ExplicitLoanLiabilityDialog(current.value,loan,review,accounts,categories,
+                        amountsVisible=true,mutationBlocked=false,onDismiss={},onAction={actions+=it},today="2026-12-08")
+                }
+            }
+        }
         rule.onNodeWithTag("liability_confirm").assertIsEnabled()
+        rule.onNodeWithTag("liability_count").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Πλήθος ολοκληρωμένων δόσεων · 0 αν δεν ολοκληρώθηκε δόση.", useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("liability_remove").performScrollTo().assertIsEnabled().performClick()
         rule.runOnIdle { assertTrue(actions.isEmpty()) }
         rule.onNodeWithTag("liability_confirm_remove").assertIsEnabled()

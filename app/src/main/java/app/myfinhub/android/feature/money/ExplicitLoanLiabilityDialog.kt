@@ -35,6 +35,7 @@ import app.myfinhub.android.core.data.number
 import app.myfinhub.android.core.data.string
 import app.myfinhub.android.feature.quickentry.QuickEntryCategoryOption
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 
@@ -48,7 +49,8 @@ internal fun initialExplicitLoanFields(
 ): LoanLiabilityEditorFields {
     val old = review.previous
     fun amount(value: Double?) = value?.takeIf(Double::isFinite)
-        ?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()
+        ?.let { runCatching { BigDecimal.valueOf(it).setScale(2,RoundingMode.UNNECESSARY)
+            .toPlainString().replace('.', ',') }.getOrNull() }.orEmpty()
     val allocation = old?.canonicalLoanAllocation()
     val category = if (old != null) old.string("category").orEmpty() else loan.expenseCategory.takeIf {
         label -> categories.any { it.name == label }
@@ -149,7 +151,10 @@ internal fun ExplicitLoanLiabilityDialog(
                         fields = fields.copy(fee = it)
                     }
                     OutlinedTextField(fields.completedInstallments, { fields = fields.copy(completedInstallments = it) },
-                        label = { Text("Ολοκληρωμένες δόσεις (0 επιτρέπεται)") },
+                        // Short floating label; the explanation wraps in its
+                        // own measured supporting-text area at large fonts.
+                        label = { Text("Δόσεις") },
+                        supportingText = { Text("Πλήθος ολοκληρωμένων δόσεων · 0 αν δεν ολοκληρώθηκε δόση.") },
                         modifier = Modifier.fillMaxWidth().testTag("liability_count"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                     LiabilityCategoryChoice("Κατηγορία εξόδων", "liability_category", fields.category,

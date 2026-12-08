@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from run_shared_pin_real_stack import WEB_SHA, FINANCE_WEB_SHA, local_status, require_test_executed, safe_test_failure, safe_transport_diagnostics
+from run_shared_pin_real_stack import WEB_SHA, FINANCE_WEB_SHA, local_status, require_test_executed, safe_test_failure, safe_transport_diagnostics, safe_finance_stages
 
 
 class IsolatedRunnerSafetyTest(unittest.TestCase):
@@ -63,6 +63,14 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
                               "ISOLATED_HTTP_TRANSPORT=TIMEOUT\nraw password"
                               "</system-out></testsuite>")
             self.assertEqual(safe_transport_diagnostics(report), ["EOF", "TIMEOUT"])
+
+    def test_finance_stage_diagnostics_never_emit_raw_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "test.xml"
+            report.write_text("<testsuite><system-out>ISOLATED_FINANCE_STAGE=GROUPS\n"
+                              "ISOLATED_FINANCE_STAGE=PRIVATE_VALUE\n"
+                              "ISOLATED_FINANCE_STAGE=LOAN_CREATE</system-out></testsuite>")
+            self.assertEqual(safe_finance_stages(report), ["GROUPS", "LOAN_CREATE"])
 
     def test_report_must_prove_execution_not_skip_or_empty_suite(self):
         name = "nativeIndependentLockAgainstRealLocalStack"
