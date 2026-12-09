@@ -18,6 +18,9 @@ internal data class CanonicalExpenseAllocation(
     val category: String,
     val subcategory: String?,
     val cents: Long,
+    /** Stable wire split identity; null for an unsplit source. */
+    val partId: String? = null,
+    val partLabel: String? = null,
 )
 
 internal fun CanonicalFinanceDocument.expenseAllocationsForMonth(
@@ -43,7 +46,7 @@ internal fun CanonicalFinanceDocument.expenseAllocationsBetween(
 
     val rows = mutableListOf<CanonicalExpenseAllocation>()
     fun add(origin: String, ordinal: Int, id: String, date: String, note: String, counterpartyId: String?,
-            category: String?, subcategory: String?, amount: Double) {
+            category: String?, subcategory: String?, amount: Double, part: CanonicalSplitPart? = null) {
         val cents = runCatching { moneyToCents(amount) }.getOrNull()?.takeUnless { it == 0L } ?: return
         var cat = category.orEmpty().trim().ifEmpty { "Άλλο" }
         var sub = subcategory?.trim()?.takeIf(String::isNotEmpty)
@@ -63,7 +66,8 @@ internal fun CanonicalFinanceDocument.expenseAllocationsBetween(
                 sub = child?.string("label") ?: sub
             }
         }
-        rows += CanonicalExpenseAllocation(origin, ordinal, id, date, note, counterpartyId, cat, sub, cents)
+        rows += CanonicalExpenseAllocation(origin, ordinal, id, date, note, counterpartyId, cat, sub, cents,
+            part?.id, part?.label)
     }
 
     effectiveLegacyTransactions().forEachIndexed { index, tx ->
@@ -76,7 +80,7 @@ internal fun CanonicalFinanceDocument.expenseAllocationsBetween(
                     "refund" -> -part.amount
                     else -> return@forEach
                 }
-                add("legacy", index, tx.id, tx.date, tx.note, tx.counterpartyId, part.category, part.subcategory, amount)
+                add("legacy", index, tx.id, tx.date, tx.note, tx.counterpartyId, part.category, part.subcategory, amount, part)
             }
         } else {
             add("legacy", index, tx.id, tx.date, tx.note, tx.counterpartyId, semantic.category, semantic.subcategory,
@@ -90,7 +94,7 @@ internal fun CanonicalFinanceDocument.expenseAllocationsBetween(
             // historic part has a stray kind field. Only actual split events use parts.
             event.parts.forEach { part ->
                 add("event", index, event.id, event.date, event.note, event.counterpartyId,
-                    part.category, part.subcategory, part.amount)
+                    part.category, part.subcategory, part.amount, part)
             }
         } else {
             add("event", index, event.id, event.date, event.note, event.counterpartyId,

@@ -169,6 +169,9 @@ fun InsightsScreen(
             scope.financialPosition?.let { position ->
                 item("financial-position") { FinancialPositionCard(position, amountsVisible) }
             }
+            if (scope.financialPosition != null) {
+                item("expense-analysis-${scope.id}") { ExpenseAnalysisCard(scope.expenseAnalysis, amountsVisible) }
+            }
             if (scope.operationalReport != null) {
                 item("operational-snapshot") {
                     OperationalReportCard(scope.operationalReport, amountsVisible)

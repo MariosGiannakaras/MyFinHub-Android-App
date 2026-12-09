@@ -2,6 +2,7 @@ package app.myfinhub.android.feature.insights
 
 import androidx.lifecycle.ViewModel
 import app.myfinhub.android.core.data.CanonicalFinancialPosition
+import app.myfinhub.android.core.data.CanonicalExpenseAnalysis
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -174,6 +175,7 @@ data class InsightPeriodScope(
     /** Month-anchored Web reportFlowSeries, separate from current-month homepage trend. */
     val historicTrend: List<TrendPoint> = emptyList(),
     val financialPosition: CanonicalFinancialPosition? = null,
+    val expenseAnalysis: CanonicalExpenseAnalysis? = null,
 )
 
 data class InsightsUiState(

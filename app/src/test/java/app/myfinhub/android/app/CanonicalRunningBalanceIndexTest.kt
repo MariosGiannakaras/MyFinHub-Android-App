@@ -64,6 +64,20 @@ class CanonicalRunningBalanceIndexTest {
         assertTrue(ready.after(valid.first().copy(pendingSync=true)).isEmpty())
     }
 
+    @Test fun signedHistoricalAdjustmentUsesSameCashLegInLedgerAndRunningBalance() {
+        val original = """{"id":"adjust","type":"adjustment","date":"2026-08-16","amount":10,"accountId":"cash"}"""
+        val changed = original.replace("2026-08-16","2026-08-17").replace(":10,",":-5,")
+        val data = document(b,transactions=original,overrides=""""adjust":$changed""")
+        val rows = rows(data)
+        val index = CanonicalRunningBalanceIndex(data,rows)
+        assertEquals(mapOf("cash" to 85.0),index.after(rows.single { it.id=="adjust" }))
+        assertEquals(mapOf("cash" to 82.99),index.after(rows.single { it.id=="b" }))
+        val positive = original.replace("2026-08-16","2026-08-17").replace(":10,",":5,")
+        val data2 = document(b,transactions=original,overrides=""""adjust":$positive""")
+        val rows2 = rows(data2)
+        assertEquals(mapOf("cash" to 95.0),CanonicalRunningBalanceIndex(data2,rows2).after(rows2.single { it.id=="adjust" }))
+    }
+
     @Test fun creditLegsAreSignedLedgerAmountsNotCardDebtOrOperatingExpense() {
         val purchase = """{"id":"p","kind":"card_purchase","date":"2026-08-17","amount":10,
             "legs":[{"accountId":"credit-card","amount":-10}]}"""

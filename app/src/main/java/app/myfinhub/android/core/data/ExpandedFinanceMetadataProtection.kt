@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Accepted Web #713 introduces explicit recurring cycles, dated price history
  * and analytical expense preferences. Until their native editors and projections
- * are implemented, preserve these raw records at every mutable-save boundary.
+ * are verified and enabled, preserve these raw records at every mutable-save boundary.
  * The presence of a wire key matters even for malformed imported data.
  */
 internal const val EXPANDED_FINANCE_METADATA_READ_ONLY =
