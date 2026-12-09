@@ -9,6 +9,7 @@ import app.myfinhub.android.core.data.string
 import app.myfinhub.android.feature.activity.ActivityAction
 import app.myfinhub.android.feature.activity.SharedPurchaseActivityOperation
 import app.myfinhub.android.feature.activity.hasDistinctOwnNote
+import app.myfinhub.android.feature.activity.hasSplitPersonalShare
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 
 internal fun createSharedPurchaseActivityMutation(
@@ -37,7 +38,7 @@ internal fun prepareSharedPurchaseActivityCandidate(
     val repayment = reviewed.repayments.singleOrNull { it.string("id") == action.targetId }
     return when (val operation = action.operation) {
         is SharedPurchaseActivityOperation.Edit -> {
-            require(isRoot && !action.expectedReview.hasDistinctOwnNote())
+            require(isRoot && !action.expectedReview.hasDistinctOwnNote() && !action.expectedReview.hasSplitPersonalShare())
             AtomicSharedPurchaseMutation.replace(document, operation.fields.draft(rootKind == "transfer"),
                 rootId, "$newId-own", nowIso, reviewed)
         }

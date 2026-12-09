@@ -895,7 +895,8 @@ internal fun ActivityItem.isInternalTransfer(): Boolean = canonicalKind == "tran
 
 internal fun ActivityItem.ledgerCategoryPaths(): Set<String> = buildSet {
     add(webLedgerCategoryLabel())
-    if (ledgerKind == "split") splitParts.forEach { part ->
+    if (sharedPurchase != null && splitParts.isNotEmpty()) add("Επιμέρους κατηγορίες")
+    if (ledgerKind == "split" || sharedPurchase != null) splitParts.forEach { part ->
         if (part.category.isNotBlank()) {
             add(part.category)
             part.subcategory?.takeIf(String::isNotBlank)?.let { add("${part.category} › $it") }

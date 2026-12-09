@@ -1,6 +1,8 @@
 package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
+import app.myfinhub.android.core.data.previewRemoveSharedPurchase
 import app.myfinhub.android.core.data.SharedPurchaseDraft
 import app.myfinhub.android.core.data.SharedPurchaseMode
 import app.myfinhub.android.core.data.accountBalances
@@ -16,6 +18,7 @@ import app.myfinhub.android.feature.money.accountActivityItems
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -29,7 +32,7 @@ class SharedPurchaseActivityProjectionTest {
         {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Μετρητά"},
           {"id":"payroll","kind":"bank","name":"Μισθοδοσία"}],
           "snapshots":[{"date":"2026-11-30","balances":{"cash":100,"payroll":100}}]},
-         "state":{"settings":{"expenseCategoryTree":[{"name":"Food","subcategories":["Market"]}]},
+         "state":{"settings":{"expenseCategoryTree":[{"name":"Food","subcategories":["Market"]},{"name":"Transport","subcategories":[]} ]},
           "counterparties":[{"id":"merchant","kind":"merchant","displayName":"Shop"}],
           "events":[]},"futureRoot":{"keep":true}}
     """.trimIndent()).jsonObject)
@@ -138,5 +141,108 @@ class SharedPurchaseActivityProjectionTest {
         assertEquals("own",state.readItem("own")?.id)
         assertEquals(2,state.monthOverview!!.transactionCount)
         assertEquals(2.5,state.visibleExpense,0.001)
+    }
+
+    private val personalParts = Json.parseToJsonElement("""
+        [{"id":"p1","label":"Coffee","category":"Food","subcategory":"Market","amount":1.01,
+          "kind":"expense","opaque":{"keep":true}},
+         {"id":"p2","label":"Bus","category":"Transport","amount":1.49,"kind":"expense"}]
+    """.trimIndent()) as JsonArray
+
+    @Test fun groupedPersonalSplitHasOneGrossRowWithExactCategoryAndAccountContributions() {
+        val draft = immediate.copy(category = "", subcategory = null, personalParts = personalParts)
+        val recipe = AtomicSharedPurchaseMutation.replace(base, draft, "root", "own", t1)
+        val restored = AtomicSharedPurchaseMutation.fromPayload(recipe.payload)
+        val doc = restored.applyCandidate(base)
+        assertTrue(restored.candidateSatisfiedBy(doc))
+        assertEquals(doc.raw, restored.applyCandidate(doc).raw)
+        val snapshot = doc.requireSharedPurchaseSnapshot("root")
+        val own = requireNotNull(snapshot.own)
+        assertEquals("split", own.string("kind"))
+        assertEquals(personalParts, own.array("parts"))
+        assertEquals(500L, snapshot.grossCents)
+        assertEquals(250L, snapshot.personalCents)
+        assertEquals(2, doc.state.array("events").size)
+        val projection = projectCanonicalProduct(doc, today)
+        val state = projection.activityState
+        val row = state.items.single()
+        assertEquals("root", row.id)
+        assertEquals(listOf("Coffee", "Bus"), row.splitParts.map { it.label })
+        assertEquals(listOf(1.01, 1.49), row.splitParts.map { it.amount })
+        assertEquals(2.5, state.visibleExpense, 0.001)
+        assertEquals(0.0, state.visibleIncome, 0.001)
+        assertEquals(1, state.monthOverview!!.transactionCount)
+        for (query in listOf("Coffee", "Bus", "Market", "Transport")) {
+            assertEquals(listOf("root"), state.copy(query = query).visibleItems.map { it.id })
+        }
+        for (category in listOf("Food › Market", "Transport", "Επιμέρους κατηγορίες")) {
+            assertEquals(listOf("root"), state.copy(ledgerCategoryFilter = category).visibleItems.map { it.id })
+        }
+        assertEquals(1.01, state.forCategory("Food", "2026-12-01", "2026-12-31").visibleExpense, 0.001)
+        assertEquals(1.49, state.forCategory("Transport", "2026-12-01", "2026-12-31").visibleExpense, 0.001)
+        assertEquals(-5.0, accountActivityItems("cash", state.items).single().amount, 0.001)
+        assertEquals(2.5, accountActivityItems("payroll", state.items).single().amount, 0.001)
+        assertEquals(95.0, doc.accountBalances(today.toString()).getValue("cash"), 0.001)
+        assertEquals(102.5, doc.accountBalances(today.toString()).getValue("payroll"), 0.001)
+        assertEquals("root", state.readItem("own")?.id)
+        assertFalse(state.canMutateCurrentActivity("root", false))
+        assertFalse(state.canMutateCurrentActivity("own", false))
+        assertEquals(doc.raw, projection.document.raw)
+
+        // The scalar group editor is not allowed to flatten this split.
+        assertThrows(IllegalArgumentException::class.java) {
+            doc.previewSharedPurchase(immediate, "root", null, t2, snapshot)
+        }
+        val changedParts = JsonArray(personalParts.mapIndexed { i, part ->
+            if (i == 0) JsonObject(part.jsonObject - "opaque").updated("amount", JsonPrimitive(1.51))
+            else part
+        })
+        val edited = AtomicSharedPurchaseMutation.replace(doc,
+            draft.copy(grossAmount = 5.5, personalParts = changedParts), "root", null, t2, snapshot)
+            .applyCandidate(doc)
+        val after = edited.requireSharedPurchaseSnapshot("root")
+        assertEquals("own", after.own!!.string("id"))
+        assertEquals(t1, after.own!!.string("createdAt"))
+        assertEquals(t2, after.own!!.string("updatedAt"))
+        assertEquals(t2, after.root.string("updatedAt"))
+        assertEquals(personalParts.first().jsonObject["opaque"],
+            after.own!!.array("parts").first().jsonObject["opaque"])
+        assertEquals(300L, after.personalCents)
+        assertEquals(3.0, projectCanonicalProduct(edited, today).activityState.visibleExpense, 0.001)
+        val removed = AtomicSharedPurchaseMutation.remove(edited, after, "2026-12-03T10:00:00Z").applyCandidate(edited)
+        assertTrue(removed.state.array("events").isEmpty())
+    }
+
+    @Test fun groupedSplitRejectsMalformedPartsAndNeverCollapsesAnInvalidClosure() {
+        val draft = immediate.copy(category = "", subcategory = null, personalParts = personalParts)
+        val good = base.previewSharedPurchase(draft, "root", "own", t1)
+        val first = personalParts[0].jsonObject
+        val second = personalParts[1].jsonObject
+        val invalid = listOf(
+            JsonArray(listOf(first)),
+            JsonArray(listOf(first, second.updated("id", JsonPrimitive("p1")))),
+            JsonArray(listOf(first, second.updated("kind", JsonPrimitive("refund")))),
+            JsonArray(listOf(first, second.updated("recurringId", JsonPrimitive("rent")))),
+            JsonArray(listOf(first, second.updated("amount", JsonPrimitive(1.48)))),
+            JsonArray(listOf(first, second.updated("amount", JsonPrimitive(1.491)))),
+            JsonArray(listOf(first, second.updated("amount", JsonPrimitive("1.49"))))
+        )
+        for (parts in invalid) {
+            assertThrows(IllegalArgumentException::class.java) {
+                base.previewSharedPurchase(draft.copy(personalParts = parts), "root", "own", t1)
+            }
+            val changed = good.state.array("events").map { raw ->
+                val row = raw.jsonObject
+                if (row.string("id") == "own") row.updated("parts", parts) else row
+            }
+            val malformed = good.copy(raw = good.raw.updated("state",
+                good.state.updated("events", JsonArray(changed))))
+            assertThrows(IllegalArgumentException::class.java) {
+                malformed.requireSharedPurchaseSnapshot("root")
+            }
+            val state = projectCanonicalProduct(malformed, today).activityState
+            assertEquals(setOf("root", "own"), state.items.map { it.id }.toSet())
+            assertTrue(state.items.all { it.sharedPurchase == null && it.sharedPurchaseReadOnly })
+        }
     }
 }

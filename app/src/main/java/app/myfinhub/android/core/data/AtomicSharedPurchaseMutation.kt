@@ -36,6 +36,7 @@ private fun SharedPurchaseDraft.toWire() = JsonObject(buildMap {
     person?.let { put("person",JsonPrimitive(it)) }
     subcategory?.let { put("subcategory",JsonPrimitive(it)) }
     counterpartyId?.let { put("counterpartyId",JsonPrimitive(it)) }
+    personalParts?.let { put("personalParts", it) }
 })
 private fun JsonObject.requireString(key: String) =
     requireNotNull((this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content)
@@ -48,6 +49,7 @@ private fun JsonObject.toDraft() = SharedPurchaseDraft(
     requireNumber("grossAmount"), requireNumber("thirdPartyAmount"), requireString("paymentAccountId"),
     string("reimbursementAccountId"), string("person"), requireString("category"), string("subcategory"),
     requireString("note"), string("counterpartyId"),
+    this["personalParts"]?.let { requireNotNull(it as? JsonArray) },
 )
 
 /**

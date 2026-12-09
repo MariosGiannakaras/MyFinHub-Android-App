@@ -1484,10 +1484,11 @@ fun ActivityReadDetailScreen(
                             amountVisibilityText(formatActivityPartEuro(source.amount), amountsVisible))
                     }
                 }
-                if (item.ledgerKind == "split" && item.splitParts.isNotEmpty()) {
+                if ((item.ledgerKind == "split" || item.sharedPurchase != null) && item.splitParts.isNotEmpty()) {
                     item(key = "split-heading") {
                         Text(
-                            "Ανάλυση σύνθετης κίνησης · ${item.splitParts.size} μέρη",
+                            (if (item.sharedPurchase != null) "Προσωπικά έξοδα" else "Ανάλυση σύνθετης κίνησης") +
+                                " · ${item.splitParts.size} μέρη",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(top = MyFinHubSpacing.md),

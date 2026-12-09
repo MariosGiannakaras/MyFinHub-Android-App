@@ -90,6 +90,9 @@ internal fun projectSharedPurchaseActivity(
             counterpartyId = own?.counterpartyId,
             counterpartyName = merchant,
             categoryContributions = allocations,
+            // Retain original personal split parts in their source order. The
+            // root remains a transfer/advance, not a second expense event.
+            splitParts = own?.splitParts.orEmpty(),
             financeIncomeContribution = members.sumOf { requireNotNull(it.financeIncomeContribution) },
             financeExpenseContribution = members.sumOf { requireNotNull(it.financeExpenseContribution) },
             legAccountIds = legs.map { it.accountId }.toSet(),

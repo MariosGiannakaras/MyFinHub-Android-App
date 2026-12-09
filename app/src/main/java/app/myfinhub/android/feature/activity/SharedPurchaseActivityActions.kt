@@ -106,3 +106,7 @@ internal fun JsonObject.hasDistinctOwnNote(): Boolean {
     val group = sharedPurchaseReviewSnapshot()
     return group.own?.string("note")?.let { it.isNotBlank() && it != group.root.string("note").orEmpty() } == true
 }
+
+/** The legacy scalar edit form cannot represent an explicit personal split. */
+internal fun JsonObject.hasSplitPersonalShare(): Boolean =
+    sharedPurchaseReviewSnapshot().own?.string("kind") == "split"

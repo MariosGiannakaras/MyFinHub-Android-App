@@ -56,6 +56,7 @@ internal fun SharedPurchaseActivityControls(
     val immediate = snapshot.root.string("kind") == "transfer"
     var dialog by remember(review,item.id) { mutableStateOf<GroupDialog?>(null) }
     val distinctOwnNote = remember(review) { review.hasDistinctOwnNote() }
+    val splitPersonalShare = remember(review) { review.hasSplitPersonalShare() }
     val accountChoices = selectableLegacyActivityAccounts(accounts).filter { it.id != CREDIT_ACCOUNT_ID }.map { it.id to it.label }
     val merchants = counterparties.filter { row -> row.kind == "merchant" && counterparties.count { it.id == row.id } == 1 }
         .map { it.id to it.displayName }
@@ -66,11 +67,13 @@ internal fun SharedPurchaseActivityControls(
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (root) {
-            Button(onClick = { dialog = GroupDialog.EDIT_GROUP }, enabled = enabled && !distinctOwnNote,
+            Button(onClick = { dialog = GroupDialog.EDIT_GROUP }, enabled = enabled && !distinctOwnNote && !splitPersonalShare,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("shared_edit_group")) {
                 Text("Επεξεργασία ομάδας")
             }
             if (distinctOwnNote) Text("Οι διαφορετικές ιστορικές σημειώσεις δεν μπορούν να αντικατασταθούν από μία κοινή.",
+                style = MaterialTheme.typography.bodySmall)
+            if (splitPersonalShare) Text("Η κατανομή προσωπικών εξόδων χρειάζεται τον αντίστοιχο επεξεργαστή.",
                 style = MaterialTheme.typography.bodySmall)
             if (!immediate && snapshot.linkedOutstandingCents > 0) {
                 OutlinedButton(onClick = { dialog = GroupDialog.ADD_REPAYMENT }, enabled = enabled,

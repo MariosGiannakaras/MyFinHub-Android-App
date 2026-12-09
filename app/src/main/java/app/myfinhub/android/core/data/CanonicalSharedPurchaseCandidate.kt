@@ -28,6 +28,8 @@ internal data class SharedPurchaseDraft(
     val subcategory: String? = null,
     val note: String = "",
     val counterpartyId: String? = null,
+    /** Optional exact, explicitly reviewed expense-only allocation of the personal share. */
+    val personalParts: JsonArray? = null,
 )
 
 internal data class SharedPurchaseSnapshot(
@@ -71,14 +73,36 @@ private fun JsonObject.legMatches(expected: List<Pair<String, Long>>): Boolean {
     }
 }
 private fun JsonObject.requireNo(vararg keys: String) { require(keys.none { it in this }) }
-private fun JsonObject.validateBasePosting() {
+private fun JsonObject.validateBasePosting(allowPersonalParts: Boolean = false) {
     validId(requiredText("id"))
     date(requiredText("date"))
     positiveCents("amount")
-    requireNo("funding", "parts", "feeForEventId", "cardId", "statementId", "loanId",
-        "recurringId", "installmentCount", "savingSource")
+    requireNo("funding", "feeForEventId", "cardId", "statementId", "loanId",
+        "recurringId", "recurringCycle", "installmentCount", "savingSource")
+    if (!allowPersonalParts) requireNo("parts")
     require(zeroOrAbsent("savingAmount") && zeroOrAbsent("creditDelta"))
 }
+/** Validate the physical #713 expense split without normalizing or losing wire
+ * metadata. Never use a rounded amount or a partial subset as proof. */
+private fun requirePersonalParts(raw: JsonElement?, personal: Long): List<JsonObject> {
+    val parts = requireNotNull(raw as? JsonArray)
+    require(personal > 0 && parts.size >= 2)
+    val ids = mutableSetOf<String>()
+    var total = 0L
+    return parts.map { element ->
+        val part = requireNotNull(element as? JsonObject)
+        val id = part.requiredText("id")
+        require(ids.add(id))
+        part.requiredText("category")
+        require("kind" !in part || part.text("kind") == "expense")
+        require("recurringId" !in part && "recurringCycle" !in part)
+        val cents = part.positiveCents("amount")
+        require(cents <= personal - total) { "Τα επιμέρους ποσά ξεπερνούν το προσωπικό μερίδιο." }
+        total += cents
+        part
+    }.also { require(total == personal) { "Τα επιμέρους ποσά πρέπει να συμφωνούν με το προσωπικό μερίδιο." } }
+}
+
 private fun CanonicalFinanceDocument.rawEventRows(): JsonArray =
     if ("events" !in state) JsonArray(emptyList()) else requireNotNull(state["events"] as? JsonArray)
 private fun CanonicalFinanceDocument.legacyIdExists(id: String): Boolean =
@@ -103,7 +127,7 @@ internal fun CanonicalFinanceDocument.requireSharedPurchaseSnapshot(rootId: Stri
     require(all.none { it.string("feeForEventId") in memberIds ||
         (it.string("repaymentForEventId") in relatedIds && it.string("repaymentForEventId") != rootId) })
     for (row in related) {
-        row.validateBasePosting()
+        row.validateBasePosting(allowPersonalParts = row == own && row.text("kind") == "split")
         val id = row.requiredText("id")
         require(all.count { it.string("id") == id } == 1 && !legacyIdExists(id))
         require(all.none { it != row && it.string("sharedPurchaseGroupId") == id && id != rootId })
@@ -138,9 +162,13 @@ internal fun CanonicalFinanceDocument.requireSharedPurchaseSnapshot(rootId: Stri
     require(source != CREDIT_ACCOUNT_ID)
     if (own != null) {
         own.requireNo("fromAccountId", "toAccountId", "person", "expectedReturnDate")
-        own.requiredText("category")
         val ownCents = own.positiveCents("amount")
-        require(own.text("kind") == "expense" && own.text("date") == rootDate &&
+        when (own.text("kind")) {
+            "expense" -> own.requiredText("category")
+            "split" -> requirePersonalParts(own["parts"], ownCents)
+            else -> error("Invalid personal posting kind.")
+        }
+        require(own.text("date") == rootDate &&
             own.text("accountId") == source && own.text("updatedAt") == root.text("updatedAt") &&
             own.zeroOrAbsent("receivableDelta") && own.legMatches(listOf(source to -ownCents)) &&
             ownCents <= MAX_SAFE_CANONICAL_CENTS - third)
@@ -187,7 +215,7 @@ private fun CanonicalFinanceDocument.requireCategory(draft: SharedPurchaseDraft,
 }
 private val ownedPostingFields = setOf("id", "kind", "date", "amount", "note", "category", "subcategory", "accountId",
     "fromAccountId", "toAccountId", "person", "expectedReturnDate", "counterpartyId", "legs",
-    "savingAmount", "receivableDelta", "creditDelta", "sharedPurchaseGroupId", "repaymentForEventId", "updatedAt")
+    "savingAmount", "receivableDelta", "creditDelta", "sharedPurchaseGroupId", "repaymentForEventId", "updatedAt", "parts")
 
 private fun posting(old: JsonObject?, id: String, kind: String, day: String, amount: Long, note: String, now: String,
                     legs: List<Pair<String, Long>>, receivable: Long = 0, attributes: Map<String, String?>): JsonObject =
@@ -260,6 +288,11 @@ internal fun CanonicalFinanceDocument.previewSharedPurchase(
     val old = expected?.let { require(it.rootId == rootId); verifyExpected(it) }
     if (old == null) requireUniqueNewId(rootId)
     else require(now > old.root.eventTime())
+    // A scalar editor cannot turn a categorized historical split into one expense.
+    require(old?.own?.text("kind") != "split" || draft.personalParts != null) {
+        "Η ομάδα χρειάζεται επεξεργασία των επιμέρους προσωπικών εξόδων."
+    }
+    require(draft.personalParts == null || personal > 0L)
     val kind = if (draft.mode == SharedPurchaseMode.IMMEDIATE) "transfer" else "lending"
     require(old == null || old.root.text("kind") == kind) { "Δεν επιτρέπεται αλλαγή τύπου της ομάδας." }
     val person = draft.person?.trim()?.takeIf(String::isNotBlank)
@@ -284,7 +317,21 @@ internal fun CanonicalFinanceDocument.previewSharedPurchase(
         receivable = if (kind == "lending") third else 0, attributes = rootAttributes)
     val next = mutableListOf(root)
     if (personal > 0) {
-        requireCategory(draft, old?.own)
+        val parts = draft.personalParts?.let { raw ->
+            val previousParts = old?.own?.array("parts")?.filterIsInstance<JsonObject>().orEmpty()
+            JsonArray(requirePersonalParts(raw, personal).map { part ->
+                val previous = previousParts.singleOrNull { it.text("id") == part.text("id") }
+                requireCategory(draft.copy(category = part.requiredText("category"),
+                    subcategory = part.text("subcategory")), previous)
+                // A surviving part retains unowned nested evidence. A caller may
+                // explicitly remove a part, but cannot reinterpret its unknown fields.
+                val owned = setOf("id", "label", "category", "subcategory", "amount", "kind")
+                val extra = previous?.filterKeys { it !in owned }.orEmpty()
+                require(extra.all { (key, value) -> key !in part || part[key] == value })
+                JsonObject(extra + part).updated("kind", JsonPrimitive("expense"))
+            })
+        }
+        if (parts == null) requireCategory(draft, old?.own)
         draft.counterpartyId?.let { id ->
             validId(id)
             require(state.array("counterparties").filterIsInstance<JsonObject>().singleOrNull { it.text("id") == id }
@@ -292,9 +339,13 @@ internal fun CanonicalFinanceDocument.previewSharedPurchase(
         }
         val ownId = old?.own?.requiredText("id") ?: requireNotNull(newOwnId).also { requireUniqueNewId(it) }
         require(ownId != rootId)
-        next += posting(old?.own, ownId, "expense", draft.date, personal, draft.note, nowIso, listOf(source to -personal),
-            attributes = mapOf("sharedPurchaseGroupId" to rootId, "accountId" to source, "category" to draft.category.trim(),
-                "subcategory" to draft.subcategory?.trim()?.takeIf(String::isNotBlank), "counterpartyId" to draft.counterpartyId))
+        val posting = posting(old?.own, ownId, if (parts == null) "expense" else "split",
+            draft.date, personal, draft.note, nowIso, listOf(source to -personal),
+            attributes = mapOf("sharedPurchaseGroupId" to rootId, "accountId" to source,
+                "category" to draft.category.trim().takeIf { parts == null },
+                "subcategory" to draft.subcategory?.trim()?.takeIf { parts == null && it.isNotBlank() },
+                "counterpartyId" to draft.counterpartyId))
+        next += if (parts == null) posting else posting.updated("parts", parts)
     } else require(draft.counterpartyId == null)
     val retained = rawEventRows().filterNot { old != null && (it as? JsonObject)?.text("sharedPurchaseGroupId") == rootId }
     return withCandidateEvents(retained + next).also {
