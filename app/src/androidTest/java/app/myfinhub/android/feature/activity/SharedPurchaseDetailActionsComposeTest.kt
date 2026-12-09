@@ -19,6 +19,7 @@ import app.myfinhub.android.core.data.requireSharedPurchaseSnapshot
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -62,6 +63,42 @@ class SharedPurchaseDetailActionsComposeTest {
             assertEquals("root",actions.single().targetId)
             assertEquals(SharedPurchaseActivityOperation.DeleteGroup,actions.single().operation)
             assertEquals(item.sharedPurchaseReview,actions.single().expectedReview)
+        }
+    }
+
+    @Test fun groupedSplitEditorRetainsPartsAndDispatchesOneReviewedAction() {
+        val today = LocalDate.parse("2026-12-07")
+        val base = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Cash"},{"id":"bank","kind":"bank","name":"Bank"}]},
+             "state":{"settings":{"expenseCategoryTree":[{"name":"Food","subcategories":["Market"]}]},"events":[]}}
+        """.trimIndent()).jsonObject)
+        val parts = Json.parseToJsonElement("""
+            [{"id":"coffee","label":"Coffee","category":"Food","subcategory":"Market","amount":1.1,"kind":"expense"},
+             {"id":"lunch","label":"Lunch","category":"Food","amount":1.4,"kind":"expense"}]
+        """.trimIndent()) as JsonArray
+        val draft = SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE,"2026-12-01",5.0,2.5,
+            "cash","bank",person="Alex",note="Lunch",personalParts=parts)
+        val doc = base.previewSharedPurchase(draft,"root","own","2026-12-01T10:00:00Z")
+        val state = projectCanonicalProduct(doc,today).activityState
+        val row = state.items.single()
+        val actions = mutableListOf<ActivityAction.ManageSharedPurchase>()
+        rule.setContent { MyFinHubTheme {
+            ActivityReadDetailScreen(row,state.accountOptions,mutationBlocked = true,
+                onBack = {},onEdit = {},onDelete = {},onDeleted = {},
+                onManageSharedPurchase = { actions += it },sharedPurchaseActionsBlocked = false,
+                sharedPurchaseCategories = state.expenseCategories)
+        } }
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Επεξεργασία ομάδας"))
+        rule.onNodeWithTag("shared_edit_group").assertIsEnabled().performClick()
+        rule.onNodeWithText("Κατανομή προσωπικών εξόδων").assertExists()
+        rule.onNodeWithText("Αποθήκευση ομάδας").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, actions.size)
+            assertEquals(row.sharedPurchaseReview, actions.single().expectedReview)
+            val edit = actions.single().operation as SharedPurchaseActivityOperation.Edit
+            val allocations = requireNotNull(edit.fields.personalParts)
+            assertEquals(listOf("coffee","lunch"), allocations.map { it.id })
+            assertEquals(listOf("1.10","1.40"), allocations.map { it.amount })
         }
     }
 }

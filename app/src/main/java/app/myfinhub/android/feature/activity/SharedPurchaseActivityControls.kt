@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,7 +57,6 @@ internal fun SharedPurchaseActivityControls(
     val immediate = snapshot.root.string("kind") == "transfer"
     var dialog by remember(review,item.id) { mutableStateOf<GroupDialog?>(null) }
     val distinctOwnNote = remember(review) { review.hasDistinctOwnNote() }
-    val splitPersonalShare = remember(review) { review.hasSplitPersonalShare() }
     val accountChoices = selectableLegacyActivityAccounts(accounts).filter { it.id != CREDIT_ACCOUNT_ID }.map { it.id to it.label }
     val merchants = counterparties.filter { row -> row.kind == "merchant" && counterparties.count { it.id == row.id } == 1 }
         .map { it.id to it.displayName }
@@ -67,13 +67,11 @@ internal fun SharedPurchaseActivityControls(
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (root) {
-            Button(onClick = { dialog = GroupDialog.EDIT_GROUP }, enabled = enabled && !distinctOwnNote && !splitPersonalShare,
+            Button(onClick = { dialog = GroupDialog.EDIT_GROUP }, enabled = enabled && !distinctOwnNote,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("shared_edit_group")) {
                 Text("Επεξεργασία ομάδας")
             }
             if (distinctOwnNote) Text("Οι διαφορετικές ιστορικές σημειώσεις δεν μπορούν να αντικατασταθούν από μία κοινή.",
-                style = MaterialTheme.typography.bodySmall)
-            if (splitPersonalShare) Text("Η κατανομή προσωπικών εξόδων χρειάζεται τον αντίστοιχο επεξεργαστή.",
                 style = MaterialTheme.typography.bodySmall)
             if (!immediate && snapshot.linkedOutstandingCents > 0) {
                 OutlinedButton(onClick = { dialog = GroupDialog.ADD_REPAYMENT }, enabled = enabled,
@@ -107,9 +105,14 @@ internal fun SharedPurchaseActivityControls(
             val original = remember(review) { review.initialGroupFields() }
             val category = categories.singleOrNull { it.name == fields.category }
             val subcategories = category?.subcategories.orEmpty()
-            val validCategory = personal == 0L ||
+            val validCategory = fields.personalParts?.all { part ->
+                val previous = original.personalParts?.singleOrNull { it.id == part.id }
+                val option = categories.singleOrNull { it.name == part.category }
+                (previous != null && previous.category == part.category && previous.subcategory == part.subcategory) ||
+                    (option != null && (part.subcategory.isBlank() || part.subcategory in option.subcategories))
+            } ?: (personal == 0L ||
                 (fields.category == original.category && fields.subcategory == original.subcategory) ||
-                (category != null && (fields.subcategory.isBlank() || fields.subcategory in subcategories))
+                (category != null && (fields.subcategory.isBlank() || fields.subcategory in subcategories)))
             val valid = runCatching { fields.draft(immediate) }.isSuccess && validCategory &&
                 accountChoices.count { it.first == fields.paymentAccount } == 1 &&
                 (!immediate || accountChoices.count { it.first == fields.reimbursementAccount } == 1) &&
@@ -132,7 +135,41 @@ internal fun SharedPurchaseActivityControls(
                             accountChoices,enabled = enabled,onSelected = { fields = fields.copy(reimbursementAccount = it) })
                         SharedTextField(fields.person,{ fields = fields.copy(person = it) },
                             if (immediate) "Πρόσωπο (προαιρετικό)" else "Πρόσωπο προκαταβολής",enabled)
-                        if (personal != 0L) {
+                        val parts = fields.personalParts
+                        if (parts != null) {
+                            Text("Κατανομή προσωπικών εξόδων", style = MaterialTheme.typography.titleSmall)
+                            parts.forEachIndexed { index, part -> key(part.id) {
+                                fun change(next: SharedPurchasePersonalPartFields) {
+                                    fields = fields.copy(personalParts = fields.personalParts?.map {
+                                        if (it.id == next.id) next else it
+                                    })
+                                }
+                                Text("Μέρος ${index + 1}", style = MaterialTheme.typography.labelLarge)
+                                SharedTextField(part.label, { change(part.copy(label = it)) }, "Περιγραφή", enabled)
+                                SharedMoneyField(part.amount, { change(part.copy(amount = it)) },
+                                    "Ποσό μέρους ${index + 1}", amountsVisible, enabled)
+                                val partCategories = (categories.map { it.name } + part.category)
+                                    .filter(String::isNotBlank).distinct().map { it to it }
+                                S3ChoiceField("Κατηγορία μέρους", part.category, partCategories, enabled = enabled,
+                                    onSelected = { change(part.copy(category = it, subcategory = "")) })
+                                val partSubs = (categories.singleOrNull { it.name == part.category }?.subcategories.orEmpty() +
+                                    part.subcategory).filter(String::isNotBlank).distinct()
+                                if (partSubs.isNotEmpty()) S3ChoiceField("Υποκατηγορία μέρους", part.subcategory,
+                                    listOf("" to "Χωρίς υποκατηγορία") + partSubs.map { it to it }, enabled = enabled,
+                                    onSelected = { change(part.copy(subcategory = it)) })
+                                if (parts.size > 2) TextButton(enabled = enabled, onClick = {
+                                    fields = fields.copy(personalParts = fields.personalParts?.filterNot { it.id == part.id })
+                                }) { Text("Αφαίρεση μέρους ${index + 1}") }
+                            } }
+                            TextButton(enabled = enabled, onClick = {
+                                fields = fields.copy(personalParts = fields.personalParts.orEmpty() +
+                                    SharedPurchasePersonalPartFields(java.util.UUID.randomUUID().toString()))
+                            }) { Text("Προσθήκη μέρους") }
+                            // Only a newly selected split can be cancelled back to a scalar.
+                            if (original.personalParts == null) TextButton(enabled = enabled, onClick = {
+                                fields = fields.copy(personalParts = null)
+                            }) { Text("Χωρίς κατανομή") }
+                        } else if (personal != 0L) {
                             val choices = (categories.map { it.name } + fields.category.takeIf(String::isNotBlank).orEmpty())
                                 .filter(String::isNotBlank).distinct().map { it to it }
                             S3ChoiceField("Κατηγορία προσωπικού εξόδου",fields.category,choices,enabled = enabled,
@@ -143,6 +180,14 @@ internal fun SharedPurchaseActivityControls(
                                         (subcategories + fields.subcategory).filter(String::isNotBlank).distinct().map { it to it },
                                     enabled = enabled,onSelected = { fields = fields.copy(subcategory = it) })
                             }
+                        }
+                        if (parts == null && personal != null && personal > 0L) {
+                            TextButton(enabled = enabled, onClick = {
+                                fields = fields.copy(personalParts = List(2) {
+                                    SharedPurchasePersonalPartFields(java.util.UUID.randomUUID().toString(),
+                                        category = fields.category, subcategory = fields.subcategory)
+                                })
+                            }) { Text("Κατανομή σε κατηγορίες") }
                         }
                         if (personal != 0L || fields.merchant.isNotBlank()) {
                             S3ChoiceField("Έμπορος",fields.merchant,listOf("" to "Χωρίς σύνδεση") + merchants,

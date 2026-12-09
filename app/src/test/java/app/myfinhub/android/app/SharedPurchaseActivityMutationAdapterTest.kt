@@ -10,18 +10,21 @@ import app.myfinhub.android.core.data.requireSharedPurchaseSnapshot
 import app.myfinhub.android.core.data.string
 import app.myfinhub.android.core.data.toSharedPurchaseReview
 import app.myfinhub.android.core.data.updated
+import app.myfinhub.android.core.data.withMutableState
 import app.myfinhub.android.feature.activity.ActivityAction
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.ActivityKind
 import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.feature.activity.SharedPurchaseActivityOperation
 import app.myfinhub.android.feature.activity.SharedPurchaseRepaymentFields
+import app.myfinhub.android.feature.activity.SharedPurchasePersonalPartFields
 import app.myfinhub.android.feature.activity.initialGroupFields
 import app.myfinhub.android.feature.activity.initialRepaymentFields
 import app.myfinhub.android.feature.activity.reduceActivity
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -116,5 +119,55 @@ class SharedPurchaseActivityMutationAdapterTest {
         val fields=distinct.review().initialGroupFields()
         rejected { prepareSharedPurchaseActivityCandidate(distinct,action(distinct,"root",SharedPurchaseActivityOperation.Edit(fields)),"unused",t2) }
         assertTrue(prepareSharedPurchaseActivityCandidate(distinct,action(distinct,"root",SharedPurchaseActivityOperation.DeleteGroup),"unused",t2).applyCandidate(distinct).state.array("events").isEmpty())
+    }
+
+    @Test fun splitEditorUsesExactPersonalShareAndPreservesReviewedPartIdentities() {
+        val parts = Json.parseToJsonElement("""
+            [{"id":"p1","label":"Coffee","category":"Food","subcategory":"Market","amount":1.1,"kind":"expense","future":{"keep":true}},
+             {"id":"p2","label":"Lunch","category":"Food","amount":1.4,"kind":"expense"}]
+        """.trimIndent()) as JsonArray
+        val doc = base.previewSharedPurchase(immediate.copy(personalParts = parts), "root", "own", t1)
+        val fields = doc.review().initialGroupFields()
+        val initial = requireNotNull(fields.personalParts)
+        assertEquals(listOf("p1", "p2"), initial.map { it.id })
+        assertEquals(listOf("1.10", "1.40"), initial.map { it.amount })
+        val changed = fields.copy(gross = "6.00", personalParts = listOf(
+            initial[0].copy(amount = "2.10"), initial[1],
+        ), note = "Edited")
+        val m = prepareSharedPurchaseActivityCandidate(doc,
+            action(doc, "root", SharedPurchaseActivityOperation.Edit(changed)), "unused", t2)
+        val after = m.applyCandidate(doc)
+        val own = after.requireSharedPurchaseSnapshot("root").own!!
+        assertEquals("own", own.string("id"))
+        assertEquals("split", own.string("kind"))
+        assertEquals(350L, after.requireSharedPurchaseSnapshot("root").personalCents)
+        val updated = own.array("parts").map { it as JsonObject }
+        assertEquals(listOf("p1", "p2"), updated.map { it.string("id") })
+        assertEquals((parts[0] as JsonObject)["future"], updated[0]["future"])
+        assertEquals(after.raw, m.applyCandidate(after).raw)
+        for (invalid in listOf(
+            changed.copy(personalParts = null, category = "Food"),
+            changed.copy(personalParts = initial),
+            changed.copy(personalParts = listOf(initial[0], initial[0].copy(amount = "2.40"))),
+            changed.copy(personalParts = listOf(initial[0].copy(amount = "2.105"), initial[1])),
+            changed.copy(personalParts = listOf(initial[0].copy(amount = "2.10", category = "Missing"), initial[1])),
+        )) rejected { prepareSharedPurchaseActivityCandidate(doc,
+            action(doc, "root", SharedPurchaseActivityOperation.Edit(invalid)), "unused", t2) }
+        rejected { prepareSharedPurchaseActivityCandidate(after,
+            action(doc, "root", SharedPurchaseActivityOperation.Edit(changed)), "unused", t3) }
+    }
+
+    @Test fun scalarGroupCanExplicitlyBecomeSplitButCannotUseOrdinaryWriter() {
+        val doc = group()
+        val fields = doc.review().initialGroupFields().copy(personalParts = listOf(
+            SharedPurchasePersonalPartFields("first", "Coffee", "Food", "Market", "1.10"),
+            SharedPurchasePersonalPartFields("second", "Lunch", "Food", "", "1.40"),
+        ))
+        val request = action(doc, "root", SharedPurchaseActivityOperation.Edit(fields))
+        val after = prepareSharedPurchaseActivityCandidate(doc, request, "unused", t2).applyCandidate(doc)
+        assertEquals("split", after.requireSharedPurchaseSnapshot("root").own!!.string("kind"))
+        assertEquals(250L, after.requireSharedPurchaseSnapshot("root").personalCents)
+        rejected { doc.withMutableState(after.state, t2) }
+        rejected { createSharedPurchaseActivityMutation(doc, request, "unused", t2) }
     }
 }
