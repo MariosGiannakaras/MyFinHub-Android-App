@@ -19,10 +19,13 @@ internal const val LOAN_PAYMENT_READ_ONLY_MESSAGE =
 
 internal fun isUnsupportedCanonicalEventKind(kind: String?): Boolean = kind !in supportedCanonicalEventKinds
 
-internal fun CanonicalFinanceDocument.unsupportedCanonicalEventIds(): Set<String> =
-    state.array("events").filterIsInstance<JsonObject>()
-        .filter { isUnsupportedCanonicalEventKind(it.string("kind")) || "recurringCycle" in it }
+internal fun CanonicalFinanceDocument.unsupportedCanonicalEventIds(): Set<String> {
+    val protectedRecurringIds = expandedRecurringProtectedIds()
+    return state.array("events").filterIsInstance<JsonObject>()
+        .filter { isUnsupportedCanonicalEventKind(it.string("kind")) || "recurringCycle" in it ||
+            it.string("recurringId") in protectedRecurringIds }
         .mapNotNull { it.string("id") }.toSet()
+}
 
 /** Preserve the original raw rows (including unknown fields) and multiplicity.
  * Include both sides' IDs so a retype, replacement or colliding known row cannot

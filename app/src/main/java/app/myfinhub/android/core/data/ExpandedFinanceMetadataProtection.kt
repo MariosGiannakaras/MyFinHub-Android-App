@@ -41,15 +41,16 @@ internal fun CanonicalFinanceDocument.expandedRecurringProtectedIds(): Set<Strin
 internal fun CanonicalFinanceDocument.requireUnchangedExpandedFinanceMetadata(
     previous: CanonicalFinanceDocument,
 ) {
-    val eventIds = (previous.cycleMarkedEvents() + cycleMarkedEvents())
-        .mapNotNull { it.string("id") }.toSet()
+    val recurringIds = previous.expandedRecurringProtectedIds() + expandedRecurringProtectedIds()
+    fun linkedEvents(doc: CanonicalFinanceDocument) = doc.state.array("events").filterIsInstance<JsonObject>()
+        .filter { "recurringCycle" in it || it.string("recurringId") in recurringIds }
+    val eventIds = (linkedEvents(previous) + linkedEvents(this)).mapNotNull { it.string("id") }.toSet()
     fun protectedEvents(doc: CanonicalFinanceDocument) =
         doc.state.array("events").filterIsInstance<JsonObject>().filter {
-            "recurringCycle" in it || it.string("id") in eventIds
+            "recurringCycle" in it || it.string("id") in eventIds || it.string("recurringId") in recurringIds
         }
     require(protectedEvents(previous) == protectedEvents(this)) { EXPANDED_FINANCE_METADATA_READ_ONLY }
 
-    val recurringIds = previous.expandedRecurringProtectedIds() + expandedRecurringProtectedIds()
     fun protectedRecurring(doc: CanonicalFinanceDocument) =
         doc.recurringMetadataRows().filter {
             it.hasPriceHistory || it.key in recurringIds || it.id in recurringIds

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 data class CanonicalForecastMovement(
     val id: String, val date: LocalDate, val source: String,
     val label: String, val legs: List<CanonicalLedgerLeg>, val portfolioDelta: Double,
+    val originalDueDate: LocalDate? = null,
 )
 data class CanonicalForecastPoint(val date: LocalDate, val portfolio: Double, val balances: Map<String, Double>)
 data class CanonicalForecastAccount(
@@ -56,7 +57,8 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
     val rows = mutableListOf<CanonicalForecastMovement>()
     val omitted = mutableListOf<String>()
     fun leg(id: String, amount: Double) = CanonicalLedgerLeg(id, amount)
-    fun add(id: String, date: LocalDate, source: String, label: String, legs: List<CanonicalLedgerLeg>) {
+    fun add(id: String, date: LocalDate, source: String, label: String, legs: List<CanonicalLedgerLeg>,
+            originalDueDate: LocalDate? = null) {
         // Never allow invalid imported legs or overflow from otherwise finite
         // source money to poison all 30/60/90-day portfolio projections.
         val portfolioDelta = legs.filter { it.accountId in ids }
@@ -65,7 +67,7 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
             omitted += "Η κίνηση πρόβλεψης «$label» δεν προβλήθηκε επειδή το ποσό της δεν είναι έγκυρο."
             return
         }
-        rows += CanonicalForecastMovement(id, date, source, label, legs, portfolioDelta)
+        rows += CanonicalForecastMovement(id, date, source, label, legs, portfolioDelta, originalDueDate)
     }
     // Match Web forecast omitted reasons: explain the affected named record,
     // never expose opaque canonical IDs as user-facing forecast diagnostics.
@@ -106,6 +108,28 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
     activeCanonicalRecurringItems().forEach { item ->
         if (item.accountId !in ids) {
             omitted += "Το πάγιο «${item.name}» δεν προβλήθηκε επειδή ο λογαριασμός του δεν είναι διαθέσιμος."
+            return@forEach
+        }
+        if (hasExpandedRecurringProjection(item)) {
+            val cycles = expandedRecurringCycles(item, asOf)
+            if (cycles.next == null) omitted += "Δεν υπάρχει αρκετή πληροφορία επόμενης ημερομηνίας για το πάγιο «${item.name}»."
+            for (due in cycles.forecastDates(item, end)) {
+                val remaining = recurringCycleRemaining(item, due, end)
+                if (remaining == null) {
+                    omitted += "Άγνωστο υπολειπόμενο ποσό: ${item.name} · $due"
+                    continue
+                }
+                if (remaining <= 0.0) continue
+                val overdue = due.isBefore(asOf)
+                val estimate = item.canonicalRecurringPriceAt(due)?.confidence == "estimated"
+                val label = when {
+                    overdue -> "Ληξιπρόθεσμο: ${item.name}" + if (estimate) " (εκτίμηση)" else ""
+                    estimate -> "Εκτίμηση: ${item.name}"
+                    else -> item.name
+                }
+                add("forecast-recurring-${item.id}-$due", maxOf(due, asOf), "recurring", label,
+                    listOf(leg(item.accountId, -remaining)), due.takeIf { overdue })
+            }
             return@forEach
         }
         if (!item.amount.isFinite()) {

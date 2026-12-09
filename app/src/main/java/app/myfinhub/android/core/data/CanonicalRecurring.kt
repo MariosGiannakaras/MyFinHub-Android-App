@@ -7,6 +7,7 @@ import java.time.YearMonth
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
 
 /** Web recurring.ts/recurringCadence.ts identity and cadence, without a second finance store. */
 data class CanonicalRecurringItem(
@@ -33,6 +34,7 @@ data class CanonicalRecurringItem(
     /** Append-only projection metadata so existing positional constructors remain compatible. */
     val estimateMinPresent: Boolean = false,
     val estimateMaxPresent: Boolean = false,
+    val priceHistory: JsonElement? = null,
 ) {
     /** Web estimate is not an actual paid amount. Never treat it as a settled transaction. */
     val isVariableEstimate: Boolean get() = amountMode == "variable"
@@ -135,6 +137,7 @@ private fun JsonObject.toCanonicalRecurring(): CanonicalRecurringItem? {
         estimateMax = number("estimateMax"),
         estimateMinPresent = containsKey("estimateMin"),
         estimateMaxPresent = containsKey("estimateMax"),
+        priceHistory = this["priceHistory"],
     )
 }
 
@@ -189,6 +192,8 @@ data class CanonicalRecurringActualPayment(
     val amount: Double,
     /** Historical attribution is read-only and never a mutable canonical event. */
     val legacyTransactionId: String? = null,
+    val cycleDueDateIso: String? = null,
+    val cycleSettled: Boolean? = null,
 )
 
 data class CanonicalRecurringActualPayments(
@@ -233,6 +238,8 @@ fun CanonicalFinanceDocument.canonicalRecurringActualPayments(
                 eventId = event.id,
                 dateIso = event.date.toString(),
                 legacyTransactionId = event.legacyTransactionId,
+                cycleDueDateIso = event.cycleDueDate?.toString(),
+                cycleSettled = event.cycleSettled,
                 amount = centsToMoney(moneyToCents(event.amount
                     ?: throw IllegalArgumentException("Μη έγκυρο πραγματικό ποσό πληρωμής."))),
             )
@@ -280,7 +287,8 @@ internal fun CanonicalFinanceDocument.recurringPaymentDates(
 fun CanonicalFinanceDocument.canonicalTypicalRecurringPaymentDay(
     item: CanonicalRecurringItem, asOf: LocalDate? = null,
 ): Int? {
-    val payments = recurringPaymentDates(item.id, asOf)
+    val payments = canonicalAttributedRecurringPayments(item.id, asOf)
+        .mapNotNull { it.effectiveCycleDate }
     if (payments.isNotEmpty()) {
         return (payments.sumOf { it.dayOfMonth }.toDouble() / payments.size)
             .roundToInt().coerceIn(1,31)
@@ -299,6 +307,7 @@ fun CanonicalFinanceDocument.nextCanonicalRecurringDate(
     asOf: LocalDate,
 ): LocalDate? {
     if (item.effectiveStatus != "active") return null
+    if (hasExpandedRecurringProjection(item)) return expandedRecurringCycles(item, asOf).next
     val first = dateOnly(item.firstExpectedDate)
     val payments = recurringPaymentDates(item.id, asOf)
     if (item.recurrenceMonths == 1) {

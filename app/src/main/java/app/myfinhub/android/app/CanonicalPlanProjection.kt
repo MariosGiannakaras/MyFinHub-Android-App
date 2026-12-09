@@ -14,6 +14,10 @@ import app.myfinhub.android.core.data.canonicalRecurringActualPayments
 import app.myfinhub.android.core.data.canonicalExpectedAmount
 import app.myfinhub.android.core.data.canonicalTypicalRecurringPaymentDay
 import app.myfinhub.android.core.data.nextCanonicalRecurringDate
+import app.myfinhub.android.core.data.hasExpandedRecurringProjection
+import app.myfinhub.android.core.data.expandedRecurringCycles
+import app.myfinhub.android.core.data.canonicalRecurringPriceAt
+import app.myfinhub.android.core.data.recurringCycleRemaining
 import app.myfinhub.android.core.data.bool
 import app.myfinhub.android.core.data.canonicalAccounts
 import app.myfinhub.android.core.data.canonicalBudgetProjectedCommitments
@@ -277,12 +281,16 @@ internal fun projectCanonicalPlanState(
         val actualThisMonth = if (unique) document.canonicalRecurringActualPayments(
             recurring.id, month.atDay(1).toString(), today.toString(),
         ) else null
+        val expanded = document.hasExpandedRecurringProjection(recurring)
+        val cycles = if (expanded) document.expandedRecurringCycles(recurring, today) else null
+        val price = if (expanded) recurring.canonicalRecurringPriceAt(today) else null
         RecurringManageItem(
             id = recurring.id,
             title = recurring.name,
-            amount = recurring.amount,
+            amount = if (expanded) price?.amount ?: Double.NaN else recurring.amount,
             status = recurring.effectiveStatus,
-            nextDueDateIso = document.nextCanonicalRecurringDate(recurring, today)?.toString().orEmpty(),
+            nextDueDateIso = (if (expanded) cycles?.overdue?.firstOrNull() ?: cycles?.next
+                else document.nextCanonicalRecurringDate(recurring, today))?.toString().orEmpty(),
             category = recurring.category,
             subcategory = recurring.subcategory,
             accountId = recurring.accountId,
@@ -303,11 +311,15 @@ internal fun projectCanonicalPlanState(
                     legacyTransactionId = record.legacyTransactionId,
                 )
             },
-            amountMode = recurring.amountMode,
-            estimateMin = recurring.estimateMin,
-            estimateMax = recurring.estimateMax,
+            amountMode = if (expanded && price != null) {
+                if (price.confidence == "estimated") "variable" else "fixed"
+            } else recurring.amountMode,
+            estimateMin = if (expanded) price?.min else recurring.estimateMin,
+            estimateMax = if (expanded) price?.max else recurring.estimateMax,
             // Malformed imported ranges are not quietly presented as fixed bills.
-            amountValidationError = runCatching { recurring.canonicalExpectedAmount() }
+            amountValidationError = if (expanded) {
+                if (price == null) "Δεν υπάρχει έγκυρη τιμή παγίου για αυτή την ημερομηνία." else null
+            } else runCatching { recurring.canonicalExpectedAmount() }
                 .exceptionOrNull()?.let { error ->
                     (error as? IllegalArgumentException)?.message ?: "Μη έγκυρο ποσό παγίου."
                 },
@@ -548,14 +560,22 @@ internal fun canonicalPlannedItems(
             )
         }
 
-    val recurring = document.activeCanonicalRecurringItems().map { item ->
-        val dueDate = document.nextCanonicalRecurringDate(item, today)
+    val recurring = document.activeCanonicalRecurringItems().mapNotNull { item ->
+        val expanded = document.hasExpandedRecurringProjection(item)
+        val cycles = if (expanded) document.expandedRecurringCycles(item, today) else null
+        val dueDate = if (expanded) cycles?.overdue?.firstOrNull() ?: cycles?.next
+            else document.nextCanonicalRecurringDate(item, today)
+        val amount = if (expanded) {
+            val due = dueDate ?: return@mapNotNull null
+            document.recurringCycleRemaining(item, due, today)?.takeIf { it > 0.0 }
+                ?: return@mapNotNull null
+        } else item.amount
         PlannedItem(
             id = item.id,
             title = item.name,
             dueLabel = dueDate?.let { formatPlanDueDate(it, today) } ?: "Επαναλαμβανόμενο",
             dueDateIso = dueDate?.toString().orEmpty(),
-            amount = item.amount,
+            amount = amount,
             kind = PlannedKind.RECURRING,
             flow = PlannedFlow.OBLIGATION,
             category = item.category,

@@ -13,7 +13,14 @@ internal data class CanonicalAttributedRecurringPayment(
     val createdAt: String,
     val amount: Double?,
     val legacyTransactionId: String? = null,
-)
+    val hasCycleMetadata: Boolean = false,
+    val cycleDueDate: LocalDate? = null,
+    val cycleSettled: Boolean? = null,
+) {
+    val effectiveCycleDate: LocalDate? get() = if (hasCycleMetadata) cycleDueDate else date
+    val settlesCycle: Boolean get() = if (hasCycleMetadata) cycleSettled == true else true
+    val invalidCycle: Boolean get() = hasCycleMetadata && (cycleDueDate == null || cycleSettled == null)
+}
 
 internal fun CanonicalFinanceDocument.canonicalAttributedRecurringPayments(
     recurringId: String,
@@ -29,8 +36,14 @@ internal fun CanonicalFinanceDocument.canonicalAttributedRecurringPayments(
         .mapNotNull { event ->
             if (event.string("kind") != "expense" || !event.hasLink()) return@mapNotNull null
             val date = paymentDate(event) ?: return@mapNotNull null
+            val cycle = event["recurringCycle"] as? JsonObject
+            val due = (cycle?.get("dueDate") as? JsonPrimitive)?.takeIf { it.isString }
+                ?.content?.let(::strictRecurringDate)
+            val settled = (cycle?.get("settled") as? JsonPrimitive)?.takeUnless { it.isString }
+                ?.content?.let { when (it) { "true" -> true; "false" -> false; else -> null } }
             CanonicalAttributedRecurringPayment(event.string("id").orEmpty(), date,
-                event.string("createdAt").orEmpty(), event.number("amount"))
+                event.string("createdAt").orEmpty(), event.number("amount"),
+                hasCycleMetadata = "recurringCycle" in event, cycleDueDate = due, cycleSettled = settled)
         }
     val historical = if (allCanonicalRecurringItems().count { it.id == recurringId } == 1) {
         val rawById = legacyAllocationRows().groupBy { it.string("id") }

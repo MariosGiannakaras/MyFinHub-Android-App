@@ -16,6 +16,7 @@ data class CanonicalBudgetCommitment(
     val subcategory: String?,
     val amount: Double,
     val source: String,
+    val originalDueDate: String? = null,
 )
 
 fun CanonicalFinanceDocument.canonicalBudgetProjectedCommitments(
@@ -25,7 +26,7 @@ fun CanonicalFinanceDocument.canonicalBudgetProjectedCommitments(
     val period = runCatching { YearMonth.parse(month) }.getOrNull() ?: return emptyList()
     val today = runCatching { LocalDate.parse(asOf) }.getOrNull() ?: return emptyList()
     val end = period.atEndOfMonth()
-    if (!end.isAfter(today)) return emptyList()
+    if (end.isBefore(today)) return emptyList()
     val endIso = end.toString()
     // Web pendingScheduled sorts by dueDate and createdAt before selecting
     // future budget obligations; imported rows need not be stored in due order.
@@ -63,6 +64,28 @@ fun CanonicalFinanceDocument.canonicalBudgetProjectedCommitments(
     val targetAsOf = maxOf(today, period.atDay(1))
     val active = activeCanonicalRecurringItems()
     active.forEach { item ->
+        if (hasExpandedRecurringProjection(item)) {
+            if (item.category.isEmpty()) return@forEach
+            val cycles = expandedRecurringCycles(item, targetAsOf)
+            val overdue = if (period == YearMonth.from(today)) cycles.overdue else emptyList()
+            val dueDates = (overdue + listOfNotNull(cycles.next?.takeIf {
+                YearMonth.from(it) == period && !it.isBefore(today)
+            })).distinct()
+            for (due in dueDates) {
+                val price = item.canonicalRecurringPriceAt(due) ?: continue
+                if (price.confidence != "fixed") continue
+                val remaining = recurringCycleRemaining(item, due, end) ?: continue
+                if (remaining <= 0.0) continue
+                val past = due.isBefore(today)
+                result += CanonicalBudgetCommitment(
+                    id = if (past) "${item.id}:$due" else item.id,
+                    date = maxOf(due, today).toString(), category = item.category,
+                    subcategory = item.subcategory, amount = remaining, source = "recurring",
+                    originalDueDate = due.toString().takeIf { past },
+                )
+            }
+            return@forEach
+        }
         if (item.isVariableEstimate) return@forEach
         val next = nextCanonicalRecurringDate(item, targetAsOf)?.toString() ?: return@forEach
         if (next <= asOf || next > endIso || !next.startsWith("$month-") ||
