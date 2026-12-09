@@ -1,6 +1,7 @@
 package app.myfinhub.android.core.data
 
 import java.time.YearMonth
+import java.time.LocalDate
 import kotlin.math.abs
 
 /** Web reports.ts reportInsightModel, excluding credit snapshot (provided by Wallet). */
@@ -24,6 +25,7 @@ data class CanonicalReportInsightSignals(
     val recurringBurden: Double?,
     val topCategory: CanonicalReportTopCategory?,
     val sufficientExpenseHistory: Boolean,
+    val recurringUnknownDatedCount: Int = 0,
 )
 
 /**
@@ -57,7 +59,9 @@ fun CanonicalFinanceDocument.canonicalReportInsightSignals(
             change=relativeReportChange(row.value,prior),
         )
     }
-    val monthlyRecurring=canonicalRecurringMonthlyTotal()
+    val cutoff=if (asOf != null && asOf.startsWith("$month-")) LocalDate.parse(asOf) else period.atEndOfMonth()
+    val recurringEstimate=recurringMonthlyEstimateAt(cutoff)
+    val monthlyRecurring=recurringEstimate.knownTotal
     return CanonicalReportInsightSignals(
         incomeChange=relativeReportChange(current.income,previous.income),
         expenseChange=relativeReportChange(current.expense,previous.expense),
@@ -69,7 +73,8 @@ fun CanonicalFinanceDocument.canonicalReportInsightSignals(
         expenseVsTrailingAverage=if (trailingAverage>0.0)
             (current.expense-trailingAverage)/trailingAverage else null,
         recurringMonthlyTotal=monthlyRecurring,
-        recurringBurden=if (current.income>0.0) monthlyRecurring/current.income else null,
+        recurringBurden=if (current.income>0.0 && recurringEstimate.unknownDatedCount==0) monthlyRecurring/current.income else null,
+        recurringUnknownDatedCount=recurringEstimate.unknownDatedCount,
         topCategory=top,
         sufficientExpenseHistory=sufficientExpenseHistory,
     )

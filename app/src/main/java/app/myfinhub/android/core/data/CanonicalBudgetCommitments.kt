@@ -64,46 +64,25 @@ fun CanonicalFinanceDocument.canonicalBudgetProjectedCommitments(
     val targetAsOf = maxOf(today, period.atDay(1))
     val active = activeCanonicalRecurringItems()
     active.forEach { item ->
-        if (hasExpandedRecurringProjection(item)) {
-            if (item.category.isEmpty()) return@forEach
-            val cycles = expandedRecurringCycles(item, targetAsOf)
-            val overdue = if (period == YearMonth.from(today)) cycles.overdue else emptyList()
-            val dueDates = (overdue + listOfNotNull(cycles.next?.takeIf {
-                YearMonth.from(it) == period && !it.isBefore(today)
-            })).distinct()
-            for (due in dueDates) {
-                val price = item.canonicalRecurringPriceAt(due) ?: continue
-                if (price.confidence != "fixed") continue
-                val remaining = recurringCycleRemaining(item, due, end) ?: continue
-                if (remaining <= 0.0) continue
-                val past = due.isBefore(today)
-                result += CanonicalBudgetCommitment(
-                    id = if (past) "${item.id}:$due" else item.id,
-                    date = maxOf(due, today).toString(), category = item.category,
-                    subcategory = item.subcategory, amount = remaining, source = "recurring",
-                    originalDueDate = due.toString().takeIf { past },
-                )
-            }
-            return@forEach
+        if (item.category.isEmpty()) return@forEach
+        val cycles = expandedRecurringCycles(item, targetAsOf)
+        val overdue = if (period == YearMonth.from(today)) cycles.overdue else emptyList()
+        val dueDates = (overdue + listOfNotNull(cycles.next?.takeIf {
+            YearMonth.from(it) == period && !it.isBefore(today)
+        })).distinct()
+        for (due in dueDates) {
+            val price = item.canonicalRecurringPriceAt(due) ?: continue
+            if (price.confidence != "fixed") continue
+            val remaining = recurringCycleRemaining(item, due, end) ?: continue
+            if (remaining <= 0.0) continue
+            val past = due.isBefore(today)
+            result += CanonicalBudgetCommitment(
+                id = if (past) "${item.id}:$due" else item.id,
+                date = maxOf(due, today).toString(), category = item.category,
+                subcategory = item.subcategory, amount = remaining, source = "recurring",
+                originalDueDate = due.toString().takeIf { past },
+            )
         }
-        if (item.isVariableEstimate) return@forEach
-        val next = nextCanonicalRecurringDate(item, targetAsOf)?.toString() ?: return@forEach
-        if (next <= asOf || next > endIso || !next.startsWith("$month-") ||
-            item.category.isEmpty() || item.amount <= 0.0 || !item.amount.isFinite() ||
-            recurringPaymentDates(item.id).any { it.toString().startsWith("$month-") } ||
-            !runCatching { moneyToCents(item.amount) > 0L }.getOrDefault(false)
-        ) return@forEach
-
-        // Web budgets.ts projects each physical recurring row, even if imported
-        // data reuses an ID. The subcategory is an intrinsic property of this
-        // precise row; resolving it by ID loses/merges unrelated obligations.
-        // Mutation/replay still rejects ambiguous duplicate IDs elsewhere.
-        // Scheduled and recurring records are distinct liabilities unless linked
-        // by a real canonical relationship; equal dates/names/amounts prove nothing.
-        result += CanonicalBudgetCommitment(
-            id = item.id, date = next, category = item.category,
-            subcategory = item.subcategory, amount = item.amount, source = "recurring",
-        )
     }
     return result
 }

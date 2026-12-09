@@ -4,7 +4,6 @@ import java.text.Collator
 import java.util.Locale
 import java.time.LocalDate
 import java.time.YearMonth
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
@@ -159,13 +158,26 @@ fun CanonicalFinanceDocument.activeCanonicalRecurringItems(): List<CanonicalRecu
 fun CanonicalFinanceDocument.canonicalRecurringMonthlyTotal(): Double =
     activeCanonicalRecurringItems().sumOf(CanonicalRecurringItem::monthlyEquivalent)
 
-private fun LocalDate.addRecurringMonths(months: Int): LocalDate {
-    val destination = YearMonth.from(this).plusMonths(months.toLong())
-    return destination.atDay(min(dayOfMonth, destination.lengthOfMonth()))
+/** Expected monthly equivalent at a reporting cutoff, using the current
+ * active definitions. The ledger contains no historical lifecycle timeline;
+ * do not claim that this reconstructs which subscriptions were active then. */
+internal data class RecurringMonthlyEstimate(val knownTotal: Double, val unknownDatedCount: Int)
+
+internal fun CanonicalFinanceDocument.recurringMonthlyEstimateAt(cutoff: LocalDate): RecurringMonthlyEstimate {
+    var known = 0.0
+    var unknown = 0
+    for (item in activeCanonicalRecurringItems()) {
+        if (item.priceHistory == null) {
+            // Retain the established undated legacy estimate fallback.
+            known += item.monthlyEquivalent
+        } else {
+            val price = item.canonicalRecurringPriceAt(cutoff)
+            if (price == null) unknown++ else known += price.amount / item.recurrenceMonths
+        }
+    }
+    return RecurringMonthlyEstimate(known,unknown)
 }
 
-private fun dateOnly(raw: String?): LocalDate? =
-    raw?.takeIf(String::isNotBlank)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
 /** Web recurringPayments: explicitly attributed expense payments, latest-first.
  * Invalid dates cannot enter canonical date calculations; retain all valid
@@ -301,50 +313,9 @@ fun CanonicalFinanceDocument.canonicalTypicalRecurringPaymentDay(
     } else item.day
 }
 
-/** Current-month linked payment advances billing, and month/year intervals clamp short months. */
+/** The same read-only cycle engine handles old linked receipts and explicit
+ * due dates. Whether a definition needs a protected writer is a separate concern. */
 fun CanonicalFinanceDocument.nextCanonicalRecurringDate(
     item: CanonicalRecurringItem,
     asOf: LocalDate,
-): LocalDate? {
-    if (item.effectiveStatus != "active") return null
-    if (hasExpandedRecurringProjection(item)) return expandedRecurringCycles(item, asOf).next
-    val first = dateOnly(item.firstExpectedDate)
-    val payments = recurringPaymentDates(item.id, asOf)
-    if (item.recurrenceMonths == 1) {
-        val paidThisMonth = payments.any { YearMonth.from(it) == YearMonth.from(asOf) }
-        if (first != null && first.isAfter(asOf) &&
-            !(paidThisMonth && YearMonth.from(first) == YearMonth.from(asOf))) return first
-        val day = canonicalTypicalRecurringPaymentDay(item, asOf)
-        // Web recurring.ts uses buildDate(Math.min(day, lastDay)): imported
-        // days 32+ intentionally settle on month-end, not disappear from plans.
-        if (day == null || day < 1) return first
-        var month = YearMonth.from(asOf)
-        var next = month.atDay(min(day,month.lengthOfMonth()))
-        if (next.isBefore(asOf) || paidThisMonth) {
-            month = month.plusMonths(1)
-            next = month.atDay(min(day,month.lengthOfMonth()))
-        }
-        return next
-    }
-    var next = first ?: payments.firstOrNull()?.addRecurringMonths(item.recurrenceMonths) ?: return null
-    var previous: LocalDate? = null
-    var cycleStart = if (first == null) payments.firstOrNull() else null
-    var count = 0
-    while (!next.isAfter(asOf) && count++ < 240) {
-        cycleStart = previous ?: cycleStart
-        previous = next
-        val later = next.addRecurringMonths(item.recurrenceMonths)
-        if (!later.isAfter(next)) return null
-        next = later
-    }
-    if (!next.isAfter(asOf)) return null
-    val nextMonth = YearMonth.from(next)
-    val nextPaid = payments.any { YearMonth.from(it) == nextMonth }
-    val startMonth = cycleStart?.let(YearMonth::from)
-    val previousPaid = previous != null && payments.any {
-        val month = YearMonth.from(it)
-        month < nextMonth && (startMonth == null || month > startMonth)
-    }
-    val upcoming = if (nextPaid) next.addRecurringMonths(item.recurrenceMonths) else next
-    return if (previous == asOf && !previousPaid) previous else upcoming
-}
+): LocalDate? = expandedRecurringCycles(item, asOf).next

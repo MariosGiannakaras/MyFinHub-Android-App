@@ -70,6 +70,8 @@ data class RecurringManageItem(
     val datedPricePoints: List<RecurringPricePointRow> = emptyList(),
     val priceEditSource: CanonicalRecurringEditSource? = null,
     val priceReviewAsOf: String = "",
+    /** Advisory overdue cycle, separate from the next scheduled date. */
+    val overdueDueDateIso: String? = null,
 )
 
 data class RecurringDefinitionEditRequest(

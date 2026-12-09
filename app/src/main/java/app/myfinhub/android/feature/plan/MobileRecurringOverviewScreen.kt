@@ -88,7 +88,7 @@ internal fun mobileRecurringVisibleRows(
             { if (it.value.status == "active") 0 else 1 },
             {
                 if (it.value.status == "active")
-                    runCatching { LocalDate.parse(it.value.nextDueDateIso) }
+                    runCatching { LocalDate.parse(it.value.overdueDueDateIso ?: it.value.nextDueDateIso) }
                         .getOrNull() ?: LocalDate.MAX
                 else LocalDate.MAX
             },
@@ -315,8 +315,10 @@ internal fun MobileRecurringOverviewContent(
                         Text(
                             listOfNotNull(
                                 recurring.cadenceLabel.takeIf(String::isNotBlank),
+                                recurring.overdueDueDateIso?.takeIf { recurring.status == "active" }
+                                    ?.let { "Ληξιπρόθεσμη: ${mobileRecurringDateLabel(it)}" },
                                 recurring.nextDueDateIso.takeIf(String::isNotBlank)
-                                    ?.takeIf { recurring.status == "active" }
+                                    ?.takeIf { recurring.status == "active" && it != recurring.overdueDueDateIso }
                                     ?.let { "Επόμενη: ${mobileRecurringDateLabel(it)}" },
                                 "Κατάσταση: " + mobileRecurringStatusLabel(recurring.status),
                             ).joinToString(" · "),

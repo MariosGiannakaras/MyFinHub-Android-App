@@ -287,7 +287,7 @@ internal fun projectCanonicalPlanState(
             recurring.id, month.atDay(1).toString(), today.toString(),
         ) else null
         val expanded = document.hasExpandedRecurringProjection(recurring)
-        val cycles = if (expanded) document.expandedRecurringCycles(recurring, today) else null
+        val cycles = document.expandedRecurringCycles(recurring, today)
         val price = if (expanded) recurring.canonicalRecurringPriceAt(today) else null
         RecurringManageItem(
             id = recurring.id,
@@ -303,8 +303,9 @@ internal fun projectCanonicalPlanState(
                     point.price.confidence == "estimated", point.price.min, point.price.max)
             },
             status = recurring.effectiveStatus,
-            nextDueDateIso = (if (expanded) cycles?.overdue?.firstOrNull() ?: cycles?.next
-                else document.nextCanonicalRecurringDate(recurring, today))?.toString().orEmpty(),
+            nextDueDateIso = (if (expanded) cycles.overdue.firstOrNull() ?: cycles.next
+                else cycles.next)?.toString().orEmpty(),
+            overdueDueDateIso = cycles.overdue.firstOrNull()?.toString(),
             category = recurring.category,
             subcategory = recurring.subcategory,
             accountId = recurring.accountId,
@@ -578,14 +579,12 @@ internal fun canonicalPlannedItems(
 
     val recurring = document.activeCanonicalRecurringItems().mapNotNull { item ->
         val expanded = document.hasExpandedRecurringProjection(item)
-        val cycles = if (expanded) document.expandedRecurringCycles(item, today) else null
-        val dueDate = if (expanded) cycles?.overdue?.firstOrNull() ?: cycles?.next
-            else document.nextCanonicalRecurringDate(item, today)
-        val amount = if (expanded) {
-            val due = dueDate ?: return@mapNotNull null
-            document.recurringCycleRemaining(item, due, today)?.takeIf { it > 0.0 }
+        val cycles = document.expandedRecurringCycles(item, today)
+        val dueDate = cycles.overdue.firstOrNull() ?: cycles.next
+        val amount = if (dueDate != null) {
+            document.recurringCycleRemaining(item, dueDate, today)?.takeIf { it > 0.0 }
                 ?: return@mapNotNull null
-        } else item.amount
+        } else if (expanded) return@mapNotNull null else item.amount
         PlannedItem(
             id = item.id,
             title = item.name,

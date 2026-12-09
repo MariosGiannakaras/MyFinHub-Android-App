@@ -110,46 +110,26 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
             omitted += "Το πάγιο «${item.name}» δεν προβλήθηκε επειδή ο λογαριασμός του δεν είναι διαθέσιμος."
             return@forEach
         }
-        if (hasExpandedRecurringProjection(item)) {
-            val cycles = expandedRecurringCycles(item, asOf)
-            if (cycles.next == null) omitted += "Δεν υπάρχει αρκετή πληροφορία επόμενης ημερομηνίας για το πάγιο «${item.name}»."
-            for (due in cycles.forecastDates(item, end)) {
-                val remaining = recurringCycleRemaining(item, due, end)
-                if (remaining == null) {
-                    omitted += "Άγνωστο υπολειπόμενο ποσό: ${item.name} · $due"
-                    continue
-                }
-                if (remaining <= 0.0) continue
-                val overdue = due.isBefore(asOf)
-                val estimate = item.canonicalRecurringPriceAt(due)?.confidence == "estimated"
-                val label = when {
-                    overdue -> "Ληξιπρόθεσμο: ${item.name}" + if (estimate) " (εκτίμηση)" else ""
-                    estimate -> "Εκτίμηση: ${item.name}"
-                    else -> item.name
-                }
-                add("forecast-recurring-${item.id}-$due", maxOf(due, asOf), "recurring", label,
-                    listOf(leg(item.accountId, -remaining)), due.takeIf { overdue })
-            }
-            return@forEach
-        }
-        if (!item.amount.isFinite()) {
-            omitted += "Το πάγιο «${item.name}» δεν προβλήθηκε επειδή η εκτίμηση ποσού δεν είναι έγκυρη."
-            return@forEach
-        }
-        var next = nextCanonicalRecurringDate(item, asOf)
-        if (next == null) {
+        val cycles = expandedRecurringCycles(item, asOf)
+        if (cycles.next == null) {
             omitted += "Το πάγιο «${item.name}» δεν προβλήθηκε επειδή δεν υπάρχει αρκετή πληροφορία ημερομηνίας."
-            return@forEach
         }
-        var guard = 0
-        while (next != null && !next.isAfter(end) && guard <= 120) {
-            add("forecast-recurring-${item.id}-$next", next, "recurring",
-                if (item.isVariableEstimate) "Εκτίμηση: ${item.name}" else item.name,
-                listOf(leg(item.accountId, -abs(item.amount))))
-            val following = next.afterMonths(item.recurrenceMonths)
-            if (!following.isAfter(next)) break
-            next = following
-            guard++
+        for (due in cycles.forecastDates(item, end)) {
+            val remaining = recurringCycleRemaining(item, due, end)
+            if (remaining == null) {
+                omitted += "Άγνωστο υπολειπόμενο ποσό: ${item.name} · $due"
+                continue
+            }
+            if (remaining <= 0.0) continue
+            val overdue = due.isBefore(asOf)
+            val estimate = item.canonicalRecurringPriceAt(due)?.confidence == "estimated"
+            val label = when {
+                overdue -> "Ληξιπρόθεσμο: ${item.name}" + if (estimate) " (εκτίμηση)" else ""
+                estimate -> "Εκτίμηση: ${item.name}"
+                else -> item.name
+            }
+            add("forecast-recurring-${item.id}-$due", maxOf(due, asOf), "recurring", label,
+                listOf(leg(item.accountId, -remaining)), due.takeIf { overdue })
         }
     }
     // Use the same Web loans.ts as-of projections as the Money/Loans screen,

@@ -169,7 +169,10 @@ fun CanonicalRecurringManagementScreen(
                                 else -> "Διακομμένο"
                             } + item.cadenceLabel.takeIf(String::isNotBlank)
                                 ?.let { " · " + it }.orEmpty() +
-                                (if (item.status == "active" && item.nextDueDateIso.isNotBlank())
+                                (item.overdueDueDateIso?.takeIf { item.status == "active" }
+                                    ?.let { " · Ληξιπρόθεσμο: " + it }.orEmpty()) +
+                                (if (item.status == "active" && item.nextDueDateIso.isNotBlank() &&
+                                    item.nextDueDateIso != item.overdueDueDateIso)
                                     " · Επόμενο: " + item.nextDueDateIso else ""),
 
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -56,6 +56,7 @@ data class InsightMonthlyReportSignals(
     val topCategoryShare: Double?,
     val topCategoryChange: Double?,
     val sufficientExpenseHistory: Boolean,
+    val recurringUnknownDatedCount: Int = 0,
 )
 
 /** Web reports.ts operationalReportSnapshot: month-only read-only aggregates. */
@@ -71,6 +72,7 @@ data class InsightsOperationalReport(
     val savingsTotal: Double, val savingsBySource: Map<String, Double>,
     val budget: Double, val budgetRemaining: Double,
     val accountBalances: List<InsightsOperationalAccountBalance>,
+    val recurringUnknownDatedCount: Int = 0,
 )
 
 data class InsightCounterparty(

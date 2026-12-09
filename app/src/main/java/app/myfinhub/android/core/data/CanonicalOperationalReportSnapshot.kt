@@ -1,6 +1,7 @@
 package app.myfinhub.android.core.data
 
 import java.time.YearMonth
+import java.time.LocalDate
 
 /** Web reports.ts operationalReportSnapshot: derived without modifying FinanceData. */
 data class CanonicalOperationalReportSnapshot(
@@ -18,6 +19,7 @@ data class CanonicalOperationalReportSnapshot(
     val savings: CanonicalSavingsBreakdown,
     val budget: Double,
     val budgetRemaining: Double,
+    val recurringUnknownDatedCount: Int = 0,
 )
 
 fun CanonicalFinanceDocument.canonicalOperationalReportSnapshot(
@@ -31,13 +33,15 @@ fun CanonicalFinanceDocument.canonicalOperationalReportSnapshot(
     val previous=canonicalOperationalMonthlyFlow(current.minusMonths(1).toString())
     val credit=canonicalReportCreditPortfolio(cutoff)
     val budget=settingsObject().number("monthlyBudget") ?: 0.0
+    val recurringEstimate=recurringMonthlyEstimateAt(LocalDate.parse(cutoff))
     return CanonicalOperationalReportSnapshot(
         flow=flow,previous=previous,balances=accountBalances(cutoff),
         creditDebt=credit.debt,creditLimit=credit.limit,creditUsage=credit.usage,
         creditAvailable=credit.available,creditCards=credit.activeCards,
         creditCardRows=credit.cards,
         receivables=canonicalLendingPersonRows(cutoff).sumOf { it.outstanding },
-        recurring=canonicalRecurringMonthlyTotal(),
+        recurring=recurringEstimate.knownTotal,
+        recurringUnknownDatedCount=recurringEstimate.unknownDatedCount,
         savings=canonicalSavingsBreakdown(month,asOf),
         budget=budget,budgetRemaining=budget-flow.expense,
     )

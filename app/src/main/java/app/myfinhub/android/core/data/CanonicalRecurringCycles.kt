@@ -137,9 +137,7 @@ internal fun CanonicalFinanceDocument.expandedRecurringCycles(
     val explicit = payments.filter { it.hasCycleMetadata && !it.settlesCycle }
         .mapNotNull { it.cycleDueDate }.filter { it < asOf && !paid(it) }
     if (item.recurrenceMonths == 1) {
-        val days = payments.mapNotNull { it.effectiveCycleDate?.dayOfMonth }
-        val day = if (days.isNotEmpty()) days.average().roundToInt().coerceIn(1, 31)
-            else first?.dayOfMonth ?: item.day?.takeIf { it > 0 }
+        val day = canonicalTypicalRecurringPaymentDay(item, asOf)?.takeIf { it > 0 }
         if (day == null) return result(first, explicit, first?.dayOfMonth)
         val month = YearMonth.from(asOf)
         var next = when {
@@ -147,9 +145,13 @@ internal fun CanonicalFinanceDocument.expandedRecurringCycles(
             first != null && first > asOf && !paid(first) && payments.cycleDate(first) >= asOf -> first
             else -> month.atRecurringDay(day)
         }
+        // A future first cycle in another month keeps its configured day even
+        // when earlier history has a different typical day.
+        val nextAnchorDay = if (first != null && first > asOf &&
+            YearMonth.from(first) != month) first.dayOfMonth else day
         var guard = 0
         while ((payments.cycleDate(next) < asOf || paid(next)) && guard++ < 240) {
-            next = next.advanceCycle(1, day) ?: return result(null, explicit, day)
+            next = next.advanceCycle(1, nextAnchorDay) ?: return result(null, explicit, day)
         }
         val nextDate = payments.cycleDate(next).takeIf { it >= asOf && !paid(it) }
         val overdue = explicit.toMutableList()
