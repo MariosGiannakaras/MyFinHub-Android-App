@@ -1,0 +1,84 @@
+package app.myfinhub.android.core.data
+
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReviewedRecurringCyclePaymentTest {
+    private val now = "2026-12-09T10:00:00Z"
+    private val today = LocalDate.parse("2026-12-09")
+    private val due = LocalDate.parse("2026-11-30")
+    private val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
+        {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Cash"}],
+         "snapshots":[{"date":"2026-11-29","balances":{"cash":100}}],
+         "recurring":[{"id":"rent","name":"Rent","active":true,"amount":20,"amountMode":"fixed",
+           "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30",
+           "priceHistory":[{"effectiveDate":"2026-11-01","amount":10,"amountMode":"fixed"},
+             {"effectiveDate":"2026-12-01","amount":20,"amountMode":"fixed"}]}]},
+         "state":{"events":[{"id":"partial","kind":"expense","recurringId":"rent","date":"2026-12-02",
+           "amount":4,"category":"Home","accountId":"cash","legs":[{"accountId":"cash","amount":-4}],
+           "recurringCycle":{"dueDate":"2026-11-30","settled":false}}]}}
+    """.trimIndent()).jsonObject)
+    private val draft = RecurringCyclePaymentDraft("rent","2026-12-09","2026-11-30",false,"cash",2.0)
+    private fun item(data: CanonicalFinanceDocument) = data.allCanonicalRecurringItems().single()
+    private fun prepare(data: CanonicalFinanceDocument = doc, fields: RecurringCyclePaymentDraft = draft,
+                        id: String = "new") = ReviewedRecurringCyclePayment.prepare(data,fields,id,now)
+    private fun rawAppend(data: CanonicalFinanceDocument, row: JsonObject) =
+        data.copy(raw = data.raw.updated("state",
+            data.state.updated("events", JsonArray(data.state.array("events") + row))))
+    private fun rejected(block: () -> Unit) = assertTrue(runCatching(block).isFailure)
+
+    @Test fun latePartialAndFinalSettlementRetainCashDateAndHistoricalCycle() {
+        val recipe = prepare()
+        val partial = recipe.applyCandidate(doc)
+        assertEquals(4.0,partial.recurringCycleRemaining(item(partial),due,today)!!,0.001)
+        assertEquals("2026-12-09",recipe.event.string("date"))
+        assertEquals("2026-11-30",recipe.event.obj("recurringCycle").string("dueDate"))
+        assertEquals(94.0,partial.accountBalances(today.toString()).getValue("cash"),0.001)
+        assertEquals(6.0,partial.monthlyFlow("2026-12").expense,0.001)
+        assertEquals(partial.raw,recipe.applyCandidate(partial).raw)
+        // Actual final settlement is explicit, not inferred from amount equality.
+        val final = prepare(partial,draft.copy(settled=true,amount=3.0),"final").applyCandidate(partial)
+        assertEquals(0.0,final.recurringCycleRemaining(item(final),due,today)!!,0.001)
+        assertEquals(20.0,final.recurringCycleRemaining(item(final),LocalDate.parse("2026-12-30"),today)!!,0.001)
+        assertEquals(9.0,final.monthlyFlow("2026-12").expense,0.001)
+        assertEquals(doc.seed,final.seed)
+        assertEquals(doc.state.array("events").first(),final.state.array("events").first())
+        // Neither the old ordinary append nor raw mutable state may activate this.
+        rejected { AppendCanonicalEvent(recipe.event,now).apply(doc) }
+        rejected { doc.withMutableState(partial.state,now) }
+    }
+
+    @Test fun duplicateConfirmationIsRequiredForSettledCycleOrSamePostingAmount() {
+        rejected { prepare(fields=draft.copy(postingDate="2026-12-02",amount=4.0)) }
+        val reviewed = prepare(fields=draft.copy(postingDate="2026-12-02",amount=4.0,duplicateConfirmed=true))
+        assertTrue(reviewed.candidateSatisfiedBy(reviewed.applyCandidate(doc)))
+        val settled = prepare(fields=draft.copy(settled=true)).applyCandidate(doc)
+        rejected { prepare(settled,draft.copy(amount=1.0),"next") }
+        val explicit = prepare(settled,draft.copy(amount=1.0,duplicateConfirmed=true),"next")
+        assertTrue(explicit.candidateSatisfiedBy(explicit.applyCandidate(settled)))
+    }
+
+    @Test fun staleReviewWrongCycleUnknownAccountAndTamperedReceiptFailClosed() {
+        val recipe = prepare()
+        val concurrent = prepare(fields=draft.copy(amount=1.0),id="other").applyCandidate(doc)
+        rejected { recipe.applyCandidate(concurrent) }
+        val changedSource = doc.copy(raw = doc.raw.updated("seed",doc.seed.updated("recurring",
+            JsonArray(listOf(doc.seed.array("recurring").single().jsonObject.updated("name",JsonPrimitive("Changed")))))))
+        rejected { recipe.applyCandidate(changedSource) }
+        rejected { prepare(fields=draft.copy(dueDate="2026-10-30")) }
+        rejected { prepare(fields=draft.copy(dueDate="2026-02-30")) }
+        rejected { prepare(fields=draft.copy(amount=2.001)) }
+        rejected { prepare(fields=draft.copy(accountId="missing")) }
+        val tampered = rawAppend(doc,recipe.event.updated("recurringCycle",JsonObject(mapOf(
+            "dueDate" to JsonPrimitive("2026-12-30"),"settled" to JsonPrimitive(true)))))
+        assertFalse(recipe.candidateSatisfiedBy(tampered))
+        rejected { recipe.applyCandidate(tampered) }
+        assertFalse(recipe.candidateSatisfiedBy(rawAppend(recipe.applyCandidate(doc),recipe.event)))
+    }
+}

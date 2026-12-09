@@ -75,22 +75,28 @@ class ReceiptLaunchComposeTest {
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
-    private fun showHost(copyBeforeOpening: (() -> Unit)? = null) {
+    private fun showHost(copyBeforeOpening: (() -> Unit)? = null, copiedValueReadable: (() -> Boolean)? = null) {
         val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE, "test-owner", AssuranceLevel.AAL2)
+        require((copyBeforeOpening == null) == (copiedValueReadable == null))
         val showReceiptHost = mutableStateOf(copyBeforeOpening == null)
+        val copied = mutableStateOf(false)
         composeRule.setContent {
             MyFinHubTheme {
                 if (!showReceiptHost.value) {
                     // Simulate the user's visible copy action before opening
                     // the app's autofocus/IME. No clipboard access override.
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Button(
+                        if (!copied.value) Button(
                             onClick = {
                                 requireNotNull(copyBeforeOpening).invoke()
-                                showReceiptHost.value = true
+                                copied.value = true
                             },
                             modifier = Modifier.testTag("test_copy_before_receipt"),
                         ) { Text("Αντιγραφή SMS") }
+                        else Button(
+                            onClick = { showReceiptHost.value = true },
+                            modifier = Modifier.testTag("test_open_after_copy"),
+                        ) { Text("Άνοιγμα εφαρμογής") }
                     }
                 } else {
                     ReceiptImportHost(
@@ -107,6 +113,18 @@ class ReceiptLaunchComposeTest {
         composeRule.waitForIdle()
         if (copyBeforeOpening != null) {
             composeRule.onNodeWithTag("test_copy_before_receipt").assertIsDisplayed()
+                .performTouchInput { click() }
+            // Android may show its own clipboard overlay after a real copy.
+            // Keep the staging surface alive until foreground clipboard access
+            // has actually returned; do not start a chain of dialog/IME handoffs
+            // while that system transition may still own focus.
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.runOnIdle {
+                    composeRule.activity.window.decorView.hasWindowFocus() &&
+                        requireNotNull(copiedValueReadable).invoke()
+                }
+            }
+            composeRule.onNodeWithTag("test_open_after_copy").assertIsDisplayed()
                 .performTouchInput { click() }
             composeRule.onNodeWithTag("quick_entry_receipt").assertExists()
         }
@@ -197,6 +215,8 @@ class ReceiptLaunchComposeTest {
             // before the Quick Entry Amount field can acquire IME focus.
             showHost(copyBeforeOpening = {
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message))
+            }, copiedValueReadable = {
+                clipboard.primaryClip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString() == message
             })
             startReceipt("bank_alert_import")
             // The matching Compose root can be attached before Android finishes
