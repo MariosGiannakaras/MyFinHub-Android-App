@@ -19,6 +19,7 @@ import app.myfinhub.android.feature.quickentry.submissionProblem
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -73,6 +74,36 @@ class RecurringCycleQuickEntryBridgeTest {
         assertEquals(20.0,future.amount!!,0.001)
         assertEquals(QuickEntryKind.EXPENSE,reduce(future,QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).kind)
         assertFalse(reduce(future,QuickEntryAction.Reset).recurringCycleMode)
+    }
+
+    @Test fun overdueUndatedLegacyServiceUsesSameReviewedCycleAndPreservesPostingDate() {
+        val row = JsonObject(document.seed.array("recurring").single().jsonObject - "priceHistory")
+        val legacy = document.copy(raw = document.raw
+            .updated("seed", document.seed.updated("recurring", JsonArray(listOf(row))))
+            .updated("state", document.state.updated("events", JsonArray(emptyList()))))
+        val product = projectCanonicalProduct(legacy, today)
+        val owner = product.planState.recurringManageItems.single()
+        assertFalse(owner.explicitCyclePayment)
+        assertEquals("2026-11-30", owner.overdueDueDateIso)
+        assertEquals("2026-12-30", owner.nextDueDateIso)
+        val actions = recurringPaymentQuickEntryPrefillActions(owner, product.quickEntryState)
+        val initial = actions.fold(product.quickEntryState) { state, action ->
+            reduceQuickEntryWithCanonicalStatements(legacy, state, action, today)
+        }
+        val state = reduceQuickEntryWithCanonicalStatements(legacy, initial,
+            QuickEntryAction.DateChanged(today.toString()), today)
+        assertTrue(state.recurringCycleMode)
+        assertEquals("2026-11-30", state.recurringDueDate)
+        assertEquals(20.0, state.amount!!, 0.001)
+        val recipe = prepareQuickEntryCyclePayment(legacy, state, "late", now)
+        assertEquals("2026-12-09", recipe.event.string("date"))
+        assertEquals("2026-11-30", recipe.event.obj("recurringCycle").string("dueDate"))
+        assertEquals(1, recipe.applyCandidate(legacy).state.array("events").size)
+        assertTrue(legacy.state.array("events").isEmpty())
+        assertEquals(RECURRING_CYCLE_DEPLOYMENT_PENDING, state.submissionProblem())
+        assertThrows(IllegalArgumentException::class.java) {
+            createQuickEntryCanonicalMutation(legacy, state, "late", now)
+        }
     }
 
     @Test fun duplicateApprovalExpiresOnInputChangeAndSourceRefreshCannotRetargetDraft() {

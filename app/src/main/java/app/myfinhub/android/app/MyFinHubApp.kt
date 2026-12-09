@@ -1281,8 +1281,12 @@ internal fun recurringPaymentQuickEntryPrefillActions(
         add(QuickEntryAction.RecurringChanged(recurring.id, recurring.category))
         add(QuickEntryAction.AccountChanged(recurring.accountId))
         add(QuickEntryAction.NoteChanged(recurring.title.trim().ifEmpty { "Πάγια πληρωμή" }))
-        if (recurring.explicitCyclePayment) {
-            add(QuickEntryAction.StartRecurringCycle(recurring.nextDueDateIso))
+        // A late legacy payment must never silently settle the posting month's
+        // cycle. Route the selected arrear through the explicit reviewed recipe,
+        // even before the definition itself has dated/cycle metadata.
+        val overdue = recurring.overdueDueDateIso
+        if (recurring.explicitCyclePayment || overdue != null) {
+            add(QuickEntryAction.StartRecurringCycle(overdue ?: recurring.nextDueDateIso))
         } else if (recurring.amountMode == "fixed" && recurring.amountValidationError == null &&
             recurring.amount.isFinite() && recurring.amount > 0.0 &&
             recurring.amount.toString().toCurrencyCentsOrNull() != null
@@ -1304,12 +1308,19 @@ internal fun forecastRecurringPaymentQuickEntryActions(
     quickEntryState: QuickEntryUiState,
 ): List<QuickEntryAction> {
     if (item.kind != PlannedKind.RECURRING || item.flow != PlannedFlow.OBLIGATION ||
-        item.id.isBlank() || state.items.count {
-            it.kind == PlannedKind.RECURRING && it.id == item.id
-        } != 1
+        item.id.isBlank()
     ) return emptyList()
+    val current = state.items.singleOrNull {
+        it.kind == PlannedKind.RECURRING && it.id == item.id
+    } ?: return emptyList()
+    // A changed due date is not the selected obligation. Do not silently
+    // retarget a stale forecast tap, even if the service ID still exists.
+    if (current.flow != PlannedFlow.OBLIGATION || current.dueDateIso != item.dueDateIso)
+        return emptyList()
     val owner = state.recurringManageItems.singleOrNull { it.id == item.id }
         ?: return emptyList()
+    val due = owner.overdueDueDateIso ?: owner.nextDueDateIso
+    if (due.isNotBlank() && due != item.dueDateIso) return emptyList()
     return recurringPaymentQuickEntryPrefillActions(owner, quickEntryState)
 }
 
