@@ -1344,6 +1344,47 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         applyMutation(mutation)
     }
 
+    fun editExpenseAnalysis(request: app.myfinhub.android.core.data.ExpenseAnalysisEditRequest) {
+        val session = currentSession ?: return
+        if (!productionNativeAppLockAuthority.canPresent(session)) return
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (!app.myfinhub.android.core.data.EXPENSE_ANALYSIS_WRITES_ENABLED) {
+            mutableNotices.tryEmit(UserNotice(
+                message = app.myfinhub.android.core.data.EXPENSE_ANALYSIS_DEPLOYMENT_PENDING,
+                details = "Η κοινή παραγωγική σύμβαση δεν έχει επιβεβαιωθεί.",
+                diagnosticCode = "MFH-APP-EXPENSE-ANALYSIS-DEPLOYMENT",
+            ))
+            return
+        }
+        val document = ready.projection.document
+        val now = Instant.now().toString()
+        val recipe = runCatching {
+            when (request) {
+                is app.myfinhub.android.core.data.ExpenseAnalysisEditRequest.Category -> {
+                    val reviewed = request.reviewed
+                    app.myfinhub.android.core.data.ReviewedExpenseAnalysisEdit.category(
+                        document, reviewed.identityId, reviewed.identity, reviewed.explicit, request.choice, now,
+                    )
+                }
+                is app.myfinhub.android.core.data.ExpenseAnalysisEditRequest.Allocation -> {
+                    require(request.reviewed.editable)
+                    app.myfinhub.android.core.data.ReviewedExpenseAnalysisEdit.allocation(
+                        document, request.month, request.asOf, request.reviewed, request.choice, now,
+                    )
+                }
+            }
+        }.getOrElse {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η ταξινόμηση ή η συναλλαγή έχει αλλάξει. Φόρτωσε ξανά τα στοιχεία.",
+                details = "Δεν αποθηκεύτηκε καμία αλλαγή.",
+                diagnosticCode = "MFH-APP-EXPENSE-ANALYSIS-STALE",
+            ))
+            return
+        }
+        if (!recipe.candidateSatisfiedBy(document)) applyMutation(recipe)
+    }
+
     fun setRecurringStatus(recurringId: String, status: String) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return

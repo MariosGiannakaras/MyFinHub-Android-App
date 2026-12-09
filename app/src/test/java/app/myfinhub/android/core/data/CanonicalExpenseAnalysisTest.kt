@@ -49,6 +49,10 @@ class CanonicalExpenseAnalysisTest {
         assertEquals(0.2,totals.getValue(CanonicalExpenseClass.NEEDS).incomeRatio!!,0.001)
         assertEquals(setOf("a","b"),analysis.allocations.filter { it.sourceId=="event:split" }.mapNotNull { it.partId }.toSet())
         assertFalse(analysis.allocations.any { it.sourceId=="event:deleted" || it.sourceId=="event:future" })
+        assertTrue(analysis.editingSupported)
+        assertTrue(analysis.allocations.all { it.editable })
+        assertEquals("Shopping › Market",analysis.categoryChoices.single { it.identityId=="market" }.label)
+        assertEquals(CanonicalExpenseClass.WANTS,analysis.categoryChoices.single { it.identityId=="market" }.explicit)
         assertEquals(before,data.raw)
     }
 
@@ -58,7 +62,7 @@ class CanonicalExpenseAnalysisTest {
             """{"sourceId":"event:duplicate","direction":"expense","classification":"needs"}""")
         val analysis = requireNotNull(data.canonicalExpenseAnalysis(month,cutoff))
         assertEquals(10.0,analysis.netExpense,0.001)
-        assertTrue(analysis.allocations.all { it.classification==CanonicalExpenseClass.UNCLASSIFIED })
+        assertTrue(analysis.allocations.all { it.classification==CanonicalExpenseClass.UNCLASSIFIED && !it.editable })
         assertTrue(analysis.rows.all { it.incomeRatio==null })
         assertNull(analysis.savingRatio)
         assertEquals(0.0,requireNotNull(data.canonicalExpenseAnalysis("2027-01",cutoff)).netExpense,0.001)

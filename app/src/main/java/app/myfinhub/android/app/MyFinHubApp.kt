@@ -240,6 +240,7 @@ internal fun MyFinHubAppContent(
     planMutationInFlight: Boolean = false,
     planMutationBlocked: Boolean = false,
     insightsState: InsightsUiState = InsightsUiState(),
+    onEditExpenseAnalysis: ((app.myfinhub.android.core.data.ExpenseAnalysisEditRequest) -> Unit)? = null,
     diagnostics: AppDiagnosticsSnapshot? = null,
     noticeHistory: List<PrivacySafeNoticeRecord> = emptyList(),
     onLogout: (() -> Unit)? = null,
@@ -1191,6 +1192,8 @@ internal fun MyFinHubAppContent(
                             activityBackStack.popToRoot()
                         },
                         onOpenNetPosition = { insightsBackStack.pushIfNew(AppRoute.NetPosition) },
+                        onEditExpenseAnalysis = onEditExpenseAnalysis,
+                        expenseAnalysisMutationBlocked = planMutationInFlight || planMutationBlocked,
                         onOpenCategoryActivity = { category, start, end ->
                             insightsBackStack.pushIfNew(
                                 AppRoute.CategoryActivity(

@@ -1,6 +1,22 @@
 package app.myfinhub.android.feature.insights
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import app.myfinhub.android.core.data.CanonicalExpenseCategoryChoice
+import app.myfinhub.android.core.data.CanonicalClassifiedAllocation
+import app.myfinhub.android.core.data.ExpenseAnalysisEditRequest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
 import androidx.compose.ui.test.onNodeWithText
 import app.myfinhub.android.core.data.CanonicalExpenseAnalysis
 import app.myfinhub.android.core.data.CanonicalExpenseAnalysisRow
@@ -23,5 +39,50 @@ class ExpenseAnalysisCardComposeTest {
         rule.onNodeWithText(financialPositionAmount(1234.56,true),substring=true).assertDoesNotExist()
         rule.onNodeWithText("50",substring=true).assertDoesNotExist()
         rule.onNodeWithText("Προβολή ταξινομημένων κινήσεων").assertDoesNotExist()
+    }
+
+    @Test fun editorRequiresExplicitConfirmationAndHidingAmountsDiscardsOpenDraft() {
+        val category = CanonicalExpenseCategoryChoice("food","Synthetic food",
+            Json.parseToJsonElement("""{"id":"food","kind":"expense","label":"Synthetic food"}""").jsonObject,
+            CanonicalExpenseClass.NEEDS)
+        val row = CanonicalClassifiedAllocation("event:expense","part","Synthetic part","2026-12-01",
+            "Synthetic food",null,"Synthetic private note",7.01,CanonicalExpenseClass.NEEDS,null,true)
+        val analysis = CanonicalExpenseAnalysis(
+            listOf(CanonicalExpenseAnalysisRow(CanonicalExpenseClass.NEEDS,7.01,0.07)),
+            listOf(row),100.0,0.0,0.0,7.01,listOf(category),"2026-12","2026-12-09",true)
+        val visible = mutableStateOf(true)
+        val blocked = mutableStateOf(false)
+        val submitted = mutableListOf<ExpenseAnalysisEditRequest>()
+        rule.setContent { MyFinHubTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ExpenseAnalysisCard(analysis,visible.value,{ submitted += it },blocked.value)
+            }
+        } }
+        rule.onNodeWithTag("expense_category_defaults").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_category_food").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_choice_confirm").assertIsNotEnabled()
+        rule.onNodeWithTag("expense_choice_wants").performClick()
+        rule.runOnIdle { assertTrue(submitted.isEmpty()) }
+        rule.onNodeWithTag("expense_choice_confirm").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(ExpenseAnalysisEditRequest.Category(category,CanonicalExpenseClass.WANTS)),submitted)
+        }
+        rule.onNodeWithTag("expense_analysis_details").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_allocation_edit").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_choice_unclassified").performClick()
+        rule.runOnIdle { visible.value = false }
+        rule.onNodeWithTag("expense_choice_confirm").assertDoesNotExist()
+        rule.onNodeWithText("Synthetic private note").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(1,submitted.size); visible.value = true; blocked.value = true }
+        rule.onNodeWithTag("expense_allocation_edit").performScrollTo().assertIsNotEnabled()
+        rule.runOnIdle { blocked.value = false }
+        rule.onNodeWithTag("expense_allocation_edit").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_choice_unclassified").performClick()
+        rule.onNodeWithTag("expense_choice_confirm").performClick()
+        rule.runOnIdle {
+            assertEquals(ExpenseAnalysisEditRequest.Allocation("2026-12","2026-12-09",row,
+                CanonicalExpenseClass.UNCLASSIFIED),submitted.last())
+            assertEquals(2,submitted.size)
+        }
     }
 }

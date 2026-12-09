@@ -28,7 +28,30 @@ data class CanonicalClassifiedAllocation(
     val amount: Double,
     val classification: CanonicalExpenseClass,
     val explicit: CanonicalExpenseClass?,
+    val editable: Boolean = false,
 )
+
+data class CanonicalExpenseCategoryChoice(
+    val identityId: String,
+    val label: String,
+    val identity: JsonObject,
+    val explicit: CanonicalExpenseClass?,
+)
+
+/** Captured review; no UI-generated raw document or posting mutation. */
+sealed interface ExpenseAnalysisEditRequest {
+    val choice: CanonicalExpenseClass?
+    data class Category(
+        val reviewed: CanonicalExpenseCategoryChoice,
+        override val choice: CanonicalExpenseClass?,
+    ) : ExpenseAnalysisEditRequest
+    data class Allocation(
+        val month: String,
+        val asOf: String,
+        val reviewed: CanonicalClassifiedAllocation,
+        override val choice: CanonicalExpenseClass?,
+    ) : ExpenseAnalysisEditRequest
+}
 
 data class CanonicalExpenseAnalysis(
     val rows: List<CanonicalExpenseAnalysisRow>,
@@ -37,6 +60,10 @@ data class CanonicalExpenseAnalysis(
     val saving: Double,
     val savingRatio: Double?,
     val netExpense: Double,
+    val categoryChoices: List<CanonicalExpenseCategoryChoice> = emptyList(),
+    val month: String = "",
+    val asOf: String = "",
+    val editingSupported: Boolean = false,
 )
 
 /** Web v1.7.6 report-only needs/wants analysis. The ledger, identity catalog
@@ -50,6 +77,19 @@ fun CanonicalFinanceDocument.canonicalExpenseAnalysis(month: String, asOf: Strin
         val settings = settingsObject()
         val preferences = settings.obj("expenseAnalysis")
         val defaults = preferences.obj("categoryDefaults")
+        val identities = settings.obj("categoryIdentities")
+        val editingSupported = runCatching {
+            validatedPreferences(settings["expenseAnalysis"], identities)
+        }.isSuccess
+        val categories = if (!editingSupported) emptyList() else identities.entries.mapNotNull { (id, raw) ->
+            val record = raw as? JsonObject ?: return@mapNotNull null
+            if (record.string("kind") != "expense" || record.string("id") != id ||
+                id.isBlank() || id != id.trim() || id.length > 200) return@mapNotNull null
+            val label = record.string("label")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val parent = record.string("parentId")?.let { (identities[it] as? JsonObject)?.string("label") }
+            CanonicalExpenseCategoryChoice(id, listOfNotNull(parent,label).joinToString(" › "),
+                record, CanonicalExpenseClass.fromWire(defaults.string(id)))
+        }.sortedWith(compareBy<CanonicalExpenseCategoryChoice> { webBudgetCategoryKey(it.label) }.thenBy { it.identityId })
         data class Path(val parent: String?, val label: String)
         data class AllocationKey(val source: String, val part: String?)
         data class OverrideKey(val allocation: AllocationKey, val direction: String)
@@ -80,6 +120,9 @@ fun CanonicalFinanceDocument.canonicalExpenseAnalysis(month: String, asOf: Strin
         val allocations = if (actual) expenseAllocationsForMonth(month, asOf) else emptyList()
         fun CanonicalExpenseAllocation.key() = AllocationKey("$sourceKind:$sourceId", partId)
         val counts = allocations.groupingBy { it.key() }.eachCount()
+        val legacyCounts = if (editingSupported) effectiveLegacyTransactions().groupingBy { it.id }.eachCount() else emptyMap()
+        val eventCounts = if (editingSupported) state.array("events").filterIsInstance<JsonObject>()
+            .mapNotNull { it.string("id") }.groupingBy { it }.eachCount() else emptyMap()
         val totals = CanonicalExpenseClass.entries.associateWith { 0L }.toMutableMap()
         val max = 9_007_199_254_740_991L
         fun checked(value: Long): Long {
@@ -103,8 +146,12 @@ fun CanonicalFinanceDocument.canonicalExpenseAnalysis(month: String, asOf: Strin
                 }
             }
             totals[classification] = add(totals.getValue(classification), row.cents)
+            val physicalCount = if (row.sourceKind == "legacy") legacyCounts[row.sourceId] else eventCounts[row.sourceId]
+            val editable = editingSupported && unique && physicalCount == 1 &&
+                row.sourceId.length <= 200 && row.sourceId == row.sourceId.trim() &&
+                (row.partId == null || (row.partId.length <= 200 && row.partId == row.partId.trim()))
             CanonicalClassifiedAllocation(key.source, row.partId, row.partLabel, row.date,
-                row.category, row.subcategory, row.note, centsToMoney(row.cents), classification, explicit)
+                row.category, row.subcategory, row.note, centsToMoney(row.cents), classification, explicit, editable)
         }
         val flow = if (actual) monthlyFlow(month, asOf) else null
         val income = checked(moneyToCents(flow?.income ?: 0.0))
@@ -114,6 +161,6 @@ fun CanonicalFinanceDocument.canonicalExpenseAnalysis(month: String, asOf: Strin
             val value = totals.getValue(classification)
             CanonicalExpenseAnalysisRow(classification, centsToMoney(value), ratio(value))
         }, classified, centsToMoney(income), centsToMoney(saving), ratio(saving),
-            centsToMoney(totals.values.fold(0L, ::add)))
+            centsToMoney(totals.values.fold(0L, ::add)), categories, month, asOf, editingSupported)
     }.getOrNull()
 }

@@ -41,7 +41,7 @@ private fun emptyAnalysisPreferences() = JsonObject(mapOf(
     "categoryDefaults" to JsonObject(emptyMap()), "overrides" to JsonArray(emptyList())
 ))
 
-private fun validatedPreferences(raw: JsonElement?, identities: JsonObject): JsonObject {
+internal fun validatedPreferences(raw: JsonElement?, identities: JsonObject): JsonObject {
     val prefs = if (raw == null) emptyAnalysisPreferences()
         else raw as? JsonObject ?: error(STALE_ANALYSIS)
     val defaults = prefs["categoryDefaults"] as? JsonObject ?: error(STALE_ANALYSIS)

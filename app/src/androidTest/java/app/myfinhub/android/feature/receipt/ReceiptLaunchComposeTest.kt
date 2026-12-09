@@ -118,6 +118,15 @@ class ReceiptLaunchComposeTest {
             // let the user's actual touch complete that handoff. The test still
             // requires real app-window focus and the exact Android clipboard
             // content after opening the manual SMS dialog, before actual paste.
+            // The real clipboard overlay can take foreground focus from the
+            // staging activity. Do not start a second window transition until
+            // the visible activity has genuinely recovered its input focus.
+            composeRule.waitUntil(timeoutMillis = 20_000) {
+                composeRule.runOnIdle {
+                    val decor = composeRule.activity.window.decorView
+                    decor.isAttachedToWindow && decor.isShown && decor.hasWindowFocus()
+                }
+            }
             composeRule.onNodeWithTag("test_open_after_copy").assertIsDisplayed()
                 .performTouchInput { click() }
             composeRule.onNodeWithTag("quick_entry_receipt").assertExists()
@@ -146,7 +155,7 @@ class ReceiptLaunchComposeTest {
         var matched: android.view.Window? = null
         var observation = "no matching semantics node"
         try {
-            composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.waitUntil(timeoutMillis = if (requireFocus) 20_000 else 10_000) {
                 val nodes = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes()
                 val node = nodes.singleOrNull()
                 if (node == null) {

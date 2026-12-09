@@ -612,6 +612,7 @@ fun MyFinHubRoot(
                                 onEditRecurring = financeViewModel::editRecurring,
                                 onEditRecurringPrice = financeViewModel::editRecurringPrice,
                                 onEditRecurringDefinition = financeViewModel::editRecurringDefinition,
+                                onEditExpenseAnalysis = financeViewModel::editExpenseAnalysis,
                                 onCreateScheduled = financeViewModel::createScheduled,
                                 onCompleteScheduled = financeViewModel::completeScheduled,
                                 onCloseScheduled = financeViewModel::closeScheduled,
@@ -805,6 +806,7 @@ private fun FinanceProductSurface(
     onEditRecurring: (String, app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit,
     onEditRecurringPrice: (app.myfinhub.android.feature.plan.RecurringPriceEditRequest) -> Unit,
     onEditRecurringDefinition: (app.myfinhub.android.feature.plan.RecurringDefinitionEditRequest) -> Unit,
+    onEditExpenseAnalysis: (app.myfinhub.android.core.data.ExpenseAnalysisEditRequest) -> Unit,
     onCreateScheduled: (app.myfinhub.android.feature.plan.ScheduledCreateRequest) -> Unit,
     onCompleteScheduled: (app.myfinhub.android.feature.plan.ScheduledCompletionRequest) -> Unit,
     onCloseScheduled: (String, String) -> Unit,
@@ -952,6 +954,9 @@ private fun FinanceProductSurface(
                         planMutationInFlight = state.saving,
                         planMutationBlocked = state.issue != null,
                         insightsState = projection.insightsState,
+                        onEditExpenseAnalysis = onEditExpenseAnalysis.takeIf {
+                            app.myfinhub.android.core.data.EXPENSE_ANALYSIS_WRITES_ENABLED
+                        },
                         diagnostics = diagnostics,
                         noticeHistory = noticeHistory,
                         onLogout = onLogout,

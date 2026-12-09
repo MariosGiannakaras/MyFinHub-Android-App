@@ -65,6 +65,8 @@ fun InsightsScreen(
     initialDetailsExpanded: Boolean = false,
     categoryGlyphOverrides: Map<String, String> = emptyMap(),
     onOpenNetPosition: (() -> Unit)? = null,
+    onEditExpenseAnalysis: ((app.myfinhub.android.core.data.ExpenseAnalysisEditRequest) -> Unit)? = null,
+    expenseAnalysisMutationBlocked: Boolean = false,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     val largeFont = LocalDensity.current.fontScale >= 1.3f
@@ -170,7 +172,10 @@ fun InsightsScreen(
                 item("financial-position") { FinancialPositionCard(position, amountsVisible) }
             }
             if (scope.financialPosition != null) {
-                item("expense-analysis-${scope.id}") { ExpenseAnalysisCard(scope.expenseAnalysis, amountsVisible) }
+                item("expense-analysis-${scope.id}") {
+                    ExpenseAnalysisCard(scope.expenseAnalysis, amountsVisible,
+                        onEditExpenseAnalysis, expenseAnalysisMutationBlocked)
+                }
             }
             if (scope.operationalReport != null) {
                 item("operational-snapshot") {
