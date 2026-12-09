@@ -131,6 +131,12 @@ class FinanceRepository(
                                 }
                                 requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
                             }
+                            is ReviewedExpenseAnalysisEdit -> {
+                                require(expectedBaseline != null && EXPENSE_ANALYSIS_WRITES_ENABLED) {
+                                    EXPENSE_ANALYSIS_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
                             else -> error("Only a dedicated atomic finance recipe can authorize protected changes.")
                         }
                     }.isSuccess) {

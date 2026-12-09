@@ -339,6 +339,23 @@ internal suspend fun runDisposableFinanceParity(
     println("ISOLATED_FINANCE_STAGE=EXPENSE_ANALYSIS")
     val analysisCategory = "Synthetic analytical category Android"
     val analysisId = "qa-parity-analysis-expense"
+    assertFalse(EXPENSE_ANALYSIS_WRITES_ENABLED)
+    // The pinned disposable fixture predates category trees. Establish its
+    // existing flat catalog explicitly before exercising the real native editor.
+    // Never use this fixture preparation in a production mutation.
+    val fixtureSettings = current.document.settingsObject()
+    if (fixtureSettings.array("expenseCategoryTree").isEmpty() &&
+        fixtureSettings.array("expenseCategories").isNotEmpty()) {
+        val tree = JsonArray(fixtureSettings.array("expenseCategories").map { label ->
+            require(label is JsonPrimitive && label.isString)
+            JsonObject(mapOf("name" to label,"subcategories" to JsonArray(emptyList())))
+        })
+        val prepared = current.document.copy(raw = current.document.raw.updated("state",
+            current.document.state.updated("settings",fixtureSettings.updated("expenseCategoryTree",tree)))
+            .updated("updatedAt",JsonPrimitive(now())))
+        write("synthetic legacy taxonomy fixture",prepared)
+    }
+    println("ISOLATED_FINANCE_STAGE=ANALYSIS_TAXONOMY")
     write("stable analytical taxonomy", AddCanonicalCategoryTaxonomy("expense",analysisCategory,null,
         current.document.settingsObject(),now()).apply(current.document))
     fun analysisIdentity(): JsonObject = current.document.settingsObject().obj("categoryIdentities").values
@@ -348,9 +365,12 @@ internal suspend fun runDisposableFinanceParity(
     val baselinePreferences = current.document.settingsObject()["expenseAnalysis"]
     fun prefs() = current.document.settingsObject().obj("expenseAnalysis")
     suspend fun analytical(recipe: ReviewedExpenseAnalysisEdit) {
-        val durable = ReviewedExpenseAnalysisEdit.fromPayload(Json.parseToJsonElement(recipe.payload.toString()).jsonObject)
+        val queued = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-analysis")
+        val durable = queued.asMutation() as ReviewedExpenseAnalysisEdit
         val before = current.document
         val candidate = durable.applyCandidate(before)
+        requireExactReviewedAtomicSave(before,candidate,durable)
+        assertFalse(queued.isSatisfiedBy(candidate))
         assertEquals(before.seed,candidate.seed)
         assertEquals(before.state - "settings",candidate.state - "settings")
         assertEquals(before.settingsObject() - "expenseAnalysis",candidate.settingsObject() - "expenseAnalysis")
@@ -362,6 +382,7 @@ internal suspend fun runDisposableFinanceParity(
     }
     fun allocation() = requireNotNull(current.document.canonicalExpenseAnalysis(month,asOf)).allocations
         .single { it.sourceId == "event:$analysisId" && it.partId == null }
+    println("ISOLATED_FINANCE_STAGE=ANALYSIS_DEFAULT")
     analytical(ReviewedExpenseAnalysisEdit.category(current.document,identityId,analysisIdentity(),
         null,CanonicalExpenseClass.NEEDS,now()))
     val defaultPrefs = prefs()
@@ -373,6 +394,7 @@ internal suspend fun runDisposableFinanceParity(
     assertEquals(CanonicalExpenseClass.NEEDS,allocation().classification)
     checkFlow(321,-321,0)
     val oldRevision = current.revision
+    println("ISOLATED_FINANCE_STAGE=ANALYSIS_OVERRIDE")
     analytical(ReviewedExpenseAnalysisEdit.allocation(current.document,month,asOf,allocation(),
         CanonicalExpenseClass.UNCLASSIFIED,now()))
     assertEquals(CanonicalExpenseClass.UNCLASSIFIED,allocation().classification)
@@ -381,6 +403,7 @@ internal suspend fun runDisposableFinanceParity(
         current.document.state.updated("settings",JsonObject(current.document.settingsObject() - "expenseAnalysis")))
         .updated("updatedAt",JsonPrimitive(now())))
     reject(withoutPrefs,current.revision,ApiFailureKind.INVALID_DATA)
+    println("ISOLATED_FINANCE_STAGE=ANALYSIS_RENAME")
     val reviewedPrefs = prefs()
     val renamedCategory = "Synthetic analytical category renamed Android"
     write("category alias preservation",RenameCanonicalCategoryTaxonomy("expense",analysisCategory,null,
@@ -388,6 +411,7 @@ internal suspend fun runDisposableFinanceParity(
     assertEquals(reviewedPrefs,prefs())
     assertEquals(renamedCategory,allocation().category)
     assertEquals(CanonicalExpenseClass.UNCLASSIFIED,allocation().classification)
+    println("ISOLATED_FINANCE_STAGE=ANALYSIS_CLEAR")
     analytical(ReviewedExpenseAnalysisEdit.allocation(current.document,month,asOf,allocation(),null,now()))
     assertEquals(CanonicalExpenseClass.NEEDS,allocation().classification)
     val renamedIdentity = current.document.settingsObject().obj("categoryIdentities").obj(identityId)

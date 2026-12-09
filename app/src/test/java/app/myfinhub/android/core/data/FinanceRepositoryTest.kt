@@ -481,6 +481,34 @@ class FinanceRepositoryTest {
     }
 
     @Test
+    fun reviewedAnalysisCannotCrossClosedRepositoryGateOrOrdinarySave() = runBlocking {
+        val baselineDoc = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash"}]},
+             "state":{"settings":{"categoryIdentities":{
+               "food":{"id":"food","kind":"expense","label":"Food","aliases":[]}}},
+               "events":[]}}
+        """.trimIndent()).jsonObject)
+        val identity = baselineDoc.settingsObject().obj("categoryIdentities").obj("food")
+        val recipe = ReviewedExpenseAnalysisEdit.category(baselineDoc,"food",identity,null,
+            CanonicalExpenseClass.NEEDS,atomicTime)
+        val candidate = recipe.applyCandidate(baselineDoc)
+        requireExactReviewedAtomicSave(baselineDoc,candidate,recipe)
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(baselineDoc,"7","saved")) },
+            save = { ApiResult.Success(CanonicalWriteReceipt("8","saved-again")) },
+        )
+        val repository = repository(api)
+        for (review in listOf(null,recipe,DeleteCanonicalActivity("ordinary",atomicTime))) {
+            repository.load(session)
+            val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+            val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
+            assertEquals(ApiFailureKind.INVALID_DATA,result.failure.kind)
+            assertEquals(baseline,result.recoverableEnvelope)
+            assertEquals(0,api.saveCalls)
+        }
+    }
+
+    @Test
     fun rawRepositoryWritePreservesUnknownEventAndRejectsRemovalBeforeTransport() = runBlocking {
         val future = Json.parseToJsonElement("""{"id":"future","date":"2026-08-22","kind":"future_posting","amount":4,"futureField":{"keep":true}}""").jsonObject
         val baseline = document.copy(raw = document.raw.updated("state", document.state.updated(

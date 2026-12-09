@@ -2713,6 +2713,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 PendingMutationKind.RECURRING_CYCLE_PAYMENT -> "Πληρωμή κύκλου παγίου"
                 PendingMutationKind.RECURRING_PRICE_EDIT -> "Αλλαγή τιμής παγίου"
                 PendingMutationKind.RECURRING_DEFINITION_EDIT -> "Αλλαγή στοιχείων παγίου"
+                PendingMutationKind.EXPENSE_ANALYSIS_EDIT -> "Αλλαγή ταξινόμησης εξόδων"
                 PendingMutationKind.CONFIRM_LENDING_PLAN -> "Επιβεβαίωση προγράμματος επιστροφής"
                 PendingMutationKind.EDIT_ACTIVITY -> "Επεξεργασία κίνησης"
                 PendingMutationKind.DELETE_ACTIVITY -> "Διαγραφή κίνησης"

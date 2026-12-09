@@ -100,6 +100,37 @@ class ReviewedExpenseAnalysisEditTest {
         assertFalse(review.candidateSatisfiedBy(refunded))
     }
 
+    @Test fun durableProtectedIntentIsIsolatedAndCannotAcknowledgeOrWriteWithClosedGate() {
+        assertFalse(EXPENSE_ANALYSIS_WRITES_ENABLED)
+        val recipe = ReviewedExpenseAnalysisEdit.allocation(base,month,asOf,base.allocation(),
+            CanonicalExpenseClass.WANTS,now)
+        val queued = PendingCanonicalMutationIntent.fromMutation(recipe,"analysis-1")
+        assertEquals(PendingMutationKind.EXPENSE_ANALYSIS_EDIT,queued.kind)
+        val restored = queued.asMutation() as ReviewedExpenseAnalysisEdit
+        val candidate = restored.applyCandidate(base)
+        requireExactReviewedAtomicSave(base,candidate,restored)
+        assertSame(restored,restored.reviewedAtomicSaveRecipeOrNull())
+        assertThrows(IllegalArgumentException::class.java) {
+            requireExactReviewedAtomicSave(base,candidate.withSettings(
+                candidate.settingsObject().updated("unrelated",JsonPrimitive(false))),restored)
+        }
+        assertThrows(IllegalArgumentException::class.java) { restored.apply(base) }
+        assertTrue(restored.candidateSatisfiedBy(candidate))
+        assertFalse(queued.isSatisfiedBy(candidate))
+        val uncertain = queued.copy(syncState = PendingMutationSyncState.NEEDS_REVIEW)
+        val ordinary = PendingCanonicalMutationIntent.fromMutation(DeleteCanonicalActivity("ordinary",now),"ordinary")
+        assertEquals(listOf(ordinary),nextPendingReplayBatch(listOf(ordinary,queued),false))
+        assertEquals(listOf(queued),nextPendingReplayBatch(listOf(queued,ordinary),false))
+        assertTrue(nextPendingReplayBatch(listOf(uncertain,ordinary),false).isEmpty())
+        assertEquals(listOf(uncertain),nextPendingReplayBatch(listOf(uncertain,ordinary),true))
+        assertEquals(listOf(uncertain),reconcileSatisfiedPendingMutations(candidate,listOf(uncertain)))
+        requireReconstructablePendingQueue(base,listOf(queued,ordinary))
+        val projection = projectPendingMutationPrefix(base,listOf(queued,ordinary))
+        assertEquals(0,projection.appliedCount)
+        assertEquals("analysis-1",projection.blockedIntentId)
+        assertEquals(base,projection.document)
+    }
+
     @Test fun ambiguousSourcesAndMalformedPreferencesAreRejectedRatherThanRepaired() {
         val event = base.state.array("events").single()
         val duplicate = base.withEvents(JsonArray(listOf(event,event)))

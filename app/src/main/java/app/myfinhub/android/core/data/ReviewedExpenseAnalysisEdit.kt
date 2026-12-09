@@ -9,6 +9,11 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+// Independent gate: enabling another protected recipe cannot authorize analysis.
+internal const val EXPENSE_ANALYSIS_WRITES_ENABLED = false
+internal const val EXPENSE_ANALYSIS_DEPLOYMENT_PENDING =
+    "Η επεξεργασία ταξινομήσεων δεν είναι ακόμη διαθέσιμη."
+
 private const val STALE_ANALYSIS = "Η ταξινόμηση ή η συναλλαγή έχει αλλάξει. Φόρτωσε ξανά τα στοιχεία."
 
 private fun JsonObject.strictText(key: String): String? =
@@ -67,15 +72,15 @@ private fun CanonicalClassifiedAllocation.reviewFingerprint() = JsonObject(build
 })
 
 /**
- * Reviewed analytical metadata candidate. It is intentionally not an ordinary
- * CanonicalFinanceMutation and cannot be submitted by the production UI or
- * pending queue. Integration must use the dedicated exact-save boundary after
- * native authenticated compatibility is established.
+ * Reviewed analytical metadata recipe. The durable queue decodes it without
+ * enabling it. Both apply and receipt acknowledgement remain gated until
+ * native authenticated compatibility and user-interface review are established.
  *
  * The recipe stores prior/desired metadata and a source fingerprint; applying
  * it never rewrites an event, leg, category identity, or a historical snapshot.
  */
-internal class ReviewedExpenseAnalysisEdit private constructor(val payload: JsonObject) {
+internal class ReviewedExpenseAnalysisEdit private constructor(val payload: JsonObject) : CanonicalFinanceMutation {
+    override val description = "Αλλαγή ταξινόμησης εξόδων"
     private val operation = requireNotNull(payload.strictText("operation"))
     private val nowIso = requireNotNull(payload.strictText("nowIso"))
     private val expectedRaw = payload["expected"].let { if (it == JsonNull) null else it }
@@ -162,6 +167,14 @@ internal class ReviewedExpenseAnalysisEdit private constructor(val payload: Json
         require(CanonicalDataIntegrity.validateDocument(document) == null)
         document.settingsObject()["expenseAnalysis"] == desired(document)
     }.getOrDefault(false)
+
+    internal fun satisfiedBy(document: CanonicalFinanceDocument): Boolean =
+        EXPENSE_ANALYSIS_WRITES_ENABLED && candidateSatisfiedBy(document)
+
+    override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
+        require(EXPENSE_ANALYSIS_WRITES_ENABLED) { EXPENSE_ANALYSIS_DEPLOYMENT_PENDING }
+        return applyCandidate(document)
+    }
 
     internal fun applyCandidate(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
         require(CanonicalDataIntegrity.validateDocument(document) == null)

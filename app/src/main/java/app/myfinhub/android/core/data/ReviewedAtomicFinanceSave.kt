@@ -4,7 +4,7 @@ package app.myfinhub.android.core.data
  * authorize one protected write after the corresponding deployment gate opens. */
 internal fun CanonicalFinanceMutation.reviewedAtomicSaveRecipeOrNull(): CanonicalFinanceMutation? = when (this) {
     is AtomicSharedPurchaseMutation, is AtomicLoanLiabilityMutation, is ReviewedRecurringCyclePayment,
-    is ReviewedRecurringPriceEdit, is ReviewedRecurringDefinitionEdit -> this
+    is ReviewedRecurringPriceEdit, is ReviewedRecurringDefinitionEdit, is ReviewedExpenseAnalysisEdit -> this
     else -> null
 }
 
@@ -25,7 +25,7 @@ internal fun requireExactReviewedAtomicSave(
     // price recipe may change its reviewed definition. Exact full-document
     // rederivation below is the narrow exception for each.
     if (recipe !is ReviewedRecurringCyclePayment && recipe !is ReviewedRecurringPriceEdit &&
-        recipe !is ReviewedRecurringDefinitionEdit)
+        recipe !is ReviewedRecurringDefinitionEdit && recipe !is ReviewedExpenseAnalysisEdit)
         candidate.requireUnchangedExpandedFinanceMetadata(baseline)
     val derived = when (recipe) {
         is AtomicSharedPurchaseMutation -> recipe.applyCandidate(baseline)
@@ -33,6 +33,7 @@ internal fun requireExactReviewedAtomicSave(
         is ReviewedRecurringCyclePayment -> recipe.applyCandidate(baseline)
         is ReviewedRecurringPriceEdit -> recipe.applyCandidate(baseline)
         is ReviewedRecurringDefinitionEdit -> recipe.applyCandidate(baseline)
+        is ReviewedExpenseAnalysisEdit -> recipe.applyCandidate(baseline)
         else -> error("Not an atomic finance recipe.")
     }
     require(derived == candidate) { "Η αποθήκευση δεν συμφωνεί με την επιβεβαιωμένη αλλαγή." }
