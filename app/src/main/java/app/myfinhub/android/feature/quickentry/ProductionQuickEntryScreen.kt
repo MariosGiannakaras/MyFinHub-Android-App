@@ -628,7 +628,14 @@ fun ProductionQuickEntryScreen(
                 }
             }
 
-            if (state.kind.usesCategory && (!state.isGroupedExpense || state.personalShareCents != 0L)) {
+            if (state.isGroupedExpense && (state.personalSplitEnabled || (state.personalShareCents ?: 0L) > 0L)) {
+                TextButton(enabled = editorEnabled, onClick = {
+                    onAction(QuickEntryAction.SetPersonalSplit(!state.personalSplitEnabled))
+                }, modifier = Modifier.testTag("quick_entry_personal_split_toggle")) {
+                    Text(if (state.personalSplitEnabled) "Χωρίς κατανομή" else "Κατανομή προσωπικού εξόδου")
+                }
+            }
+            if (state.kind.usesCategory && !state.personalSplitEnabled && (!state.isGroupedExpense || state.personalShareCents != 0L)) {
                 CompactChoice(
                     enabled = editorEnabled,
                     label = "Κατηγορία",
@@ -769,8 +776,8 @@ fun ProductionQuickEntryScreen(
 
             ProductionTransactionSemanticsHint(state.kind)
 
-            if (state.kind == QuickEntryKind.SPLIT) {
-                if (state.safeWebExpenseSplitSuggestions().isNotEmpty()) {
+            if (state.kind == QuickEntryKind.SPLIT || (state.isGroupedExpense && state.personalSplitEnabled)) {
+                if (state.kind == QuickEntryKind.SPLIT && state.safeWebExpenseSplitSuggestions().isNotEmpty()) {
                     MyFinHubOutlinedAction(
                         enabled = editorEnabled,
                         label = "Πρόταση κατανομής από τη σημείωση",
@@ -1105,7 +1112,7 @@ private fun ProductionSplitEditor(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
     ) {
-        Text("Κατανομή ποσού", style = MaterialTheme.typography.titleMedium)
+        Text(if (state.personalSplitEnabled) "Κατανομή προσωπικού εξόδου" else "Κατανομή ποσού", style = MaterialTheme.typography.titleMedium)
         val largeFont = LocalDensity.current.fontScale >= 1.3f
         state.splitParts.forEachIndexed { index, part ->
             Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs)) {
@@ -1148,6 +1155,8 @@ private fun ProductionSplitEditor(
                     },
                     label = "Ποσό μέρους ${index + 1}",
                     suffix = { Text("€") },
+                    visualTransformation = if (!state.personalSplitEnabled || amountsVisible || LocalInspectionMode.current)
+                        VisualTransformation.None else PasswordVisualTransformation(),
                     errorMessage = state.validationMessage.takeIf {
                         it == "Το ποσό στο μέρος ${index + 1} πρέπει να είναι θετικό."
                     },

@@ -574,6 +574,27 @@ class ProductionQuickEntryScreenTest {
         }
     }
 
+    @Test fun groupedSplitSubmitRequiresExactPersonalAmount() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(
+            amountText = "25.01", thirdPartyAmountText = "20.02", person = "Alex",
+            sharedPurchaseAvailable = true, expenseShareMode = QuickEntryExpenseShareMode.ADVANCE,
+        ))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        composeRule.onNodeWithTag("quick_entry_personal_split_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_split_amount_1").performScrollTo().performTextReplacement("2.01")
+        composeRule.onNodeWithTag("quick_entry_split_amount_2").performScrollTo().performTextReplacement("2.98")
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals(499L,state.splitTotalCents)
+            assertEquals("25.01",state.amountText)
+        }
+        composeRule.onNodeWithTag("quick_entry_split_amount_2").performScrollTo().performTextReplacement("2.97")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(
         kind = kind,
         amountText = if (kind == QuickEntryKind.RECONCILIATION) "" else "15,00",

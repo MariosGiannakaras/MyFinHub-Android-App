@@ -155,7 +155,9 @@ internal fun projectQuickEntryState(
         creditStatements.count { it.id == id && it.cardId == selectedCard } == 1
     }.orEmpty()
     val splitFallbackCategory = expenseCategories.firstOrNull()?.name ?: "Άλλο"
-    val splitParts = base.splitParts.mapIndexed { index, part ->
+    // Preserve explicit personal allocations through refresh. A removed taxonomy
+    // choice must fail validation rather than silently become another category.
+    val splitParts = if (base.isGroupedExpense && base.personalSplitEnabled) base.splitParts else base.splitParts.mapIndexed { index, part ->
         val categoryOption = expenseCategories.firstOrNull { it.name == part.category }
         val partCategory = categoryOption?.name ?: if (base.receiptDraft) "" else splitFallbackCategory
         val partSubcategory = part.subcategory.takeIf { value ->

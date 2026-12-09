@@ -5,6 +5,9 @@ import app.myfinhub.android.core.data.lendingActionDate
 import app.myfinhub.android.core.data.SHARED_PURCHASE_DEPLOYMENT_PENDING
 import app.myfinhub.android.core.data.SharedPurchaseDraft
 import app.myfinhub.android.core.data.SharedPurchaseMode
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 enum class QuickEntryExpenseShareMode(val label: String) {
     OWN("Δικό μου έξοδο"),
@@ -41,11 +44,23 @@ internal fun QuickEntryUiState.sharedPurchaseProblem(): String? {
     ) return "Διάλεξε λογαριασμό άμεσης επιστροφής."
     if (expenseShareMode == QuickEntryExpenseShareMode.ADVANCE && person.isBlank())
         return "Συμπλήρωσε το πρόσωπο της προκαταβολής."
+    if (personalSplitEnabled) {
+        if (own <= 0L || splitParts.size !in 2..12 || splitTotalCents != own)
+            return "Το άθροισμα των μερών πρέπει να ισούται με το προσωπικό έξοδο."
+        for (part in splitParts) {
+            val option = expenseCategories.singleOrNull { it.name == part.category }
+                ?: return "Διάλεξε διαθέσιμη κατηγορία για κάθε μέρος."
+            if (part.subcategory.isNotBlank() && part.subcategory !in option.subcategories)
+                return "Διάλεξε διαθέσιμη υποκατηγορία για κάθε μέρος."
+        }
+    }
     if (own > 0) {
-        val option = expenseCategories.singleOrNull { it.name == category }
-            ?: return "Διάλεξε διαθέσιμη κατηγορία προσωπικού εξόδου."
-        if (subcategory.isNotBlank() && subcategory !in option.subcategories)
-            return "Διάλεξε διαθέσιμη υποκατηγορία."
+        if (!personalSplitEnabled) {
+            val option = expenseCategories.singleOrNull { it.name == category }
+                ?: return "Διάλεξε διαθέσιμη κατηγορία προσωπικού εξόδου."
+            if (subcategory.isNotBlank() && subcategory !in option.subcategories)
+                return "Διάλεξε διαθέσιμη υποκατηγορία."
+        }
         if (counterpartyId.isNotBlank() &&
             counterparties.singleOrNull { it.id == counterpartyId }?.kind != "merchant")
             return "Επίλεξε διαθέσιμο έμπορο."
@@ -66,9 +81,19 @@ internal fun QuickEntryUiState.sharedPurchaseDraft(): SharedPurchaseDraft {
         paymentAccountId = accountId,
         reimbursementAccountId = reimbursementAccountId.takeIf { immediate },
         person = person.trim().takeIf(String::isNotBlank),
-        category = category.takeIf { own > 0 }.orEmpty(),
-        subcategory = subcategory.takeIf { own > 0 && it.isNotBlank() },
+        category = category.takeIf { own > 0 && !personalSplitEnabled }.orEmpty(),
+        subcategory = subcategory.takeIf { own > 0 && !personalSplitEnabled && it.isNotBlank() },
         note = note,
         counterpartyId = counterpartyId.takeIf { own > 0 && it.isNotBlank() },
+        personalParts = if (personalSplitEnabled) JsonArray(splitParts.map { part ->
+            JsonObject(buildMap {
+                put("id", JsonPrimitive(part.id))
+                put("label", JsonPrimitive(part.label.trim()))
+                put("category", JsonPrimitive(part.category))
+                part.subcategory.takeIf(String::isNotBlank)?.let { put("subcategory", JsonPrimitive(it)) }
+                put("amount", JsonPrimitive(requireNotNull(part.amount)))
+                put("kind", JsonPrimitive("expense"))
+            })
+        }) else null,
     )
 }

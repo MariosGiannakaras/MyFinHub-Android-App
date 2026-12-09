@@ -181,6 +181,8 @@ data class QuickEntryUiState(
     val expenseShareMode: QuickEntryExpenseShareMode = QuickEntryExpenseShareMode.OWN,
     val thirdPartyAmountText: String = "",
     val reimbursementAccountId: String = "",
+    /** Personal share only; gross amount remains independent of splitParts. */
+    val personalSplitEnabled: Boolean = false,
 ) {
     /** Pending inbox record is reserved until this unsaved reviewed draft is reset or saved. */
     val activeBankSmsDraftId: String?
@@ -275,6 +277,7 @@ sealed interface QuickEntryAction {
     data class FeeAmountChanged(val value: String) : QuickEntryAction
     data class FeeCategoryChanged(val value: String) : QuickEntryAction
     data class SetExpenseShareMode(val mode: QuickEntryExpenseShareMode) : QuickEntryAction
+    data class SetPersonalSplit(val enabled: Boolean) : QuickEntryAction
     data class ThirdPartyAmountChanged(val value: String) : QuickEntryAction
     data class ReimbursementAccountChanged(val id: String) : QuickEntryAction
     data class SetMultiFunding(val enabled: Boolean) : QuickEntryAction
@@ -345,7 +348,16 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
         if (action.mode == state.expenseShareMode ||
             (action.mode != QuickEntryExpenseShareMode.OWN && !state.canUseExpenseShares)) state
         else state.copy(expenseShareMode = action.mode, thirdPartyAmountText = "",
-            reimbursementAccountId = "", person = "").changed()
+            reimbursementAccountId = "", person = "", personalSplitEnabled = false,
+            splitParts = defaultSplitParts(state.expenseCategories.firstOrNull()?.name.orEmpty())).changed()
+    }
+    is QuickEntryAction.SetPersonalSplit -> {
+        if (!state.isGroupedExpense || action.enabled == state.personalSplitEnabled ||
+            (action.enabled && (!state.canUseExpenseShares || (state.personalShareCents ?: 0L) <= 0L))) state
+        else state.copy(personalSplitEnabled = action.enabled,
+            splitParts = defaultSplitParts(state.category.takeIf { name ->
+                state.expenseCategories.count { it.name == name } == 1
+            }.orEmpty())).changed()
     }
     is QuickEntryAction.ThirdPartyAmountChanged -> if (!state.isGroupedExpense) state
         else state.copy(thirdPartyAmountText = action.value).changed()
@@ -500,6 +512,7 @@ private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEnt
         feeAmountText = "",
         feeCategory = "",
         expenseShareMode = QuickEntryExpenseShareMode.OWN,
+        personalSplitEnabled = false,
         thirdPartyAmountText = "",
         reimbursementAccountId = "",
         receiptDraft = false,
@@ -707,6 +720,7 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
         feeAmountText = "",
         feeCategory = "",
         expenseShareMode = QuickEntryExpenseShareMode.OWN,
+        personalSplitEnabled = false,
         thirdPartyAmountText = "",
         reimbursementAccountId = "",
         amountText = "",
@@ -736,6 +750,7 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
 private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
     val date = runCatching { LocalDate.parse(state.dateText) }.getOrNull()
         ?: return state.invalid("Συμπλήρωσε έγκυρη ημερομηνία.")
+    if (state.personalSplitEnabled && !state.isGroupedExpense) return state.invalid("Μη έγκυρη κατανομή προσωπικού εξόδου.")
     if (state.isGroupedExpense) {
         state.sharedPurchaseProblem()?.let { return state.invalid(it) }
         return state.copy(validationMessage = null, savedSummary = state.expenseShareMode.label,

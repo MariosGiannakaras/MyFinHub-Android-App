@@ -6,6 +6,12 @@ import java.time.LocalDate
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.SHARED_PURCHASE_DEPLOYMENT_PENDING
 import app.myfinhub.android.core.data.SharedPurchaseMode
+import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
+import app.myfinhub.android.core.data.requireSharedPurchaseSnapshot
+import app.myfinhub.android.core.data.string
+import app.myfinhub.android.core.data.array
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -83,5 +89,55 @@ class QuickEntrySharedPurchaseTest {
         val result = runCatching { createQuickEntryCanonicalMutation(CanonicalFinanceDocument(JsonObject(emptyMap())),
             draft,"evt","2026-12-01T10:00:00Z") }
         assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,result.exceptionOrNull()?.message)
+    }
+
+    @Test fun groupedSplitUsesPersonalShareAndCreatesOneAtomicCandidate() {
+        val initial = amount(mode(QuickEntryExpenseShareMode.ADVANCE),"20.02").copy(
+            person = "Alex", accountId = "cash",
+            accounts = listOf(QuickEntryAccountOption("cash", "Cash", "cash")),
+            expenseCategories = listOf(QuickEntryCategoryOption("Food", listOf("Market")),
+                QuickEntryCategoryOption("Transport")), category = "Food",
+        )
+        val selected = reduceQuickEntry(initial,QuickEntryAction.SetPersonalSplit(true))
+        assertTrue(selected.personalSplitEnabled)
+        assertFalse(selected.canSubmitDraft())
+        val ready = selected.copy(splitParts = listOf(
+            QuickEntrySplitPartDraft("p1", "Coffee", "Food", "Market", "2.01"),
+            QuickEntrySplitPartDraft("p2", "Bus", "Transport", "", "2.98"),
+        ))
+        assertTrue(ready.canSubmitDraft())
+        assertEquals(499L, ready.splitTotalCents)
+        assertEquals(25.01, ready.amount!!, 0.00001)
+        val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash"}]},
+             "state":{"settings":{"expenseCategoryTree":[{"name":"Food","subcategories":["Market"]},
+             {"name":"Transport","subcategories":[]}]},"events":[]}}
+        """.trimIndent()).jsonObject)
+        val recipe = AtomicSharedPurchaseMutation.replace(doc, ready.sharedPurchaseDraft(),
+            "group", "own", "2026-12-01T10:00:00Z")
+        val candidate = recipe.applyCandidate(doc)
+        val snapshot = candidate.requireSharedPurchaseSnapshot("group")
+        assertEquals(2501L,snapshot.grossCents)
+        assertEquals(499L,snapshot.personalCents)
+        assertEquals("split", snapshot.own!!.string("kind"))
+        assertEquals(listOf("p1","p2"),snapshot.own!!.array("parts").map { it.jsonObject.string("id") })
+        assertEquals(candidate.raw,recipe.applyCandidate(candidate).raw)
+        assertFalse(amount(ready,"20.01").canSubmitDraft())
+        assertFalse(amount(ready,"25.01").canSubmitDraft())
+        assertFalse(ready.copy(splitParts=ready.splitParts.map { it.copy(id="duplicate") }).canSubmitDraft())
+        assertFalse(ready.copy(splitParts=ready.splitParts.map { it.copy(category="Missing") }).canSubmitDraft())
+        assertFalse(ready.copy(splitParts=ready.splitParts.map { it.copy(amountText="2.495") }).canSubmitDraft())
+        assertFalse(reduceQuickEntry(ready,QuickEntryAction.Reset).personalSplitEnabled)
+        val ordinary = reduceQuickEntry(ready,QuickEntryAction.SetExpenseShareMode(QuickEntryExpenseShareMode.OWN))
+        assertFalse(ordinary.personalSplitEnabled)
+        assertTrue(ordinary.splitParts.all { it.amountText.isEmpty() })
+        val refreshed = projectQuickEntryState(doc,LocalDate.parse("2026-12-01"),
+            ready.copy(splitParts=ready.splitParts.map { it.copy(category="Removed") }))
+        assertTrue(refreshed.personalSplitEnabled)
+        assertTrue(refreshed.splitParts.all { it.category=="Removed" })
+        assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,refreshed.submissionProblem())
+        assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,runCatching {
+            createQuickEntryCanonicalMutation(doc,ready,"evt","2026-12-01T10:00:00Z")
+        }.exceptionOrNull()?.message)
     }
 }
