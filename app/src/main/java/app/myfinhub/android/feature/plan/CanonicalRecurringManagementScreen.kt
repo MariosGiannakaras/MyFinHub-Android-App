@@ -74,6 +74,7 @@ fun CanonicalRecurringManagementScreen(
     paymentAccountIds: Set<String>? = null,
     canOpenPayment: (String, RecurringActualPaymentRow) -> Boolean = { _, _ -> false },
     onOpenPayment: (String, RecurringActualPaymentRow) -> Unit = { _, _ -> },
+    onEditPrice: ((RecurringPriceEditRequest) -> Unit)? = null,
 ) {
     val showAmounts = rememberAmountVisibilityPreference()
     val selectableAccounts = remember(state.scheduledAccounts) {
@@ -83,6 +84,7 @@ fun CanonicalRecurringManagementScreen(
     var creating by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var stopCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
+    var priceCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
     Scaffold(topBar = {
         MyFinHubScreenHeader(
             title = "Πάγια & συνδρομές",
@@ -203,9 +205,23 @@ fun CanonicalRecurringManagementScreen(
                         }
                         if (item.hasDatedPriceHistory) {
                             RecurringDatedPriceHistory(item, showAmounts)
-                            Text("Η επεξεργασία χρονολογημένων τιμών δεν είναι ακόμη διαθέσιμη στο Android.",
+                            if (onEditPrice == null) Text("Η επεξεργασία χρονολογημένων τιμών δεν είναι ακόμη διαθέσιμη στο Android.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (item.explicitCyclePayment) {
+                            Text("Οι αλλαγές κατάστασης και βασικών στοιχείων απαιτούν συμβατή επεξεργασία.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (onEditPrice != null && item.priceEditSource != null && uniqueId) {
+                            TextButton(
+                                enabled = !mutationBlocked,
+                                modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                    .testTag("recurring_price_edit_" + item.id),
+                                onClick = { priceCandidate = item },
+                            ) { Text("Αλλαγή τιμής από ημερομηνία") }
                         }
                         // Read-only Web actual linked expense amounts, never the estimate.
                         if (uniqueId && item.lastActualPaymentAmount != null) {
@@ -320,7 +336,7 @@ fun CanonicalRecurringManagementScreen(
                         }
                         val editAction: @Composable (Modifier) -> Unit = { modifier ->
                             TextButton(
-                                enabled = !mutationBlocked && uniqueId && !item.hasDatedPriceHistory,
+                                enabled = !mutationBlocked && uniqueId && !item.explicitCyclePayment && !item.hasDatedPriceHistory,
                                 onClick = { editingId = item.id },
                                 modifier = modifier
                                     .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
@@ -349,12 +365,12 @@ fun CanonicalRecurringManagementScreen(
                             Box {
                                 TextButton(
                                     onClick = { moreActionsOpen = true },
-                                    enabled = !mutationBlocked,
+                                    enabled = !mutationBlocked && !item.explicitCyclePayment && !item.hasDatedPriceHistory,
                                     modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                                         .testTag("recurring_more_actions_" + item.id),
                                 ) { Text("Περισσότερες ενέργειες") }
                                 DropdownMenu(
-                                    expanded = moreActionsOpen && !mutationBlocked,
+                                    expanded = moreActionsOpen && !mutationBlocked && !item.explicitCyclePayment && !item.hasDatedPriceHistory,
                                     onDismissRequest = { moreActionsOpen = false },
                                 ) {
                                     DropdownMenuItem(
@@ -392,7 +408,9 @@ fun CanonicalRecurringManagementScreen(
         }
     }
     stopCandidate?.let { candidate ->
-        val current = state.recurringManageItems.singleOrNull { it.id == candidate.id }
+        val current = state.recurringManageItems.singleOrNull {
+            it.id == candidate.id && !it.explicitCyclePayment && !it.hasDatedPriceHistory
+        }
         AlertDialog(
             onDismissRequest = { if (!mutationBlocked) stopCandidate = null },
             title = { Text("Διακοπή παγίου;") },
@@ -418,8 +436,20 @@ fun CanonicalRecurringManagementScreen(
             },
         )
     }
+    priceCandidate?.let { candidate ->
+        val current = state.recurringManageItems.singleOrNull { it.id == candidate.id }
+        val callback = onEditPrice
+        if (callback == null || mutationBlocked || current == null ||
+            current.priceEditSource != candidate.priceEditSource || current.priceReviewAsOf != candidate.priceReviewAsOf) {
+            UnavailableEditorTargetDialog { priceCandidate = null }
+        } else {
+            RecurringPriceEditorDialog(candidate, showAmounts,
+                onDismiss = { priceCandidate = null },
+                onSave = { request -> callback(request); priceCandidate = null })
+        }
+    }
     val activeEdit = editingId?.let { id ->
-        state.recurringManageItems.singleOrNull { it.id == id && !it.hasDatedPriceHistory }
+        state.recurringManageItems.singleOrNull { it.id == id && !it.explicitCyclePayment && !it.hasDatedPriceHistory }
     }
     if (editingId != null && activeEdit == null && !mutationBlocked) {
         UnavailableEditorTargetDialog { editingId = null; creating = false }

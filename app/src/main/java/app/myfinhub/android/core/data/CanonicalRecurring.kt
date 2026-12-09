@@ -108,7 +108,7 @@ fun CanonicalRecurringItem.canonicalExpectedAmount(): CanonicalRecurringExpected
     )
 }
 
-private fun JsonObject.toCanonicalRecurring(): CanonicalRecurringItem? {
+internal fun JsonObject.toCanonicalRecurring(): CanonicalRecurringItem? {
     val id = string("id")?.takeIf(String::isNotBlank) ?: return null
     val rawInterval = number("recurrenceInterval")
     val interval = if (rawInterval != null && rawInterval in 1.0..120.0 &&

@@ -18,6 +18,7 @@ import app.myfinhub.android.core.data.hasExpandedRecurringProjection
 import app.myfinhub.android.core.data.expandedRecurringCycles
 import app.myfinhub.android.core.data.canonicalRecurringPriceAt
 import app.myfinhub.android.core.data.canonicalDatedPricePoints
+import app.myfinhub.android.core.data.canonicalRecurringEditSource
 import app.myfinhub.android.core.data.exactCanonicalMoneyCentsOrNull
 import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.core.data.recurringCycleRemaining
@@ -294,6 +295,9 @@ internal fun projectCanonicalPlanState(
             amount = if (expanded) price?.amount ?: Double.NaN else recurring.amount,
             explicitCyclePayment = expanded,
             hasDatedPriceHistory = recurring.priceHistory != null,
+            priceEditSource = if (unique && (recurring.priceHistory == null || recurring.canonicalDatedPricePoints() != null))
+                document.canonicalRecurringEditSource(recurring.id) else null,
+            priceReviewAsOf = today.toString(),
             datedPricePoints = recurring.canonicalDatedPricePoints().orEmpty().map { point ->
                 RecurringPricePointRow(point.date.toString(), point.price.amount,
                     point.price.confidence == "estimated", point.price.min, point.price.max)

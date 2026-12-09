@@ -66,6 +66,7 @@ enum class PendingMutationKind {
     SHARED_PURCHASE,
     LOAN_LIABILITY_PAYMENT,
     RECURRING_CYCLE_PAYMENT,
+    RECURRING_PRICE_EDIT,
 }
 
 data class PendingCanonicalMutationIntent(
@@ -140,6 +141,7 @@ data class PendingCanonicalMutationIntent(
         PendingMutationKind.SHARED_PURCHASE -> AtomicSharedPurchaseMutation.fromPayload(payload)
         PendingMutationKind.LOAN_LIABILITY_PAYMENT -> AtomicLoanLiabilityMutation.fromPayload(payload)
         PendingMutationKind.RECURRING_CYCLE_PAYMENT -> ReviewedRecurringCyclePayment.fromPayload(payload)
+        PendingMutationKind.RECURRING_PRICE_EDIT -> ReviewedRecurringPriceEdit.fromPayload(payload)
         PendingMutationKind.UPSERT_LOAN_METADATA -> UpsertCanonicalLoanMetadata(
             source = payload.string("source").orEmpty(),
             loan = payload["loan"] as? JsonObject
@@ -534,6 +536,9 @@ data class PendingCanonicalMutationIntent(
         else if (kind == PendingMutationKind.RECURRING_CYCLE_PAYMENT) runCatching {
             ReviewedRecurringCyclePayment.fromPayload(payload).satisfiedBy(document)
         }.getOrDefault(false)
+        else if (kind == PendingMutationKind.RECURRING_PRICE_EDIT) runCatching {
+            ReviewedRecurringPriceEdit.fromPayload(payload).satisfiedBy(document)
+        }.getOrDefault(false)
         else if (kind in setOf(PendingMutationKind.SET_RECURRING_STATUS,
                 PendingMutationKind.CREATE_RECURRING, PendingMutationKind.EDIT_RECURRING) &&
             payload.string("recurringId") in document.expandedRecurringProtectedIds()) false
@@ -552,7 +557,8 @@ data class PendingCanonicalMutationIntent(
             AtomicSharedPurchaseMutation.fromPayload(payload).satisfiedBy(document)
         }.getOrDefault(false)
         // handled before the generic unsupported-event check
-        PendingMutationKind.LOAN_LIABILITY_PAYMENT, PendingMutationKind.RECURRING_CYCLE_PAYMENT -> false
+        PendingMutationKind.LOAN_LIABILITY_PAYMENT, PendingMutationKind.RECURRING_CYCLE_PAYMENT,
+        PendingMutationKind.RECURRING_PRICE_EDIT -> false
         PendingMutationKind.UPSERT_LOAN_METADATA ->
             runCatching { (asMutation() as UpsertCanonicalLoanMetadata).satisfiedBy(document) }
                 .getOrDefault(false)
@@ -864,6 +870,9 @@ data class PendingCanonicalMutationIntent(
             )
             is ReviewedRecurringCyclePayment -> PendingCanonicalMutationIntent(
                 intentId, PendingMutationKind.RECURRING_CYCLE_PAYMENT, mutation.payload, syncState,
+            )
+            is ReviewedRecurringPriceEdit -> PendingCanonicalMutationIntent(
+                intentId, PendingMutationKind.RECURRING_PRICE_EDIT, mutation.payload, syncState,
             )
             is UpsertCanonicalLoanMetadata -> PendingCanonicalMutationIntent(
                 intentId = intentId, kind = PendingMutationKind.UPSERT_LOAN_METADATA,
@@ -1496,7 +1505,7 @@ internal fun nextPendingReplayBatch(
 
 private fun PendingMutationKind.isAtomicFinanceRecipe() =
     this == PendingMutationKind.SHARED_PURCHASE || this == PendingMutationKind.LOAN_LIABILITY_PAYMENT ||
-        this == PendingMutationKind.RECURRING_CYCLE_PAYMENT
+        this == PendingMutationKind.RECURRING_CYCLE_PAYMENT || this == PendingMutationKind.RECURRING_PRICE_EDIT
 
 /** One successful mutable save advances exactly one finance revision. A stale
  * repository Ready value or a mismatched write candidate cannot acknowledge a queue. */

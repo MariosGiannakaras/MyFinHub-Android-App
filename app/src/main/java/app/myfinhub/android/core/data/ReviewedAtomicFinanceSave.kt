@@ -3,7 +3,8 @@ package app.myfinhub.android.core.data
 /** A dedicated recipe, never a generic raw document or a UI boolean, may
  * authorize one protected write after the corresponding deployment gate opens. */
 internal fun CanonicalFinanceMutation.reviewedAtomicSaveRecipeOrNull(): CanonicalFinanceMutation? = when (this) {
-    is AtomicSharedPurchaseMutation, is AtomicLoanLiabilityMutation, is ReviewedRecurringCyclePayment -> this
+    is AtomicSharedPurchaseMutation, is AtomicLoanLiabilityMutation, is ReviewedRecurringCyclePayment,
+    is ReviewedRecurringPriceEdit -> this
     else -> null
 }
 
@@ -20,13 +21,16 @@ internal fun requireExactReviewedAtomicSave(
 ) {
     require(CanonicalDataIntegrity.validateDocument(candidate) == null)
     require(candidate.seed == baseline.seed)
-    // Only the explicit cycle recipe may append, correct or remove its one protected event. Its
-    // exact full-document rederivation below is the narrow exception.
-    if (recipe !is ReviewedRecurringCyclePayment) candidate.requireUnchangedExpandedFinanceMetadata(baseline)
+    // Only the cycle-payment recipe may change its reviewed event; only the
+    // price recipe may change its reviewed definition. Exact full-document
+    // rederivation below is the narrow exception for each.
+    if (recipe !is ReviewedRecurringCyclePayment && recipe !is ReviewedRecurringPriceEdit)
+        candidate.requireUnchangedExpandedFinanceMetadata(baseline)
     val derived = when (recipe) {
         is AtomicSharedPurchaseMutation -> recipe.applyCandidate(baseline)
         is AtomicLoanLiabilityMutation -> recipe.applyCandidate(baseline)
         is ReviewedRecurringCyclePayment -> recipe.applyCandidate(baseline)
+        is ReviewedRecurringPriceEdit -> recipe.applyCandidate(baseline)
         else -> error("Not an atomic finance recipe.")
     }
     require(derived == candidate) { "Η αποθήκευση δεν συμφωνεί με την επιβεβαιωμένη αλλαγή." }

@@ -229,18 +229,25 @@ internal suspend fun runDisposableFinanceParity(
         name = "Synthetic recurring cycle", amount = 12.0, accountId = cash, category = category,
         day = 18, firstExpectedDate = "2026-10-18",
     )).newRow()
-    // The dated-price editor is not implemented yet. Use a disposable fixture
-    // matching the accepted #713 Web contract, not an ordinary Android writer.
-    val dated = service.updated("amount",JsonPrimitive(14.99)).updated("priceHistory",
-        Json.parseToJsonElement("""[
-            {"effectiveDate":"2026-10-17","amount":12,"amountMode":"fixed"},
-            {"effectiveDate":"2026-11-18","amount":14.99,"amountMode":"fixed"}
-        ]"""))
+    // Establish the undated definition, then exercise the actual native
+    // reviewed price recipe through the disposable bearer API, not raw dated setup.
     val fixture = current.document.copy(raw = current.document.raw.updated("state",
         current.document.state.updated("recurringCustom",JsonArray(
-            current.document.state.array("recurringCustom") + dated)))
+            current.document.state.array("recurringCustom") + service)))
         .updated("updatedAt",JsonPrimitive(now())))
-    write("dated recurring fixture",fixture)
+    write("undated recurring fixture",fixture)
+    suspend fun price(draft: RecurringPriceChangeDraft) {
+        val source = requireNotNull(current.document.canonicalRecurringEditSource(serviceId))
+        val recipe = ReviewedRecurringPriceEdit.prepare(current.document,serviceId,source,draft,now())
+        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-price")
+            .asMutation() as ReviewedRecurringPriceEdit
+        val candidate = durable.applyCandidate(current.document)
+        requireExactReviewedAtomicSave(current.document,candidate,durable)
+        write("dated recurring price candidate",candidate)
+        assertTrue(durable.candidateSatisfiedBy(current.document))
+        assertFalse(durable.satisfiedBy(current.document))
+    }
+    price(RecurringPriceChangeDraft("2026-11-18","2026-10-17",14.99))
     fun serviceItem() = current.document.allCanonicalRecurringItems().single { it.id == serviceId }
     val due = LocalDate.parse("2026-10-18")
     val futureDue = LocalDate.parse("2026-11-18")
@@ -294,5 +301,11 @@ internal suspend fun runDisposableFinanceParity(
     checkFlow(0,0,0)
     assertEquals(12.0,current.document.recurringCycleRemaining(serviceItem(),due,today)!!,0.00001)
     assertEquals(2,serviceItem().canonicalDatedPricePoints()!!.size)
+    price(RecurringPriceChangeDraft("2026-11-18","2026-10-17",15.25,"variable",14.0,16.0))
+    assertEquals(2,serviceItem().canonicalDatedPricePoints()!!.size)
+    assertEquals(12.0,serviceItem().canonicalRecurringPriceAt(due)!!.amount,0.00001)
+    assertEquals(15.25,serviceItem().canonicalRecurringPriceAt(futureDue)!!.amount,0.00001)
+    assertEquals("estimated",serviceItem().canonicalRecurringPriceAt(futureDue)!!.confidence)
+    checkFlow(0,0,0)
     assertFalse(projectCanonicalProduct(current.document,today).activityState.items.any { it.id == cycleId })
 }

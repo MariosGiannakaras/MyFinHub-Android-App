@@ -3,6 +3,8 @@ package app.myfinhub.android.feature.plan
 import androidx.lifecycle.ViewModel
 import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.data.CanonicalCashFlowForecast
+import app.myfinhub.android.core.data.CanonicalRecurringEditSource
+import app.myfinhub.android.core.data.RecurringPriceChangeDraft
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +67,14 @@ data class RecurringManageItem(
     val explicitCyclePayment: Boolean = false,
     val hasDatedPriceHistory: Boolean = false,
     val datedPricePoints: List<RecurringPricePointRow> = emptyList(),
+    val priceEditSource: CanonicalRecurringEditSource? = null,
+    val priceReviewAsOf: String = "",
+)
+
+data class RecurringPriceEditRequest(
+    val recurringId: String,
+    val source: CanonicalRecurringEditSource,
+    val draft: RecurringPriceChangeDraft,
 )
 
 data class RecurringPricePointRow(

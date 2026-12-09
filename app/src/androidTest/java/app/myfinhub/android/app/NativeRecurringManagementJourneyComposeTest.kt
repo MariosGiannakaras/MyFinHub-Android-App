@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import app.myfinhub.android.feature.home.syntheticHomeUiState
 import app.myfinhub.android.feature.plan.PlanUiState
@@ -153,6 +154,49 @@ class NativeRecurringManagementJourneyComposeTest {
         rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Μερική πληρωμή"))
         rule.onNodeWithContentDescription("Πίσω").performClick()
         rule.onNodeWithTag("recurring_management_root").assertExists()
+    }
+
+    @Test fun datedPriceEditorValidatesRangeAndOnlyDispatchesReviewedExplicitSave() {
+        val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","name":"Cash","kind":"cash"}],
+              "recurring":[{"id":"bill","name":"Synthetic bill","active":true,"amount":20,
+                "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30",
+                "amountMode":"fixed","priceHistory":[{"effectiveDate":"2026-11-01","amount":10,"amountMode":"fixed"},
+                {"effectiveDate":"2027-01-01","amount":20,"amountMode":"fixed"}]}]},
+              "state":{"events":[]}}
+        """.trimIndent()).jsonObject)
+        val product = projectCanonicalProduct(doc, LocalDate.parse("2026-12-09"))
+        val requests = mutableListOf<app.myfinhub.android.feature.plan.RecurringPriceEditRequest>()
+        rule.setContent { MyFinHubTheme {
+            MyFinHubAppContent(
+                legacyTestInitialDestination = TopLevelDestination.PLAN,
+                homeState = syntheticHomeUiState(), onHomeAction = {},
+                planState = product.planState, activityState = product.activityState,
+                quickEntryState = product.quickEntryState,
+                onEditRecurringPrice = { requests += it },
+            )
+        } }
+        enterManagement()
+        rule.onNodeWithTag("recurring_price_edit_bill").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_price_amount").performScrollTo().performTextReplacement("0")
+        rule.onNodeWithTag("recurring_price_save").assertIsNotEnabled()
+        rule.onNodeWithTag("recurring_price_amount").performTextReplacement("12,50")
+        rule.onNodeWithTag("recurring_price_variable").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_price_min").performScrollTo().performTextReplacement("15")
+        rule.onNodeWithTag("recurring_price_save").assertIsNotEnabled()
+        rule.onNodeWithTag("recurring_price_min").performTextReplacement("10")
+        rule.onNodeWithTag("recurring_price_max").performScrollTo().performTextReplacement("15")
+        rule.runOnIdle { assertEquals(0, requests.size) }
+        rule.onNodeWithTag("recurring_price_save").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, requests.size)
+            val request = requests.single()
+            assertEquals("bill", request.recurringId)
+            assertEquals("2026-12-09", request.draft.effectiveDate)
+            assertEquals(12.5, request.draft.amount, 0.001)
+            assertEquals("variable", request.draft.amountMode)
+            assertEquals(product.planState.recurringManageItems.single().priceEditSource, request.source)
+        }
     }
 
     @Test fun missingOrAmbiguousPayerDisablesLiveFinancialAction() {

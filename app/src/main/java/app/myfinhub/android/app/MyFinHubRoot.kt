@@ -610,6 +610,7 @@ fun MyFinHubRoot(
                                 onSetRecurringStatus = financeViewModel::setRecurringStatus,
                                 onCreateRecurring = financeViewModel::createRecurring,
                                 onEditRecurring = financeViewModel::editRecurring,
+                                onEditRecurringPrice = financeViewModel::editRecurringPrice,
                                 onCreateScheduled = financeViewModel::createScheduled,
                                 onCompleteScheduled = financeViewModel::completeScheduled,
                                 onCloseScheduled = financeViewModel::closeScheduled,
@@ -801,6 +802,7 @@ private fun FinanceProductSurface(
     onSetRecurringStatus: (String, String) -> Unit,
     onCreateRecurring: (app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit,
     onEditRecurring: (String, app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit,
+    onEditRecurringPrice: (app.myfinhub.android.feature.plan.RecurringPriceEditRequest) -> Unit,
     onCreateScheduled: (app.myfinhub.android.feature.plan.ScheduledCreateRequest) -> Unit,
     onCompleteScheduled: (app.myfinhub.android.feature.plan.ScheduledCompletionRequest) -> Unit,
     onCloseScheduled: (String, String) -> Unit,
@@ -927,6 +929,9 @@ private fun FinanceProductSurface(
                         onSetRecurringStatus = onSetRecurringStatus,
                         onCreateRecurring = onCreateRecurring,
                         onEditRecurring = onEditRecurring,
+                        onEditRecurringPrice = onEditRecurringPrice.takeIf {
+                            app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED
+                        },
                         onCreateScheduled = onCreateScheduled,
                         onCompleteScheduled = onCompleteScheduled,
                         onCloseScheduled = onCloseScheduled,
