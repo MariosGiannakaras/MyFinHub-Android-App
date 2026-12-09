@@ -1,0 +1,78 @@
+package app.myfinhub.android.app
+
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.feature.activity.ActivityItem
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class CanonicalRunningBalanceIndexTest {
+    private val today = LocalDate.parse("2026-08-18")
+    private val a = """{"id":"a","kind":"transfer","date":"2026-08-17","amount":5,
+        "fromAccountId":"bank","toAccountId":"cash","legs":[{"accountId":"bank","amount":-5},{"accountId":"cash","amount":5}]}"""
+    private val b = """{"id":"b","kind":"expense","date":"2026-08-17","amount":2.01,
+        "accountId":"cash","legs":[{"accountId":"cash","amount":-2.01}]}"""
+    private fun document(events: String, transactions: String = "", overrides: String = "",
+        balances: String = """"cash":100,"bank":200""") =
+        CanonicalFinanceDocument(Json.parseToJsonElement("""
+        {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Cash"},{"id":"bank","kind":"bank","name":"Bank"}],
+          "snapshots":[{"date":"2026-08-16","balances":{$balances}}],"transactions":[$transactions]},
+          "state":{"settings":{},"overrides":{$overrides},"events":[$events]}}
+        """.trimIndent()).jsonObject)
+
+    private fun rows(data: CanonicalFinanceDocument): List<ActivityItem> =
+        projectCanonicalProduct(data,today).activityState.items
+
+    @Test fun exactAfterRowBalancesReconcileBothTransferLegsAndRecomputeAfterDeletion() {
+        val data = document("$b,$a")
+        val before = data.raw
+        val rows = rows(data)
+        val index = CanonicalRunningBalanceIndex(data,rows)
+        assertEquals(mapOf("bank" to 195.0,"cash" to 105.0),index.after(rows.single { it.id=="a" }))
+        assertEquals(mapOf("cash" to 102.99),index.after(rows.single { it.id=="b" }))
+        assertEquals(before,data.raw)
+        val removed = document(b)
+        val changed = rows(removed)
+        assertEquals(mapOf("cash" to 97.99),CanonicalRunningBalanceIndex(removed,changed).after(changed.single()))
+    }
+
+    @Test fun missingOpeningBalanceAndMovedLegacyOverrideDoNotInventIntermediateBalance() {
+        val missing = document(b,balances=""""bank":200""")
+        val missingRows = rows(missing)
+        assertTrue(CanonicalRunningBalanceIndex(missing,missingRows).after(missingRows.single()).isEmpty())
+        val old = """{"id":"legacy-a","type":"expense","date":"2026-08-17","amount":10,"accountId":"cash"}"""
+        val moved = old.replace("2026-08-17","2026-08-18")
+        val data = document(b,transactions=old,overrides=""""legacy-a":$moved""")
+        val rows = rows(data)
+        val index = CanonicalRunningBalanceIndex(data,rows)
+        assertTrue(index.after(rows.single { it.id=="b" }).isEmpty())
+        assertEquals(mapOf("cash" to 97.99),index.after(rows.single { it.id=="legacy-a" }))
+    }
+
+    @Test fun duplicateIdsAndPendingRevisionsAreNotCertifiedBalances() {
+        val duplicate = document("$b,$b")
+        val rows = rows(duplicate)
+        val index = CanonicalRunningBalanceIndex(duplicate,rows)
+        assertTrue(rows.all { index.after(it).isEmpty() })
+        val data = document("$a,$b")
+        val valid = rows(data)
+        val pending = CanonicalRunningBalanceIndex(data,valid,pendingChanges=true)
+        assertTrue(valid.all { pending.after(it).isEmpty() })
+        val ready = CanonicalRunningBalanceIndex(data,valid)
+        assertTrue(ready.after(valid.first().copy(pendingSync=true)).isEmpty())
+    }
+
+    @Test fun creditLegsAreSignedLedgerAmountsNotCardDebtOrOperatingExpense() {
+        val purchase = """{"id":"p","kind":"card_purchase","date":"2026-08-17","amount":10,
+            "legs":[{"accountId":"credit-card","amount":-10}]}"""
+        val payment = """{"id":"q","kind":"card_payment","date":"2026-08-17","amount":6.25,
+            "fromAccountId":"bank","legs":[{"accountId":"bank","amount":-6.25},{"accountId":"credit-card","amount":6.25}]}"""
+        val data = document("$payment,$purchase")
+        val rows = rows(data)
+        val index = CanonicalRunningBalanceIndex(data,rows)
+        assertEquals(mapOf("credit-card" to -10.0),index.after(rows.single { it.id=="p" }))
+        assertEquals(mapOf("bank" to 193.75,"credit-card" to -3.75),index.after(rows.single { it.id=="q" }))
+    }
+}

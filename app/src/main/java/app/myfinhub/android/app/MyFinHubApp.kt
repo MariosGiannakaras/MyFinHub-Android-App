@@ -150,6 +150,7 @@ internal fun MyFinHubAppContent(
     accountMetadataSaving: Boolean = false,
     activityState: ActivityUiState = ActivityUiState(),
     activityHistoricalBalance: ((app.myfinhub.android.feature.activity.ActivityItem) -> Double?)? = null,
+    activityRunningBalances: ((app.myfinhub.android.feature.activity.ActivityItem) -> Map<String, Double>)? = null,
     onActivityAction: (ActivityAction) -> Unit = {},
     activityMutationInFlight: Boolean = false,
     activityMutationBlocked: Boolean = false,
@@ -543,6 +544,7 @@ internal fun MyFinHubAppContent(
                     ActivityLedgerScreen(
                             state = activityState,
                             listState = activityLedgerViewportState,
+                            runningBalances = activityRunningBalances,
                             financeCacheMode = backupOffline,
                             pendingFinanceChanges = backupPendingChangeCount,
                             categoryIconColors = planState.categoryIconColors,
@@ -567,6 +569,7 @@ internal fun MyFinHubAppContent(
                         mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.recurringCycleProtected == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         historicalBalance = item?.let { activityHistoricalBalance?.invoke(it) },
+                        runningBalances = item?.let { activityRunningBalances?.invoke(it) },
                         counterpartyRows = planState.counterpartyDirectory,
                         onChooseCounterparty = onLinkActivityCounterparty?.let { callback ->
                             { selectedId ->
@@ -696,6 +699,7 @@ internal fun MyFinHubAppContent(
                 }
                 entry<AppRoute.CategoryActivity> { route ->
                     ActivityLedgerScreen(
+                        runningBalances = activityRunningBalances,
                         financeCacheMode = backupOffline,
                         pendingFinanceChanges = backupPendingChangeCount,
                         categoryIconColors = planState.categoryIconColors,

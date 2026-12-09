@@ -847,6 +847,10 @@ private fun FinanceProductSurface(
 
         is FinanceProductState.Ready -> {
             val projection = state.projection
+            val runningBalances = remember(projection.document, projection.activityState.items, state.backupPendingChangeCount) {
+                CanonicalRunningBalanceIndex(projection.document, projection.activityState.items,
+                    pendingChanges = state.backupPendingChangeCount > 0)
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 productStateHolder.SaveableStateProvider("product") {
                     MyFinHubAppContent(
@@ -874,9 +878,7 @@ private fun FinanceProductSurface(
                         onRenameDeviceSession = onRenameDeviceSession,
                         onHomeAction = onHomeAction,
                         activityState = projection.activityState,
-                        activityHistoricalBalance = { item ->
-                            canonicalActivityBalanceAtDate(projection.document, item)
-                        },
+                        activityRunningBalances = runningBalances::after,
                         onActivityAction = onActivityAction,
                         activityMutationInFlight = state.saving,
                         activityMutationBlocked = state.saving || state.issue != null,

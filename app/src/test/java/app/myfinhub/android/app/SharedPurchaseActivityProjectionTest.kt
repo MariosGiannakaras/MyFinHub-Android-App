@@ -78,6 +78,8 @@ class SharedPurchaseActivityProjectionTest {
         assertEquals(doc.raw,p.document.raw)
         assertEquals(95.0,doc.accountBalances(today.toString()).getValue("cash"),0.001)
         assertEquals(102.5,doc.accountBalances(today.toString()).getValue("payroll"),0.001)
+        assertEquals(mapOf("cash" to 95.0, "payroll" to 102.5),
+            CanonicalRunningBalanceIndex(doc,state.items).after(row))
     }
 
     @Test fun pureSameAccountPassThroughStaysNeutralAndDoesNotInventCategory() {
@@ -91,6 +93,7 @@ class SharedPurchaseActivityProjectionTest {
         assertEquals(0.0,state.visibleExpense,0.001)
         assertTrue(state.copy(filter = ActivityFilter.EXPENSE).visibleItems.isEmpty())
         assertEquals(0.0,accountActivityItems("cash",state.items).single().amount,0.001)
+        assertEquals(mapOf("cash" to 100.0),CanonicalRunningBalanceIndex(doc,state.items).after(row))
     }
 
     @Test fun linkedDatedRepaymentIsIndependentNotAnIncomeOrDuplicatePurchase() {
@@ -184,6 +187,8 @@ class SharedPurchaseActivityProjectionTest {
         assertEquals(2.5, accountActivityItems("payroll", state.items).single().amount, 0.001)
         assertEquals(95.0, doc.accountBalances(today.toString()).getValue("cash"), 0.001)
         assertEquals(102.5, doc.accountBalances(today.toString()).getValue("payroll"), 0.001)
+        assertEquals(mapOf("cash" to 95.0, "payroll" to 102.5),
+            CanonicalRunningBalanceIndex(doc,state.items).after(row))
         assertEquals("root", state.readItem("own")?.id)
         assertFalse(state.canMutateCurrentActivity("root", false))
         assertFalse(state.canMutateCurrentActivity("own", false))

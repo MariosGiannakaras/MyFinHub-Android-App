@@ -261,6 +261,7 @@ fun ActivityLedgerScreen(
     categoryCatalogPack: String? = null,
     categoryCatalogGlyphOverrides: Map<String, String> = emptyMap(),
     listState: LazyListState = rememberActivityLedgerViewportState(state),
+    runningBalances: ((ActivityItem) -> Map<String, Double>)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -608,6 +609,10 @@ fun ActivityLedgerScreen(
                                 canOpen = canOpen,
                                 identityWarning = activityLedgerIdentityWarning(item.id, state.ambiguousIds),
                                 rowTag = "activity_ledger_source_${sectionIndex}_$itemIndex",
+                                runningBalance = runningBalances?.invoke(item)?.let { balances ->
+                                    val account = state.accountFilterId ?: balances.keys.firstOrNull()
+                                    account?.let { id -> balances[id]?.let { id to it } }
+                                },
                                 categoryIconColors = categoryIconColors,
                                 subcategoryIconColors = subcategoryIconColors,
                                 categoryGlyphOverrides = categoryGlyphOverrides,
@@ -969,6 +974,7 @@ private fun ActivityFlatLedgerRow(
     canOpen: Boolean,
     identityWarning: String?,
     rowTag: String,
+    runningBalance: Pair<String, Double>? = null,
     categoryIconColors: Map<String, String>,
     subcategoryIconColors: Map<String, String>,
     categoryGlyphOverrides: Map<String, String>,
@@ -1044,6 +1050,16 @@ private fun ActivityFlatLedgerRow(
         metaMaxLines = if (realWebRow && item.pendingSync && identityWarning == null) 2 else 1,
         modifier = Modifier.testTag(rowTag),
     )
+    if (!item.pendingSync) runningBalance?.let { (id, amount) ->
+        val account = activityRunningBalanceAccountLabel(id, accountOptions)
+        Text(
+            "Υπόλ. μετά · $account: " + amountVisibilityText(formatActivityPartEuro(amount), amountsVisible),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(bottom = MyFinHubSpacing.xs)
+                .testTag(rowTag + "_running_balance"),
+        )
+    }
     // Web TransactionSplitDetails is an independent, read-only control inside
     // the transaction row. Opening the disclosure must not navigate to details.
     if (item.ledgerKind == "split" && item.splitParts.size >= 2) {
@@ -1224,6 +1240,7 @@ fun ActivityReadDetailScreen(
     showSyntheticAmountsInPreview: Boolean = false,
     onManageRecurringCycle: ((ActivityAction.ManageRecurringCycle) -> Unit)? = null,
     recurringCycleActionsBlocked: Boolean = true,
+    runningBalances: Map<String, Double>? = null,
 ) {
     val storedAmountsVisible = rememberAmountVisibilityPreference()
     val amountsVisible = storedAmountsVisible || (LocalInspectionMode.current && showSyntheticAmountsInPreview)
@@ -1317,9 +1334,29 @@ fun ActivityReadDetailScreen(
                         if (item.isInternalTransfer()) activityTransferRouteLabel(item, accountOptions) else item.accountLabel,
                     )
                 }
-                // Web's as-of balance is a read-only daily statement and must
-                // obey the same account privacy preference as transaction amounts.
-                historicalBalance?.takeIf { !item.pendingSync }?.let { balance ->
+                // Calculated after-row balances use canonical full-day reconciliation,
+                // never a fabricated intraday bank statement. Legacy isolated previews
+                // retain the separately labelled daily-close fallback.
+                if (runningBalances != null && !item.pendingSync) {
+                    if (runningBalances.isNotEmpty()) {
+                        item(key = "running-balance-explanation") {
+                            Text("Υπολογισμένο υπόλοιπο μετά τη συναλλαγή · όχι επιβεβαιωμένη ενδοημερήσια σειρά.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        runningBalances.entries.forEachIndexed { index, (id, amount) ->
+                            item(key = "running-account-$index") {
+                                ActivityReadField(activityRunningBalanceAccountLabel(id, accountOptions),
+                                    amountVisibilityText(formatActivityPartEuro(amount), amountsVisible))
+                            }
+                        }
+                    } else if (item.legAccountIds.isNotEmpty() || item.isLegacyTransaction) {
+                        item(key = "running-balance-unknown") {
+                            ActivityReadField("Υπολογισμένο υπόλοιπο μετά τη συναλλαγή", "Μη διαθέσιμο")
+                        }
+                    }
+                }
+                historicalBalance?.takeIf { runningBalances == null && !item.pendingSync }?.let { balance ->
                     item(key = "historical-account-balance") {
                         ActivityReadField(
                             "Υπόλοιπο λογαριασμού την ημέρα",
@@ -2825,3 +2862,7 @@ private fun ActivityKind.s3Icon() = when (this) {
     ActivityKind.TRANSFER -> MyFinHubIcons.Transfer
     ActivityKind.CARD_PAYMENT -> MyFinHubIcons.Card
 }
+
+private fun activityRunningBalanceAccountLabel(id: String, options: List<ActivityAccountOption>): String =
+    if (id == "credit-card") "Πιστωτικό υπόλοιπο"
+    else options.singleOrNull { it.id == id }?.label ?: "Λογαριασμός"
