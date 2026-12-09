@@ -1,6 +1,12 @@
 package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.feature.activity.ActivityAction
+import app.myfinhub.android.feature.activity.initialRecurringCycleFields
+import app.myfinhub.android.feature.activity.hasRecurringCycleCorrectionDuplicate
+import app.myfinhub.android.core.data.captureRecurringCycleActivityReview
+import app.myfinhub.android.core.data.RecurringCyclePaymentDraft
+import app.myfinhub.android.core.data.ReviewedRecurringCyclePayment
 import app.myfinhub.android.core.data.RECURRING_CYCLE_DEPLOYMENT_PENDING
 import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.obj
@@ -94,5 +100,38 @@ class RecurringCycleQuickEntryBridgeTest {
         val removed = document.copy(raw=document.raw.updated("seed",document.seed.updated("recurring",JsonArray(emptyList()))))
         assertEquals("rent",projectQuickEntryState(removed,today,confirmed).recurringId)
         assertNotNull(projectQuickEntryState(removed,today,confirmed).recurringCycleProblem)
+    }
+
+    @Test fun reviewedActivityCorrectionAndRemovalNeverUseOrdinaryWritePath() {
+        val added = ReviewedRecurringCyclePayment.prepare(document,
+            RecurringCyclePaymentDraft("rent","2026-12-09","2026-11-30",false,"cash",2.0),
+            "new",now).applyCandidate(document)
+        val state = projectCanonicalProduct(added,today).activityState
+        val row = state.uniqueItem("new")!!
+        assertTrue(row.recurringCycleProtected)
+        assertFalse(state.canMutateCurrentActivity("new",false))
+        assertEquals("2026-11-30",row.recurringCycleDueDate)
+        assertEquals(false,row.recurringCycleSettled)
+        val review = requireNotNull(row.recurringCycleReview)
+        val fields = review.initialRecurringCycleFields()
+        assertEquals("2.00",fields.amount)
+        assertFalse(review.hasRecurringCycleCorrectionDuplicate(fields))
+        assertTrue(review.hasRecurringCycleCorrectionDuplicate(fields.copy(postingDate="2026-12-02",amount="4.00")))
+        val time = "2026-12-09T11:00:00Z"
+        val action = ActivityAction.ManageRecurringCycle("new",review,fields.copy(settled=true,amount="3.00"))
+        val corrected = prepareRecurringCycleActivityCandidate(added,action,time).applyCandidate(added)
+        val next = projectCanonicalProduct(corrected,today).activityState.uniqueItem("new")!!
+        assertEquals(true,next.recurringCycleSettled)
+        assertThrows(IllegalArgumentException::class.java) {
+            createRecurringCycleActivityMutation(added,action,time)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            prepareRecurringCycleActivityCandidate(corrected,action,"2026-12-09T12:00:00Z")
+        }
+        val remove = ActivityAction.ManageRecurringCycle("new",next.recurringCycleReview!!,null)
+        val removed = prepareRecurringCycleActivityCandidate(corrected,remove,"2026-12-09T12:00:00Z")
+            .applyCandidate(corrected)
+        assertEquals(document.state.array("events"),removed.state.array("events"))
+        assertNull(removed.captureRecurringCycleActivityReview("new"))
     }
 }

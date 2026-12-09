@@ -562,7 +562,7 @@ internal fun MyFinHubAppContent(
                     ActivityReadDetailScreen(
                         item = item,
                         accountOptions = activityState.accountOptions,
-                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.recurringCycleProtected == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         historicalBalance = item?.let { activityHistoricalBalance?.invoke(it) },
                         counterpartyRows = planState.counterpartyDirectory,
@@ -603,6 +603,12 @@ internal fun MyFinHubAppContent(
                         },
                         sharedPurchaseActionsBlocked = activityMutationBlocked || item?.pendingSync != false,
                         sharedPurchaseCategories = activityState.expenseCategories,
+                        onManageRecurringCycle = if (app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED &&
+                            item?.recurringCycleReview != null && item.id == route.eventId &&
+                            activityState.isUniqueMutationTarget(route.eventId)) {
+                            { action -> onActivityAction(action) }
+                        } else null,
+                        recurringCycleActionsBlocked = activityMutationBlocked || item?.pendingSync != false,
                         onDeleteLinkedFee = { group ->
                             if (activityState.canMutateCurrentActivity(route.eventId, activityMutationBlocked))
                                 onActivityAction(ActivityAction.Delete(route.eventId, group))
@@ -619,7 +625,7 @@ internal fun MyFinHubAppContent(
                         expenseCategoryOptions = activityState.expenseCategories,
                         categoryGlyphOverrides = planState.categoryGlyphOverrides,
                         mutationInFlight = activityMutationInFlight,
-                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.recurringCycleProtected == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         onBack = { activeBackStack.removeLastOrNull() },
                         onSave = { date, note, category, subcategory, legacy ->

@@ -106,6 +106,9 @@ import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.data.sharedPurchaseProtectedEventIds
 import app.myfinhub.android.core.data.correctableExpenseSnapshots
 import app.myfinhub.android.core.data.correctableEventSnapshots
+import app.myfinhub.android.core.data.captureRecurringCycleActivityReview
+import app.myfinhub.android.core.data.expandedRecurringProtectedIds
+import app.myfinhub.android.core.data.strictRecurringDate
 import app.myfinhub.android.core.data.completedScheduleSnapshots
 import app.myfinhub.android.core.data.matchesFinancialProvider
 import app.myfinhub.android.core.data.linkedFeeGroup
@@ -273,6 +276,12 @@ val legacySemantics = legacy.map { document.effectiveLegacySemantics(it) }
 val sharedPurchaseProtectedIds = document.sharedPurchaseProtectedEventIds()
 val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
 val eventCorrectionSnapshots = document.correctableEventSnapshots()
+val recurringProtectedIds = document.expandedRecurringProtectedIds()
+val cycleRows = document.state.array("events").filterIsInstance<JsonObject>()
+    .groupBy { it.string("id") }
+val cycleProtectedIds = cycleRows.filterValues { rows -> rows.any {
+    "recurringCycle" in it || it.string("recurringId") in recurringProtectedIds
+} }.keys
 val completedScheduleSnapshots = document.completedScheduleSnapshots()
 val linkedPlanIds = (document.state.array("events").filterIsInstance<JsonObject>()
     .filter { "recurringId" in it }.mapNotNull { it.string("id") } +
@@ -309,7 +318,16 @@ val physicalActivityItems = buildActivityItems(
         creditOwner != null -> activityCardLabels[creditOwner.id]
         else -> "Ιστορική πιστωτική"
     }
+    val cycle = if (!item.isLegacyTransaction && activitySourceIdCounts[item.id] == 1)
+        cycleRows[item.id]?.singleOrNull()?.get("recurringCycle") as? JsonObject else null
+    val cycleProtected = !item.isLegacyTransaction && item.id in cycleProtectedIds
     item.copy(
+        recurringCycleProtected = cycleProtected,
+        recurringCycleReview = if (cycleProtected && activitySourceIdCounts[item.id] == 1 && cycle != null)
+            document.captureRecurringCycleActivityReview(item.id) else null,
+        recurringCycleDueDate = cycle?.string("dueDate")?.let(::strictRecurringDate)?.toString(),
+        recurringCycleSettled = (cycle?.get("settled") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeUnless { it.isString }?.content?.let { when (it) { "true" -> true; "false" -> false; else -> null } },
         categoryContributions = contributionsBySource[sourceKind to item.canonicalSourceOrdinal].orEmpty()
             .groupBy { it.category }.mapValues { (_, rows) -> rows.sumOf { it.amount } },
         financeIncomeContribution = signed?.first,

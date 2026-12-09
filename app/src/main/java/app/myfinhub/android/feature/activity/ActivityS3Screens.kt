@@ -1222,6 +1222,8 @@ fun ActivityReadDetailScreen(
     sharedPurchaseCategories: List<ActivityCategoryOption> = emptyList(),
     onOpenCreditContext: (() -> Unit)? = null,
     showSyntheticAmountsInPreview: Boolean = false,
+    onManageRecurringCycle: ((ActivityAction.ManageRecurringCycle) -> Unit)? = null,
+    recurringCycleActionsBlocked: Boolean = true,
 ) {
     val storedAmountsVisible = rememberAmountVisibilityPreference()
     val amountsVisible = storedAmountsVisible || (LocalInspectionMode.current && showSyntheticAmountsInPreview)
@@ -1239,9 +1241,9 @@ fun ActivityReadDetailScreen(
     LaunchedEffect(item, deleteRequested) {
         if (deleteRequested && (item == null || item.pendingSync)) onDeleted()
     }
-    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.isCanonicalCreditHistory, item?.isUnsupportedCanonicalEvent, item?.linkedFeeGroup, deleteGroupCurrent) {
+    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.recurringCycleProtected, item?.isCanonicalCreditHistory, item?.isUnsupportedCanonicalEvent, item?.linkedFeeGroup, deleteGroupCurrent) {
         // An already-open confirmation must not revive after a sync conflict clears.
-        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || item.isCanonicalCreditHistory || item.isUnsupportedCanonicalEvent || (confirmDelete && !deleteGroupCurrent)) {
+        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || item.recurringCycleProtected || item.isCanonicalCreditHistory || item.isUnsupportedCanonicalEvent || (confirmDelete && !deleteGroupCurrent)) {
             confirmDelete = false
             counterpartyMenuOpen = false
         }
@@ -1353,7 +1355,7 @@ fun ActivityReadDetailScreen(
                                 selected?.displayName ?: if (item.counterpartyId.isNullOrBlank())
                                     "Δεν έχει επιλεγεί" else "Ιστορική ταυτότητα",
                             )
-                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly && !item.isCanonicalCreditHistory && !item.isUnsupportedCanonicalEvent) {
+                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly && !item.recurringCycleProtected && !item.isCanonicalCreditHistory && !item.isUnsupportedCanonicalEvent) {
                                 TextButton(
                                     onClick = { counterpartyMenuOpen = true },
                                     enabled = !mutationBlocked && !item.pendingSync,
@@ -1551,7 +1553,9 @@ fun ActivityReadDetailScreen(
                         modifier = Modifier.padding(top = MyFinHubSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
                     ) {
-                        if (item.isUnsupportedCanonicalEvent) {
+                        if (item.recurringCycleProtected && !item.sharedPurchaseReadOnly && !item.isUnsupportedCanonicalEvent) {
+                            RecurringCycleActivityControls(item,accountOptions,amountsVisible,recurringCycleActionsBlocked,onManageRecurringCycle)
+                        } else if (item.isUnsupportedCanonicalEvent) {
                             Text(if (item.canonicalKind == "loan_payment") LOAN_PAYMENT_READ_ONLY_MESSAGE else UNSUPPORTED_CANONICAL_EVENT_MESSAGE,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1624,7 +1628,7 @@ fun ActivityReadDetailScreen(
     }
 
     val deleteItem = item
-    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !deleteItem.isCanonicalCreditHistory && !deleteItem.isUnsupportedCanonicalEvent && !mutationBlocked) {
+    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !deleteItem.recurringCycleProtected && !deleteItem.isCanonicalCreditHistory && !deleteItem.isUnsupportedCanonicalEvent && !mutationBlocked) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Διαγραφή κίνησης;") },
@@ -2035,7 +2039,7 @@ fun ActivityEditScreen(
     val valid = parsedDate != null &&
         (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
-        !groupChanged && !item.linkedFeeInvalid && !item.sharedPurchaseReadOnly && !item.isUnsupportedCanonicalEvent && (expectedGroup == null || onSaveLinkedFee != null) &&
+        !groupChanged && !item.linkedFeeInvalid && !item.sharedPurchaseReadOnly && !item.recurringCycleProtected && !item.isUnsupportedCanonicalEvent && (expectedGroup == null || onSaveLinkedFee != null) &&
         !eventVersionChanged && eventValid && loanCountValid && loanNoteValid &&
         (!(loanDateReadOnly || planDateReadOnly || reconciliationDateReadOnly) || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
 

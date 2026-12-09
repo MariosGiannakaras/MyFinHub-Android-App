@@ -201,7 +201,7 @@ private fun JsonObject.existingCycleDraft(): RecurringCyclePaymentDraft {
 private fun JsonObject.strictZero(key: String) =
     (get(key) as? JsonPrimitive)?.isString == false && number(key) == 0.0
 
-private fun CanonicalFinanceDocument.requireCycleTarget(expected: JsonObject): RecurringCyclePaymentDraft {
+internal fun CanonicalFinanceDocument.requireCycleTarget(expected: JsonObject): RecurringCyclePaymentDraft {
     val draft = expected.existingCycleDraft()
     val id = expected.cycleText("id")
     require(!hasRecurringPaymentLegacyId(id) && !hasCyclePaymentReverseReference(id) &&
@@ -211,6 +211,14 @@ private fun CanonicalFinanceDocument.requireCycleTarget(expected: JsonObject): R
     require(allCanonicalRecurringItems().count { it.id == draft.recurringId } == 1)
     return draft
 }
+
+/** Capture only an actionable explicit expense; malformed or ambiguous rows
+ * remain read-only. Complete reviewed history is retained for stale UI checks. */
+internal fun CanonicalFinanceDocument.captureRecurringCycleActivityReview(id: String): JsonObject? = runCatching {
+    val event = state.array("events").filterIsInstance<JsonObject>().single { it.string("id") == id }
+    val draft = requireCycleTarget(event)
+    cyclePaymentReview(draft.recurringId).updated("selectedEvent",event)
+}.getOrNull()
 
 private fun CanonicalFinanceDocument.correctCycleEvent(
     expected: JsonObject, draft: RecurringCyclePaymentDraft, nowIso: String,

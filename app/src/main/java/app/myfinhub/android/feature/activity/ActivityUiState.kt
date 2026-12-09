@@ -109,6 +109,10 @@ data class ActivityItem(
     /** Only a uniquely verified active credit identity may open the card context. */
     val creditContextCardId: String? = null,
     val creditContextLabel: String? = null,
+    val recurringCycleProtected: Boolean = false,
+    val recurringCycleReview: JsonObject? = null,
+    val recurringCycleDueDate: String? = null,
+    val recurringCycleSettled: Boolean? = null,
 ) {
     val isCanonicalCreditHistory: Boolean get() = !isLegacyTransaction &&
         canonicalSourceOrdinal >= 0 && canonicalKind in setOf("card_purchase", "card_payment")
@@ -419,7 +423,7 @@ data class ActivityUiState(
      * Compose buttons can outlive a changing pending-sync/duplicate/deleted row.
      */
     fun canMutateCurrentActivity(id: String, mutationBlocked: Boolean): Boolean =
-        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly && !it.isCanonicalCreditHistory && !it.isUnsupportedCanonicalEvent } == true
+        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly && !it.recurringCycleProtected && !it.isCanonicalCreditHistory && !it.isUnsupportedCanonicalEvent } == true
 
     /**
      * Historical pre-#701 Web ledger comparator for existing regression vectors.
@@ -770,6 +774,8 @@ sealed interface ActivityAction {
     data class Delete(val id: String, val expectedLinkedFee: CanonicalLinkedFeeGroup? = null) : ActivityAction
     data class ManageSharedPurchase(val targetId: String, val expectedReview: JsonObject,
         val operation: SharedPurchaseActivityOperation) : ActivityAction
+    data class ManageRecurringCycle(val targetId: String, val expectedReview: JsonObject,
+        val correction: RecurringCycleActivityFields?) : ActivityAction
 }
 
 fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiState = when (action) {
@@ -851,9 +857,9 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
     is ActivityAction.Select -> state.copy(
         selectedId = action.id?.takeIf(state::isUniqueMutationTarget),
     )
-    is ActivityAction.ManageSharedPurchase -> state // durable ViewModel only
+    is ActivityAction.ManageSharedPurchase, is ActivityAction.ManageRecurringCycle -> state // durable ViewModel only
     is ActivityAction.SaveEdit -> if (!state.isUniqueMutationTarget(action.id) ||
-        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.recurringCycleProtected || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
         items = state.items.map { item ->
             if (item.id == action.id) {
                 item.copy(
@@ -874,7 +880,7 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
         },
     )
     is ActivityAction.Delete -> if (!state.isUniqueMutationTarget(action.id) ||
-        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.recurringCycleProtected || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
         selectedId = state.selectedId.takeUnless { it == action.id },
         items = state.items.filterNot { it.id == action.id },
     )

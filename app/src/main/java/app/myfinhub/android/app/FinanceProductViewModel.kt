@@ -578,6 +578,14 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             ))
             return false
         }
+        if (activity.uniqueItem(id)?.recurringCycleProtected == true) {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η πληρωμή χρειάζεται τον ειδικό επεξεργαστή κύκλου παγίου.",
+                details = "Η γενική επεξεργασία δεν επιτρέπεται.",
+                diagnosticCode = "MFH-APP-RECURRING-CYCLE-READ-ONLY",
+            ))
+            return false
+        }
         if (activity.uniqueItem(id)?.sharedPurchaseReadOnly == true) {
             mutableNotices.tryEmit(UserNotice(
                 message = "Η ομαδοποιημένη πληρωμή είναι μόνο για προβολή σε αυτή την έκδοση.",
@@ -626,6 +634,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             }
             is ActivityAction.Delete -> deleteTransaction(action.id, action.expectedLinkedFee)
             is ActivityAction.ManageSharedPurchase -> manageSharedPurchase(action)
+            is ActivityAction.ManageRecurringCycle -> manageRecurringCycle(action)
             is ActivityAction.NavigateOverviewMonth -> {
                 if (action.delta !in setOf(-1, 1)) return
                 updateReady { ready ->
@@ -678,6 +687,40 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 message = "Η αλλαγή της ομάδας δεν μπορεί να εφαρμοστεί με ασφάλεια.",
                 details = "Έλεγξε τα ποσά, τις συνδέσεις και τις ημερομηνίες.",
                 diagnosticCode = "MFH-APP-SHARED-PURCHASE-INVALID",
+            ))
+            return
+        }
+        applyMutation(mutation)
+    }
+
+    private fun manageRecurringCycle(action: ActivityAction.ManageRecurringCycle) {
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (!app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED) {
+            mutableNotices.tryEmit(UserNotice(
+                message = app.myfinhub.android.core.data.RECURRING_CYCLE_DEPLOYMENT_PENDING,
+                details = "Η κοινή παραγωγική σύμβαση δεν έχει επιβεβαιωθεί.",
+                diagnosticCode = "MFH-APP-RECURRING-CYCLE-DEPLOYMENT",
+            ))
+            return
+        }
+        val item = ready.projection.activityState.uniqueItem(action.targetId)
+        if (item == null || item.pendingSync || item.recurringCycleReview == null ||
+            !app.myfinhub.android.core.data.sameExpenseSnapshot(item.recurringCycleReview,action.expectedReview)) {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η πληρωμή άλλαξε. Άνοιξε ξανά την κίνηση για έλεγχο.",
+                details = "Η επιβεβαίωση δεν αντιστοιχεί στην τρέχουσα πληρωμή.",
+                diagnosticCode = "MFH-APP-RECURRING-CYCLE-STALE",
+            ))
+            return
+        }
+        val mutation = runCatching {
+            createRecurringCycleActivityMutation(ready.projection.document,action,Instant.now().toString())
+        }.getOrElse {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η αλλαγή της πληρωμής δεν μπορεί να εφαρμοστεί με ασφάλεια.",
+                details = "Έλεγξε τον κύκλο, τον λογαριασμό, την ημερομηνία και το ποσό.",
+                diagnosticCode = "MFH-APP-RECURRING-CYCLE-INVALID",
             ))
             return
         }
