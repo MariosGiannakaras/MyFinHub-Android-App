@@ -82,7 +82,8 @@ private fun pendingDeletionTombstones(
 
     for (intent in pending) {
         val isAtomic = intent.kind == PendingMutationKind.SHARED_PURCHASE ||
-            intent.kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT
+            intent.kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT ||
+            intent.kind == PendingMutationKind.RECURRING_CYCLE_PAYMENT
         if (intent.kind == PendingMutationKind.DELETE_ACTIVITY || isAtomic) {
             // Collapsed own members are not separate rows. A removed root or
             // linked repayment is shown once while its durable intent awaits acknowledgement.
@@ -124,7 +125,11 @@ private fun PendingCanonicalMutationIntent.activityPendingLabel(): String? {
         PendingMutationKind.APPEND_EVENT -> "προσθήκη" to "προσθήκης"
         PendingMutationKind.SHARED_PURCHASE -> "αλλαγή ομάδας" to "αλλαγής ομάδας"
         PendingMutationKind.LOAN_LIABILITY_PAYMENT -> "πληρωμή δανείου" to "πληρωμής δανείου"
-        PendingMutationKind.RECURRING_CYCLE_PAYMENT -> "πληρωμή κύκλου παγίου" to "πληρωμής κύκλου παγίου"
+        PendingMutationKind.RECURRING_CYCLE_PAYMENT -> when (payload.string("operation")) {
+            "remove" -> "διαγραφή πληρωμής παγίου" to "διαγραφής πληρωμής παγίου"
+            "correct" -> "διόρθωση πληρωμής παγίου" to "διόρθωσης πληρωμής παγίου"
+            else -> "πληρωμή κύκλου παγίου" to "πληρωμής κύκλου παγίου"
+        }
         PendingMutationKind.EDIT_ACTIVITY -> "επεξεργασία" to "επεξεργασίας"
         PendingMutationKind.DELETE_ACTIVITY -> "διαγραφή" to "διαγραφής"
         else -> return null

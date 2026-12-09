@@ -54,9 +54,10 @@ private fun CanonicalAttributedRecurringPayment.matchesReviewedCycle(
  * Partial payments of distinct amounts remain independent actual expenses. */
 internal fun CanonicalFinanceDocument.recurringCycleDuplicateWarning(
     item: CanonicalRecurringItem, due: LocalDate, posting: LocalDate, cents: Long,
+    editingId: String? = null,
 ): Boolean = canonicalAttributedRecurringPayments(item.id).any {
-    (it.settlesCycle && it.matchesReviewedCycle(item, due)) ||
-        (it.date == posting && it.amount?.let(::exactCanonicalMoneyCentsOrNull) == cents)
+    it.id != editingId && ((it.settlesCycle && it.matchesReviewedCycle(item, due)) ||
+        (it.date == posting && it.amount?.let(::exactCanonicalMoneyCentsOrNull) == cents))
 }
 
 private fun CanonicalFinanceDocument.hasRecurringPaymentLegacyId(id: String): Boolean =
@@ -166,7 +167,92 @@ internal fun CanonicalFinanceDocument.cyclePaymentReview(recurringId: String): J
     ))
 }
 
-/** One durable exact reviewed append. A serialized recipe is never a generic
+/** Only a structurally proven, explicitly linked ordinary cash expense can be
+ * corrected here. Unknown top-level metadata is preserved, not reinterpreted. */
+private fun JsonObject.existingCycleDraft(): RecurringCyclePaymentDraft {
+    require(cycleText("kind") == "expense")
+    require(listOf("funding","parts","sharedPurchaseGroupId","repaymentForEventId",
+        "loanId","feeForEventId","statementId","cardId","fromAccountId","toAccountId").none { it in this })
+    val id = cycleText("id")
+    require(id.isNotBlank() && id == id.trim())
+    val account = cycleText("accountId")
+    require(account.isNotBlank() && account == account.trim() && account != CREDIT_ACCOUNT_ID)
+    val cents = requireNotNull(strictAllocationCents()).also { require(it > 0) }
+    val legs = this["legs"] as JsonArray
+    val leg = legs.single() as JsonObject
+    require(leg.keys == setOf("accountId","amount") &&
+        leg.cycleText("accountId") == account && leg.strictAllocationCents() == -cents)
+    require(listOf("savingAmount","receivableDelta","creditDelta").all {
+        it !in this || strictZero(it)
+    })
+    val cycle = this["recurringCycle"] as JsonObject
+    require(cycle.keys == setOf("dueDate","settled"))
+    val due = cycle.cycleText("dueDate")
+    val posting = cycleText("date")
+    require(strictRecurringDate(due) != null && strictRecurringDate(posting) != null)
+    val recurringId = cycleText("recurringId")
+    require(recurringId.isNotBlank() && recurringId == recurringId.trim())
+    Instant.parse(cycleText("createdAt"))
+    Instant.parse(string("updatedAt") ?: cycleText("createdAt"))
+    return RecurringCyclePaymentDraft(recurringId,posting,due,cycle.cycleBoolean("settled"),
+        account,centsToMoney(cents),string("note").orEmpty())
+}
+
+private fun JsonObject.strictZero(key: String) =
+    (get(key) as? JsonPrimitive)?.isString == false && number(key) == 0.0
+
+private fun CanonicalFinanceDocument.requireCycleTarget(expected: JsonObject): RecurringCyclePaymentDraft {
+    val draft = expected.existingCycleDraft()
+    val id = expected.cycleText("id")
+    require(!hasRecurringPaymentLegacyId(id) && !hasCyclePaymentReverseReference(id) &&
+        id !in sharedPurchaseProtectedEventIds())
+    val actual = state.array("events").filterIsInstance<JsonObject>().singleOrNull { it.string("id") == id }
+    require(actual != null && sameExpenseSnapshot(actual,expected)) { "Η πληρωμή άλλαξε. Έλεγξε ξανά." }
+    require(allCanonicalRecurringItems().count { it.id == draft.recurringId } == 1)
+    return draft
+}
+
+private fun CanonicalFinanceDocument.correctCycleEvent(
+    expected: JsonObject, draft: RecurringCyclePaymentDraft, nowIso: String,
+): JsonObject {
+    val old = requireCycleTarget(expected)
+    require(draft.recurringId == old.recurringId)
+    require(Instant.parse(nowIso) > Instant.parse(expected.string("updatedAt") ?: expected.cycleText("createdAt")))
+    val posting = requireNotNull(strictRecurringDate(draft.postingDate))
+    val due = requireNotNull(strictRecurringDate(draft.dueDate))
+    val cents = requireNotNull(exactCanonicalMoneyCentsOrNull(draft.amount)).also { require(it > 0) }
+    val item = allCanonicalRecurringItems().single { it.id == draft.recurringId }
+    // A confirmed historical target remains valid after schedule/lifecycle changes.
+    if (due.toString() != old.dueDate) requireKnownRecurringCycle(item,due)
+    require(draft.duplicateConfirmed || !recurringCycleDuplicateWarning(item,due,posting,cents,expected.cycleText("id"))) {
+        "Υπάρχει πιθανή διπλή πληρωμή. Χρειάζεται ρητή επιβεβαίωση."
+    }
+    require(draft.accountId == old.accountId || (draft.accountId != CREDIT_ACCOUNT_ID &&
+        canonicalAccounts().singleOrNull { it.id == draft.accountId }?.kind?.let { it != "credit" } == true))
+    return correctedCycleRow(expected,draft,nowIso)
+}
+
+/** Rebuild owned fields identically when validating a restored queue recipe.
+ * An already-present receipt cannot authorize modified unowned metadata. */
+private fun correctedCycleRow(
+    expected: JsonObject, draft: RecurringCyclePaymentDraft, nowIso: String,
+): JsonObject {
+    val cents = requireNotNull(exactCanonicalMoneyCentsOrNull(draft.amount)).also { require(it > 0) }
+    val corrected = expected.updated("date",JsonPrimitive(draft.postingDate))
+        .updated("amount",JsonPrimitive(centsToMoney(cents)))
+        .updated("accountId",JsonPrimitive(draft.accountId))
+        .updated("note",JsonPrimitive(draft.note.trim()))
+        .updated("legs",JsonArray(listOf(JsonObject(mapOf(
+            "accountId" to JsonPrimitive(draft.accountId),"amount" to JsonPrimitive(-centsToMoney(cents)),
+        )))))
+        .updated("recurringCycle",JsonObject(mapOf(
+            "dueDate" to JsonPrimitive(draft.dueDate),"settled" to JsonPrimitive(draft.settled),
+        ))).updated("updatedAt",JsonPrimitive(nowIso))
+    corrected.existingCycleDraft()
+    return corrected
+}
+
+/** One durable exact reviewed append, correction or removal. A serialized recipe is never a generic
  * raw save. Candidate methods are available for isolated tests while the
  * production apply and receipt remain closed. */
 internal class ReviewedRecurringCyclePayment private constructor(
@@ -177,10 +263,20 @@ internal class ReviewedRecurringCyclePayment private constructor(
     private val nowIso = payload.cycleText("nowIso")
     private val before = payload["before"] as JsonObject
     val event = payload["event"] as JsonObject
-    override val description = "Πληρωμή κύκλου παγίου"
+    private val operation = payload.string("operation") ?: "append"
+    private val expected = payload["expected"] as? JsonObject
+    val isRemoval get() = operation == "remove"
+    override val description = when (operation) {
+        "remove" -> "Διαγραφή πληρωμής παγίου"
+        "correct" -> "Διόρθωση πληρωμής παγίου"
+        else -> "Πληρωμή κύκλου παγίου"
+    }
 
     init {
-        require(payload.keys == setOf("draft","eventId","nowIso","before","event"))
+        require(operation in setOf("append","correct","remove"))
+        require(payload.keys == setOf("draft","eventId","nowIso","before","event") +
+            (if (operation == "append") emptySet() else setOf("operation","expected")))
+        require((operation == "append") == (expected == null))
         require(before.keys == setOf("source","seeded","linked","payments"))
         require((before["source"] as JsonObject).cycleText("id") == draft.recurringId)
         before.cycleBoolean("seeded")
@@ -190,8 +286,18 @@ internal class ReviewedRecurringCyclePayment private constructor(
         require(strictRecurringDate(draft.postingDate) != null && strictRecurringDate(draft.dueDate) != null)
         require(event.cycleText("id") == eventId && event.cycleText("kind") == "expense" &&
             event.cycleText("date") == draft.postingDate && event.cycleText("recurringId") == draft.recurringId &&
-            event.cycleText("accountId") == draft.accountId && event.cycleText("createdAt") == nowIso &&
-            event.cycleText("updatedAt") == nowIso)
+            event.cycleText("accountId") == draft.accountId)
+        if (expected == null) {
+            require(event.cycleText("createdAt") == nowIso && event.cycleText("updatedAt") == nowIso)
+        } else {
+            val old = expected.existingCycleDraft()
+            require(expected.cycleText("id") == eventId && old.recurringId == draft.recurringId)
+            require((before["linked"] as JsonArray).filterIsInstance<JsonObject>()
+                .singleOrNull { it.string("id") == eventId }?.let { sameExpenseSnapshot(it,expected) } == true)
+            require(Instant.parse(nowIso) > Instant.parse(expected.string("updatedAt") ?: expected.cycleText("createdAt")))
+            if (isRemoval) require(sameExpenseSnapshot(event,expected) && draft == old)
+            else require(sameExpenseSnapshot(correctedCycleRow(expected,draft,nowIso),event))
+        }
         val cents = requireNotNull(exactCanonicalMoneyCentsOrNull(draft.amount))
         require(event.strictAllocationCents() == cents && event.array("legs").size == 1)
         val leg = event.array("legs").single() as JsonObject
@@ -209,7 +315,15 @@ internal class ReviewedRecurringCyclePayment private constructor(
             eventId !in document.sharedPurchaseProtectedEventIds())
         val rows = document.state.array("events").filterIsInstance<JsonObject>()
             .filter { it.string("id") == eventId }
-        rows.singleOrNull()?.let { sameExpenseSnapshot(it, event) } == true
+        if (isRemoval) {
+            // Absence alone is not a receipt: require the reviewed remaining
+            // linked history and service source, with no identity collision.
+            val remaining = before.updated("linked",JsonArray((before["linked"] as JsonArray)
+                .filterNot { (it as JsonObject).string("id") == eventId }))
+                .updated("payments",JsonArray((before["payments"] as JsonArray)
+                    .filterNot { (it as JsonObject).string("id") == eventId }))
+            rows.isEmpty() && sameExpenseSnapshot(document.cyclePaymentReview(draft.recurringId),remaining)
+        } else rows.singleOrNull()?.let { sameExpenseSnapshot(it, event) } == true
     }.getOrDefault(false)
 
     fun satisfiedBy(document: CanonicalFinanceDocument): Boolean =
@@ -223,16 +337,25 @@ internal class ReviewedRecurringCyclePayment private constructor(
     fun applyCandidate(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
         if (candidateSatisfiedBy(document)) return document
         require(CanonicalDataIntegrity.validateDocument(document) == null)
-        require(document.state.array("events").none { (it as? JsonObject)?.string("id") == eventId })
         require(sameExpenseSnapshot(document.cyclePaymentReview(draft.recurringId), before)) {
             "Το πάγιο ή οι πληρωμές του άλλαξαν. Έλεγξε ξανά."
         }
-        // Validate existing historical links; this candidate can only append
-        // the single checked event, never edit definitions, groups or other rows.
         document.requireValidChangedLegacyAllocations(document)
-        require(sameExpenseSnapshot(document.buildCyclePaymentEvent(draft, eventId, nowIso), event))
+        val rows = document.state.array("events")
+        val next = if (expected == null) {
+            require(rows.none { (it as? JsonObject)?.string("id") == eventId })
+            require(sameExpenseSnapshot(document.buildCyclePaymentEvent(draft,eventId,nowIso),event))
+            rows + event
+        } else {
+            document.requireCycleTarget(expected)
+            if (isRemoval) rows.filterNot { (it as? JsonObject)?.string("id") == eventId }
+            else {
+                require(sameExpenseSnapshot(document.correctCycleEvent(expected,draft,nowIso),event))
+                rows.map { if ((it as? JsonObject)?.string("id") == eventId) event else it }
+            }
+        }
         return document.copy(raw = document.raw.updated("state",
-            document.state.updated("events", JsonArray(document.state.array("events") + event)))
+            document.state.updated("events", JsonArray(next)))
             .updated("updatedAt", JsonPrimitive(nowIso))).also {
             require(candidateSatisfiedBy(it))
         }
@@ -240,6 +363,27 @@ internal class ReviewedRecurringCyclePayment private constructor(
 
     companion object {
         internal fun fromPayload(payload: JsonObject) = ReviewedRecurringCyclePayment(payload)
+
+        internal fun correct(document: CanonicalFinanceDocument, expected: JsonObject,
+                             draft: RecurringCyclePaymentDraft, nowIso: String): ReviewedRecurringCyclePayment {
+            val event = document.correctCycleEvent(expected,draft,nowIso)
+            return existing(document,expected,draft,nowIso,"correct",event)
+        }
+
+        internal fun remove(document: CanonicalFinanceDocument, expected: JsonObject,
+                            nowIso: String): ReviewedRecurringCyclePayment {
+            val draft = document.requireCycleTarget(expected)
+            return existing(document,expected,draft,nowIso,"remove",expected)
+        }
+
+        private fun existing(document: CanonicalFinanceDocument, expected: JsonObject,
+                             draft: RecurringCyclePaymentDraft, nowIso: String,
+                             operation: String, event: JsonObject): ReviewedRecurringCyclePayment =
+            ReviewedRecurringCyclePayment(JsonObject(mapOf(
+                "draft" to draft.toWire(), "eventId" to JsonPrimitive(expected.cycleText("id")),
+                "nowIso" to JsonPrimitive(nowIso),"before" to document.cyclePaymentReview(draft.recurringId),
+                "event" to event,"operation" to JsonPrimitive(operation),"expected" to expected,
+            ))).also { it.applyCandidate(document) }
         internal fun prepare(
             document: CanonicalFinanceDocument, draft: RecurringCyclePaymentDraft,
             eventId: String, nowIso: String,

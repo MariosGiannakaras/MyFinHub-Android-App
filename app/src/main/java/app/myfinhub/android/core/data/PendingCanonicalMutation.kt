@@ -119,6 +119,10 @@ data class PendingCanonicalMutationIntent(
                 val mutation = AtomicLoanLiabilityMutation.fromPayload(payload)
                 if (mutation.isRemoval) setOf(mutation.eventId) else emptySet()
             }.getOrDefault(emptySet())
+            if (kind == PendingMutationKind.RECURRING_CYCLE_PAYMENT) return runCatching {
+                val mutation = ReviewedRecurringCyclePayment.fromPayload(payload)
+                if (mutation.isRemoval) setOf(mutation.eventId) else emptySet()
+            }.getOrDefault(emptySet())
             if (kind != PendingMutationKind.DELETE_ACTIVITY) return emptySet()
             val id = affectedTransactionId ?: return emptySet()
             val group = (payload["expectedLinkedFee"] as? JsonObject)?.let {

@@ -115,4 +115,62 @@ class ReviewedRecurringCyclePaymentTest {
             JsonArray(listOf(doc.state.array("events").single().jsonObject.updated("note",JsonPrimitive("Changed")))))))
         rejected { decoded.applyCandidate(staleRaw) }
     }
+
+    @Test fun correctionPreservesIdentityAndMetadataAndRemovalReopensCycle() {
+        val added = prepare(fields=draft.copy(settled=true)).applyCandidate(doc)
+        val original = added.state.array("events").last().jsonObject
+        val withMetadata = original.updated("futureField",JsonObject(mapOf("keep" to JsonPrimitive(true))))
+        val source = added.copy(raw=added.raw.updated("state",added.state.updated("events",
+            JsonArray(added.state.array("events").dropLast(1)+withMetadata))))
+        val correctionTime = "2026-12-09T11:00:00Z"
+        val correction = ReviewedRecurringCyclePayment.correct(source,withMetadata,
+            draft.copy(amount=3.0,settled=false,note="Corrected"),correctionTime)
+        val corrected = correction.applyCandidate(source)
+        val row = corrected.state.array("events").last().jsonObject
+        assertEquals("new",row.string("id"))
+        assertEquals(original["createdAt"],row["createdAt"])
+        assertEquals(withMetadata["futureField"],row["futureField"])
+        assertEquals(correctionTime,row.string("updatedAt"))
+        assertEquals(3.0,corrected.recurringCycleRemaining(item(corrected),due,today)!!,0.001)
+        assertEquals(7.0,corrected.monthlyFlow("2026-12").expense,0.001)
+        assertEquals(source.state.array("events").first(),corrected.state.array("events").first())
+        val wire = Json.parseToJsonElement(correction.payload.toString()).jsonObject
+        assertEquals(corrected,ReviewedRecurringCyclePayment.fromPayload(wire).applyCandidate(source))
+        requireExactReviewedAtomicSave(source,corrected,correction)
+        rejected { source.withMutableState(corrected.state,correctionTime) }
+        val remove = ReviewedRecurringCyclePayment.remove(corrected,row,"2026-12-09T12:00:00Z")
+        val removed = remove.applyCandidate(corrected)
+        assertEquals(doc.state.array("events"),removed.state.array("events"))
+        assertEquals(6.0,removed.recurringCycleRemaining(item(removed),due,today)!!,0.001)
+        assertTrue(remove.candidateSatisfiedBy(removed))
+        assertEquals(removed,remove.applyCandidate(removed))
+        requireExactReviewedAtomicSave(corrected,removed,remove)
+        val intent = PendingCanonicalMutationIntent.fromMutation(remove,"remove-cycle")
+        assertEquals(setOf("new"),intent.deletedTransactionIds)
+        assertFalse(intent.isSatisfiedBy(removed))
+        rejected { corrected.withMutableState(removed.state,"2026-12-09T12:00:00Z") }
+        rejected { ReviewedRecurringCyclePayment.remove(corrected,withMetadata,"2026-12-09T12:00:00Z") }
+        rejected { correction.applyCandidate(removed) }
+    }
+
+    @Test fun correctionWarnsAboutOtherPaymentsButNotItselfAndRemovalNeedsExactHistory() {
+        val added = prepare().applyCandidate(doc)
+        val row = added.state.array("events").last().jsonObject
+        val corrected = ReviewedRecurringCyclePayment.correct(added,row,draft.copy(note="same cash amount"),
+            "2026-12-09T11:00:00Z").applyCandidate(added)
+        val updated = corrected.state.array("events").last().jsonObject
+        rejected { ReviewedRecurringCyclePayment.correct(corrected,updated,
+            draft.copy(postingDate="2026-12-02",amount=4.0),"2026-12-09T12:00:00Z") }
+        val remove = ReviewedRecurringCyclePayment.remove(corrected,updated,"2026-12-09T12:00:00Z")
+        val absentButChanged = doc.copy(raw=doc.raw.updated("state",doc.state.updated("events",
+            JsonArray(listOf(doc.state.array("events").single().jsonObject.updated("note",JsonPrimitive("Changed")))))))
+        assertFalse(remove.candidateSatisfiedBy(absentButChanged))
+        rejected { remove.applyCandidate(absentButChanged) }
+        val referenced = rawAppend(corrected,JsonObject(mapOf(
+            "id" to JsonPrimitive("fee"),"kind" to JsonPrimitive("expense"),
+            "date" to JsonPrimitive("2026-12-09"),"amount" to JsonPrimitive(1),
+            "feeForEventId" to JsonPrimitive("new"),
+        )))
+        rejected { ReviewedRecurringCyclePayment.remove(referenced,updated,"2026-12-09T12:00:00Z") }
+    }
 }

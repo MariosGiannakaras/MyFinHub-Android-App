@@ -20,7 +20,7 @@ internal fun requireExactReviewedAtomicSave(
 ) {
     require(CanonicalDataIntegrity.validateDocument(candidate) == null)
     require(candidate.seed == baseline.seed)
-    // Only the explicit cycle recipe may add its one protected event. Its
+    // Only the explicit cycle recipe may append, correct or remove its one protected event. Its
     // exact full-document rederivation below is the narrow exception.
     if (recipe !is ReviewedRecurringCyclePayment) candidate.requireUnchangedExpandedFinanceMetadata(baseline)
     val derived = when (recipe) {
