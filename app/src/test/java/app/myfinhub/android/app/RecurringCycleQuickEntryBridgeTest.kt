@@ -114,7 +114,7 @@ class RecurringCycleQuickEntryBridgeTest {
         assertEquals(false,row.recurringCycleSettled)
         val review = requireNotNull(row.recurringCycleReview)
         val fields = review.initialRecurringCycleFields()
-        assertEquals("2.00",fields.amount)
+        assertEquals("2,00",fields.amount)
         assertFalse(review.hasRecurringCycleCorrectionDuplicate(fields))
         assertTrue(review.hasRecurringCycleCorrectionDuplicate(fields.copy(postingDate="2026-12-02",amount="4.00")))
         val time = "2026-12-09T11:00:00Z"

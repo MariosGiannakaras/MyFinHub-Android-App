@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -34,7 +36,9 @@ import app.myfinhub.android.core.data.number
 import app.myfinhub.android.core.data.obj
 import app.myfinhub.android.core.data.strictRecurringDate
 import app.myfinhub.android.core.data.string
+import app.myfinhub.android.designsystem.MyFinHubDesignMetrics
 import app.myfinhub.android.designsystem.MyFinHubOutlinedField
+import app.myfinhub.android.feature.quickentry.DateEntryField
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import kotlinx.serialization.json.JsonObject
 import java.time.YearMonth
@@ -57,7 +61,7 @@ internal fun JsonObject.initialRecurringCycleFields(): RecurringCycleActivityFie
     return RecurringCycleActivityFields(
         requireNotNull(event.string("date")), requireNotNull(cycle.string("dueDate")),
         cycle["settled"].toString() == "true", requireNotNull(event.string("accountId")),
-        String.format(Locale.US,"%.2f",cents / 100.0), event.string("note").orEmpty(),
+        String.format(Locale.forLanguageTag("el-GR"),"%.2f",cents / 100.0), event.string("note").orEmpty(),
     )
 }
 
@@ -126,31 +130,70 @@ internal fun RecurringCycleActivityControls(
                 .map { it.id to it.label } + (original.account to (accounts.singleOrNull { it.id==original.account }?.label ?: original.account)))
                 .distinctBy { it.first }
             val duplicate = review.hasRecurringCycleCorrectionDuplicate(fields)
+            val amountValid = (fields.amount.toCurrencyCentsOrNull() ?: 0L) > 0L
             val valid = strictRecurringDate(fields.postingDate)!=null && strictRecurringDate(fields.dueDate)!=null &&
-                (fields.amount.toCurrencyCentsOrNull() ?: 0L)>0L && choices.count { it.first==fields.account }==1 &&
+                amountValid && choices.count { it.first==fields.account }==1 &&
                 (!duplicate || fields.duplicateConfirmed)
             AlertDialog(onDismissRequest={dialog=null}, title={Text("Διόρθωση πληρωμής παγίου")},
                 text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    MyFinHubOutlinedField(value=fields.postingDate,onValueChange={change(fields.copy(postingDate=it))},
-                        label="Ημερομηνία πληρωμής (YYYY-MM-DD)",singleLine=true)
-                    MyFinHubOutlinedField(value=fields.dueDate,onValueChange={change(fields.copy(dueDate=it))},
-                        label="Ημερομηνία κύκλου (YYYY-MM-DD)",singleLine=true)
-                    MyFinHubOutlinedField(value=fields.amount,onValueChange={change(fields.copy(amount=it))},
-                        label="Ποσό πληρωμής",suffix={Text("€")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),
-                        visualTransformation=if(amountsVisible) VisualTransformation.None else PasswordVisualTransformation())
+                    Text(
+                        "Η πραγματική πληρωμή μπορεί να γίνει σε διαφορετική ημερομηνία από την υποχρέωση.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    DateEntryField(
+                        value = fields.postingDate,
+                        onValueChange = { change(fields.copy(postingDate = it)) },
+                        label = "Ημερομηνία πληρωμής",
+                        errorMessage = if (strictRecurringDate(fields.postingDate) == null) "Επίλεξε έγκυρη ημερομηνία." else null,
+                        modifier = Modifier.testTag("cycle_posting_date"),
+                    )
+                    DateEntryField(
+                        value = fields.dueDate,
+                        onValueChange = { change(fields.copy(dueDate = it)) },
+                        label = "Ημερομηνία κύκλου",
+                        errorMessage = if (strictRecurringDate(fields.dueDate) == null) "Επίλεξε έγκυρη ημερομηνία." else null,
+                        modifier = Modifier.testTag("cycle_due_date"),
+                    )
+                    MyFinHubOutlinedField(
+                        value = fields.amount,
+                        onValueChange = { change(fields.copy(amount = it)) },
+                        label = "Ποσό πληρωμής",
+                        suffix = { Text("€") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        visualTransformation = if (amountsVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        errorMessage = if (!amountValid) "Συμπλήρωσε θετικό ποσό." else null,
+                        modifier = Modifier.testTag("cycle_payment_amount"),
+                    )
                     S3ChoiceField("Λογαριασμός πληρωμής",fields.account,choices,enabled=enabled,
                         onSelected={change(fields.copy(account=it))})
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Checkbox(checked=fields.settled,onCheckedChange={change(fields.copy(settled=it))})
-                        Text("Οριστική εξόφληση κύκλου")
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                            .testTag("cycle_settled")
+                            .toggleable(value = fields.settled, role = Role.Checkbox,
+                                onValueChange = { change(fields.copy(settled = it)) }),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = fields.settled, onCheckedChange = null)
+                        Text("Οριστική εξόφληση κύκλου", modifier = Modifier.weight(1f))
                     }
                     MyFinHubOutlinedField(value=fields.note,onValueChange={change(fields.copy(note=it))},
                         label="Σημείωση",singleLine=false)
                     if(duplicate) {
                         Text("Εντοπίστηκε πιθανή διπλοπληρωμή.",color=MaterialTheme.colorScheme.error)
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            Checkbox(checked=fields.duplicateConfirmed,onCheckedChange={fields=fields.copy(duplicateConfirmed=it)})
-                            Text("Επιβεβαιώνω τη συγκεκριμένη πληρωμή")
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                .testTag("cycle_duplicate_confirm")
+                                .toggleable(value = fields.duplicateConfirmed, role = Role.Checkbox,
+                                    onValueChange = { fields = fields.copy(duplicateConfirmed = it) }),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(checked = fields.duplicateConfirmed, onCheckedChange = null)
+                            Text("Επιβεβαιώνω τη συγκεκριμένη πληρωμή", modifier = Modifier.weight(1f))
                         }
                     }
                 }},

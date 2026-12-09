@@ -4,11 +4,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollToNode
 import app.myfinhub.android.app.projectCanonicalProduct
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
@@ -47,6 +52,18 @@ class RecurringCycleDetailActionsComposeTest {
         rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Διόρθωση πληρωμής"))
         rule.onNodeWithTag("cycle_edit_payment").assertIsEnabled().performClick()
         rule.onNodeWithText("Διόρθωση πληρωμής παγίου").assertExists()
+        rule.onNodeWithTag("cycle_posting_date").performScrollTo().assertIsEnabled()
+        rule.onNodeWithTag("cycle_due_date").performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithText("Επιλογή ημερομηνίας").assertExists()
+        rule.onNodeWithText("Επιλογή", substring = false).performClick()
+        rule.onNodeWithTag("cycle_payment_amount").performScrollTo().performTextReplacement("0")
+        rule.onNodeWithText("Συμπλήρωσε θετικό ποσό.").assertExists()
+        rule.onNodeWithText("Αποθήκευση διόρθωσης").assertIsNotEnabled()
+        rule.onNodeWithTag("cycle_payment_amount").performTextReplacement("5,00")
+        rule.onNodeWithTag("cycle_settled").performScrollTo().assertIsOff()
+        rule.onNodeWithText("Οριστική εξόφληση κύκλου").performClick()
+        rule.onNodeWithTag("cycle_settled").assertIsOn().performClick().assertIsOff()
+        rule.runOnIdle { assertTrue(actions.isEmpty()) }
         val changed = ReviewedRecurringCyclePayment.correct(initialDoc,recipe.event,
             fields.copy(note="Updated"),"2026-12-09T11:00:00Z").applyCandidate(initialDoc)
         rule.runOnIdle { item=projectCanonicalProduct(changed,today).activityState.items.single() }
