@@ -77,6 +77,7 @@ internal fun CanonicalFinanceDocument.requireValidChangedLegacyAllocations(previ
     val newEvents = state.array("events")
     requireUnchangedUnsupportedCanonicalEvents(oldEvents, newEvents)
     requireUnchangedLoanLiabilityEvidence(previous)
+    requireUnchangedExpandedFinanceMetadata(previous)
     val linkMessage = "Μη έγκυρη ιστορική σύνδεση παγίου."
     val events = newEvents.filterIsInstance<JsonObject>()
     require(events.none { event ->

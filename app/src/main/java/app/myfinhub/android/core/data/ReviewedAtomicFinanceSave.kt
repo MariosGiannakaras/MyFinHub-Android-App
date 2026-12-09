@@ -20,6 +20,7 @@ internal fun requireExactReviewedAtomicSave(
 ) {
     require(CanonicalDataIntegrity.validateDocument(candidate) == null)
     require(candidate.seed == baseline.seed)
+    candidate.requireUnchangedExpandedFinanceMetadata(baseline)
     val derived = when (recipe) {
         is AtomicSharedPurchaseMutation -> recipe.applyCandidate(baseline)
         is AtomicLoanLiabilityMutation -> recipe.applyCandidate(baseline)

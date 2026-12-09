@@ -525,6 +525,10 @@ data class PendingCanonicalMutationIntent(
         if (kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT) runCatching {
             AtomicLoanLiabilityMutation.fromPayload(payload).satisfiedBy(document)
         }.getOrDefault(false)
+        else if (kind in setOf(PendingMutationKind.SET_RECURRING_STATUS,
+                PendingMutationKind.CREATE_RECURRING, PendingMutationKind.EDIT_RECURRING) &&
+            payload.string("recurringId") in document.expandedRecurringProtectedIds()) false
+        else if (kind == PendingMutationKind.APPEND_EVENT && "recurringCycle" in payload.obj("event")) false
         else if (affectedTransactionIds.any { it in document.unsupportedCanonicalEventIds() } ||
             (kind == PendingMutationKind.LINK_EVENT_COUNTERPARTY &&
                 payload.string("eventId") in document.unsupportedCanonicalEventIds())) false

@@ -21,7 +21,7 @@ internal fun isUnsupportedCanonicalEventKind(kind: String?): Boolean = kind !in 
 
 internal fun CanonicalFinanceDocument.unsupportedCanonicalEventIds(): Set<String> =
     state.array("events").filterIsInstance<JsonObject>()
-        .filter { isUnsupportedCanonicalEventKind(it.string("kind")) }
+        .filter { isUnsupportedCanonicalEventKind(it.string("kind")) || "recurringCycle" in it }
         .mapNotNull { it.string("id") }.toSet()
 
 /** Preserve the original raw rows (including unknown fields) and multiplicity.
