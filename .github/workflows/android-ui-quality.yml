@@ -21,6 +21,7 @@ on:
       - 'scripts/s24_physical_preflight.py'
       - 'scripts/test_s24_physical_preflight.py'
       - 'build.gradle.kts'
+      - 'settings.gradle.kts'
       - 'gradle.properties'
       - '.github/workflows/android-ui-quality.yml'
       # Protect release-gate changes with the same hosted Android/UI checks.

@@ -1,4 +1,15 @@
 pluginManagement {
+    // The Compose plugin marker is POM-only. Resolve its published implementation
+    // directly at the requested version; avoid probing a nonexistent marker JAR
+    // (repeated Maven Central 429s in screenshot and instrumentation runtime).
+    resolutionStrategy {
+        eachPlugin {
+            val version = requested.version
+            if (requested.id.id == "org.jetbrains.kotlin.plugin.compose" && version != null) {
+                useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:$version")
+            }
+        }
+    }
     repositories {
         google()
         mavenCentral()

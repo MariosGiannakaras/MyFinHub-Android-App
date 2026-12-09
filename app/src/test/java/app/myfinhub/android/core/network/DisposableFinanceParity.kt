@@ -335,4 +335,69 @@ internal suspend fun runDisposableFinanceParity(
     assertEquals("estimated",serviceItem().canonicalRecurringPriceAt(futureDue)!!.confidence)
     checkFlow(0,0,0)
     assertFalse(projectCanonicalProduct(current.document,today).activityState.items.any { it.id == cycleId })
+
+    println("ISOLATED_FINANCE_STAGE=EXPENSE_ANALYSIS")
+    val analysisCategory = "Synthetic analytical category Android"
+    val analysisId = "qa-parity-analysis-expense"
+    write("stable analytical taxonomy", AddCanonicalCategoryTaxonomy("expense",analysisCategory,null,
+        current.document.settingsObject(),now()).apply(current.document))
+    fun analysisIdentity(): JsonObject = current.document.settingsObject().obj("categoryIdentities").values
+        .filterIsInstance<JsonObject>().single { it.string("kind") == "expense" &&
+            it.string("label") == analysisCategory }
+    val identityId = requireNotNull(analysisIdentity().string("id"))
+    val baselinePreferences = current.document.settingsObject()["expenseAnalysis"]
+    fun prefs() = current.document.settingsObject().obj("expenseAnalysis")
+    suspend fun analytical(recipe: ReviewedExpenseAnalysisEdit) {
+        val durable = ReviewedExpenseAnalysisEdit.fromPayload(Json.parseToJsonElement(recipe.payload.toString()).jsonObject)
+        val before = current.document
+        val candidate = durable.applyCandidate(before)
+        assertEquals(before.seed,candidate.seed)
+        assertEquals(before.state - "settings",candidate.state - "settings")
+        assertEquals(before.settingsObject() - "expenseAnalysis",candidate.settingsObject() - "expenseAnalysis")
+        assertEquals(before.accountBalances(asOf),candidate.accountBalances(asOf))
+        assertEquals(before.monthlyFlow(month,asOf),candidate.monthlyFlow(month,asOf))
+        write("reviewed analytical candidate",candidate)
+        assertTrue("Exact analytical receipt must survive bearer roundtrip",durable.candidateSatisfiedBy(current.document))
+        assertEquals(current.document.raw,durable.applyCandidate(current.document).raw)
+    }
+    fun allocation() = requireNotNull(current.document.canonicalExpenseAnalysis(month,asOf)).allocations
+        .single { it.sourceId == "event:$analysisId" && it.partId == null }
+    analytical(ReviewedExpenseAnalysisEdit.category(current.document,identityId,analysisIdentity(),
+        null,CanonicalExpenseClass.NEEDS,now()))
+    val defaultPrefs = prefs()
+    // Ordinary posting must retain owner-authored analytical metadata exactly.
+    write("unrelated canonical expense",createCanonicalTransactionEntryMutation(current.document,
+        CanonicalTransactionEntryDraft(kind="expense",date=day,amount=3.21,note="Synthetic analytical purchase",
+            category=analysisCategory,accountId=cash),analysisId,now()).apply(current.document))
+    assertEquals(defaultPrefs,prefs())
+    assertEquals(CanonicalExpenseClass.NEEDS,allocation().classification)
+    checkFlow(321,-321,0)
+    val oldRevision = current.revision
+    analytical(ReviewedExpenseAnalysisEdit.allocation(current.document,month,asOf,allocation(),
+        CanonicalExpenseClass.UNCLASSIFIED,now()))
+    assertEquals(CanonicalExpenseClass.UNCLASSIFIED,allocation().classification)
+    reject(current.document,oldRevision,ApiFailureKind.REVISION_CONFLICT)
+    val withoutPrefs = current.document.copy(raw = current.document.raw.updated("state",
+        current.document.state.updated("settings",JsonObject(current.document.settingsObject() - "expenseAnalysis")))
+        .updated("updatedAt",JsonPrimitive(now())))
+    reject(withoutPrefs,current.revision,ApiFailureKind.INVALID_DATA)
+    val reviewedPrefs = prefs()
+    val renamedCategory = "Synthetic analytical category renamed Android"
+    write("category alias preservation",RenameCanonicalCategoryTaxonomy("expense",analysisCategory,null,
+        renamedCategory,current.document.settingsObject(),now()).apply(current.document))
+    assertEquals(reviewedPrefs,prefs())
+    assertEquals(renamedCategory,allocation().category)
+    assertEquals(CanonicalExpenseClass.UNCLASSIFIED,allocation().classification)
+    analytical(ReviewedExpenseAnalysisEdit.allocation(current.document,month,asOf,allocation(),null,now()))
+    assertEquals(CanonicalExpenseClass.NEEDS,allocation().classification)
+    val renamedIdentity = current.document.settingsObject().obj("categoryIdentities").obj(identityId)
+    analytical(ReviewedExpenseAnalysisEdit.category(current.document,identityId,renamedIdentity,
+        CanonicalExpenseClass.NEEDS,null,now()))
+    assertEquals(CanonicalExpenseClass.UNCLASSIFIED,allocation().classification)
+    if (baselinePreferences == null) {
+        assertTrue(prefs().obj("categoryDefaults").isEmpty())
+        assertTrue(prefs().array("overrides").isEmpty())
+    } else assertEquals(baselinePreferences,prefs())
+    assertTrue("Deliberate clear keeps metadata object","expenseAnalysis" in current.document.settingsObject())
+    checkFlow(321,-321,0)
 }
