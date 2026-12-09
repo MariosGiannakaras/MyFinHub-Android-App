@@ -2,6 +2,7 @@ package app.myfinhub.android.feature.money
 
 import androidx.lifecycle.ViewModel
 import app.myfinhub.android.core.data.CanonicalCreditStatementView
+import app.myfinhub.android.core.data.CanonicalFinancialPosition
 import app.myfinhub.android.core.data.CanonicalLoanAllocation
 import app.myfinhub.android.core.data.CanonicalLoanPrincipalProjection
 import app.myfinhub.android.core.data.CanonicalSavingsMonthlyTargetSnapshot
@@ -202,6 +203,8 @@ data class MoneyUiState(
     val asOfDate: String? = null,
     /** Production counts every original canonical account row, including credit-kind ID collisions. */
     val accountSourceIdCounts: Map<String, Int>? = null,
+    /** Null for old isolated previews; production supplies even an invalid/partial result. */
+    val financialPosition: CanonicalFinancialPosition? = null,
 )
 
 /**

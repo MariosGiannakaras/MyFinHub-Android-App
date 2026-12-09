@@ -2,6 +2,7 @@ package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.canonicalAccounts
+import app.myfinhub.android.core.data.canonicalFinancialPosition
 import app.myfinhub.android.core.data.categoryTotalsBetween
 import app.myfinhub.android.core.data.canonicalOperationalFlowBetween
 import app.myfinhub.android.core.data.canonicalReportExpenseCounterparties
@@ -186,6 +187,8 @@ private fun buildInsightsScope(
             previousExpense = previous.expense,
         ),
         categories = insightCategories(document, start, end),
+        financialPosition = if (id == INSIGHTS_PERIOD_MONTH || id.startsWith("report:"))
+            document.canonicalFinancialPosition(end.toString()) else null,
         operationalReport = if ((id == INSIGHTS_PERIOD_MONTH || id.startsWith("report:"))) {
             val snapshot = document.canonicalOperationalReportSnapshot(
                 month = YearMonth.from(end).toString(),

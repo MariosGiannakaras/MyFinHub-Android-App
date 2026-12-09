@@ -49,6 +49,7 @@ import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.designsystem.financeToneColors
 import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.feature.utilities.amountVisibilityText
+import app.myfinhub.android.feature.money.FinancialPositionCard
 import app.myfinhub.android.feature.insights.INSIGHTS_PERIOD_MONTH
 import app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference
 import kotlin.math.abs
@@ -162,8 +163,11 @@ fun InsightsScreen(
                     TextButton(
                         onClick = open,
                         modifier = Modifier.fillMaxWidth().testTag("insights_net_position"),
-                    ) { Text("Καθαρή οικονομική θέση") }
+                    ) { Text(if (scope.financialPosition == null) "Καθαρή οικονομική θέση" else "Τρέχουσα καθαρή οικονομική θέση") }
                 }
+            }
+            scope.financialPosition?.let { position ->
+                item("financial-position") { FinancialPositionCard(position, amountsVisible) }
             }
             if (scope.operationalReport != null) {
                 item("operational-snapshot") {

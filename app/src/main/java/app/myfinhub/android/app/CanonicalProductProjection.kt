@@ -6,6 +6,7 @@ import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalAccount
 import app.myfinhub.android.core.data.CanonicalLegacyTransaction
 import app.myfinhub.android.core.data.accountBalances
+import app.myfinhub.android.core.data.canonicalFinancialPosition
 import app.myfinhub.android.core.data.dashboardAccountHistory
 import app.myfinhub.android.core.data.dashboardHistoryStart
 import app.myfinhub.android.core.data.dashboardPreviousMonthHistory
@@ -784,6 +785,7 @@ val physicalActivityItems = buildActivityItems(
         },
         aggregateCreditOutstanding = globalCreditOutstanding,
         asOfDate = asOf,
+        financialPosition = document.canonicalFinancialPosition(asOf, balances),
     )
 
     val plan = projectCanonicalPlanState(

@@ -438,14 +438,20 @@ private fun LazyListScope.walletAccountsContent(
                 ) {
                     MyFinHubIconBadge(MyFinHubIcons.Money, FinanceTone.Neutral, null)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Καθαρή θέση", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(state.financialPosition?.let(::financialPositionHeadline) ?: "Καθαρή θέση",
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Λογαριασμοί + απαιτήσεις − δάνεια − πιστωτικό χρέος",
+                            if (state.financialPosition != null) "Περιουσία − τεκμηριωμένες υποχρεώσεις"
+                            else "Λογαριασμοί + απαιτήσεις − δάνεια − πιστωτικό χρέος",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    MyFinHubAmountText(
+                    val position = state.financialPosition
+                    if (position != null) {
+                        MyFinHubAmountText(financialPositionAmount(position.amounts?.knownSubtotal, amountsVisible),
+                            FinanceTone.Neutral)
+                    } else MyFinHubAmountText(
                         walletAmountText(canonicalNetPosition(state), amountsVisible),
                         if (canonicalNetPosition(state) >= 0.0) FinanceTone.Income else FinanceTone.Expense,
                     )
@@ -993,6 +999,11 @@ fun CanonicalNetPositionScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.md),
         ) {
+            val position = state.financialPosition
+            if (position != null) {
+                item("financial-position") { FinancialPositionCard(position, amountsVisible) }
+                return@LazyColumn
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs)) {
                     Text("Σύνολο", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

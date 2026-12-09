@@ -138,7 +138,10 @@ fun CanonicalMoneyScreen(
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
         ) {
             item {
-                MyFinHubHeroCard(modifier = Modifier.fillMaxWidth()) {
+                val position = state.financialPosition
+                if (position != null) {
+                    FinancialPositionCard(position, amountsVisible)
+                } else MyFinHubHeroCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
                         MyFinHubHeroHeading(
                             eyebrow = "Καθαρή θέση",
@@ -461,7 +464,8 @@ internal fun canonicalCreditOutstanding(state: MoneyUiState): Double = state.agg
     .sumOf { card -> card.currentBalance.coerceAtLeast(0.0) }
 
 internal fun canonicalNetPosition(state: MoneyUiState): Double =
-    state.accounts.sumOf(MoneyAccount::balance) +
+    if (state.financialPosition != null) state.financialPosition.amounts?.knownSubtotal ?: Double.NaN
+    else state.accounts.sumOf(MoneyAccount::balance) +
         state.lendingReceivable -
         state.loanOutstanding -
         canonicalCreditOutstanding(state)
