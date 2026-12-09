@@ -199,6 +199,48 @@ class NativeRecurringManagementJourneyComposeTest {
         }
     }
 
+    @Test fun protectedDefinitionEditorSeparatesMetadataFromPriceAndRoutesStatus() {
+        val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","name":"Cash","kind":"cash"}],
+              "recurring":[{"id":"bill","name":"Synthetic bill","active":true,"amount":20,
+                "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30",
+                "amountMode":"fixed","priceHistory":[{"effectiveDate":"2026-11-01","amount":10,"amountMode":"fixed"},
+                {"effectiveDate":"2027-01-01","amount":20,"amountMode":"fixed"}]}]},
+              "state":{"events":[]}}
+        """.trimIndent()).jsonObject)
+        val product = projectCanonicalProduct(doc, LocalDate.parse("2026-12-09"))
+        val requests = mutableListOf<app.myfinhub.android.feature.plan.RecurringDefinitionEditRequest>()
+        rule.setContent { MyFinHubTheme {
+            MyFinHubAppContent(
+                legacyTestInitialDestination = TopLevelDestination.PLAN,
+                homeState = syntheticHomeUiState(), onHomeAction = {},
+                planState = product.planState, activityState = product.activityState,
+                quickEntryState = product.quickEntryState,
+                onEditRecurring = { _, _ -> error("Protected definition must not use legacy editor") },
+                onSetRecurringStatus = { _, _ -> error("Protected status must not use legacy writer") },
+                onEditRecurringDefinition = { requests += it },
+            )
+        } }
+        enterManagement()
+        rule.onNodeWithTag("recurring_edit_bill").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_create_amount").assertDoesNotExist()
+        rule.onNodeWithTag("recurring_create_name").performScrollTo().performTextReplacement("Νέο όνομα")
+        rule.runOnIdle { assertEquals(0, requests.size) }
+        rule.onNodeWithTag("recurring_create_save").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(1, requests.size)
+            val change = requests.single().change as app.myfinhub.android.core.data.RecurringDefinitionChange.Metadata
+            assertEquals("Νέο όνομα", change.name)
+            assertEquals(product.planState.recurringManageItems.single().priceEditSource,requests.single().source)
+        }
+        rule.onNodeWithTag("recurring_more_actions_bill").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_toggle_bill").performClick()
+        rule.runOnIdle {
+            assertEquals(2, requests.size)
+            assertEquals(app.myfinhub.android.core.data.RecurringDefinitionChange.Status("paused"),requests.last().change)
+        }
+    }
+
     @Test fun missingOrAmbiguousPayerDisablesLiveFinancialAction() {
         rule.setContent { MyFinHubTheme {
             MyFinHubAppContent(

@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
+import app.myfinhub.android.core.data.RecurringDefinitionChange
 import app.myfinhub.android.designsystem.MyFinHubBackButton
 import app.myfinhub.android.designsystem.LocalRecurringServiceAssets
 import app.myfinhub.android.designsystem.MyFinHubCertifiedRecurringServiceMark
@@ -75,6 +76,7 @@ fun CanonicalRecurringManagementScreen(
     canOpenPayment: (String, RecurringActualPaymentRow) -> Boolean = { _, _ -> false },
     onOpenPayment: (String, RecurringActualPaymentRow) -> Unit = { _, _ -> },
     onEditPrice: ((RecurringPriceEditRequest) -> Unit)? = null,
+    onEditDefinition: ((RecurringDefinitionEditRequest) -> Unit)? = null,
 ) {
     val showAmounts = rememberAmountVisibilityPreference()
     val selectableAccounts = remember(state.scheduledAccounts) {
@@ -85,6 +87,17 @@ fun CanonicalRecurringManagementScreen(
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var stopCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
     var priceCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
+    var definitionCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
+    fun protected(item: RecurringManageItem) = item.explicitCyclePayment || item.hasDatedPriceHistory
+    fun canEdit(item: RecurringManageItem) = !protected(item) ||
+        (onEditDefinition != null && item.priceEditSource != null)
+    fun statusAction(item: RecurringManageItem, status: String) {
+        if (protected(item)) {
+            item.priceEditSource?.let { source ->
+                onEditDefinition?.invoke(RecurringDefinitionEditRequest(item.id,source,RecurringDefinitionChange.Status(status)))
+            }
+        } else onStatusChanged(item.id,status)
+    }
     Scaffold(topBar = {
         MyFinHubScreenHeader(
             title = "Πάγια & συνδρομές",
@@ -209,7 +222,7 @@ fun CanonicalRecurringManagementScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (item.explicitCyclePayment) {
+                        if (protected(item) && !canEdit(item)) {
                             Text("Οι αλλαγές κατάστασης και βασικών στοιχείων απαιτούν συμβατή επεξεργασία.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -336,8 +349,10 @@ fun CanonicalRecurringManagementScreen(
                         }
                         val editAction: @Composable (Modifier) -> Unit = { modifier ->
                             TextButton(
-                                enabled = !mutationBlocked && uniqueId && !item.explicitCyclePayment && !item.hasDatedPriceHistory,
-                                onClick = { editingId = item.id },
+                                enabled = !mutationBlocked && uniqueId && canEdit(item),
+                                onClick = {
+                                    if (protected(item)) definitionCandidate = item else editingId = item.id
+                                },
                                 modifier = modifier
                                     .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                                     .testTag("recurring_edit_" + item.id),
@@ -365,12 +380,12 @@ fun CanonicalRecurringManagementScreen(
                             Box {
                                 TextButton(
                                     onClick = { moreActionsOpen = true },
-                                    enabled = !mutationBlocked && !item.explicitCyclePayment && !item.hasDatedPriceHistory,
+                                    enabled = !mutationBlocked && canEdit(item),
                                     modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                                         .testTag("recurring_more_actions_" + item.id),
                                 ) { Text("Περισσότερες ενέργειες") }
                                 DropdownMenu(
-                                    expanded = moreActionsOpen && !mutationBlocked && !item.explicitCyclePayment && !item.hasDatedPriceHistory,
+                                    expanded = moreActionsOpen && !mutationBlocked && canEdit(item),
                                     onDismissRequest = { moreActionsOpen = false },
                                 ) {
                                     DropdownMenuItem(
@@ -378,10 +393,7 @@ fun CanonicalRecurringManagementScreen(
                                         enabled = !mutationBlocked,
                                         onClick = {
                                             moreActionsOpen = false
-                                            onStatusChanged(
-                                                item.id,
-                                                if (item.status == "active") "paused" else "active",
-                                            )
+                                            statusAction(item, if (item.status == "active") "paused" else "active")
                                         },
                                         modifier = Modifier.testTag("recurring_toggle_" + item.id),
                                     )
@@ -409,7 +421,9 @@ fun CanonicalRecurringManagementScreen(
     }
     stopCandidate?.let { candidate ->
         val current = state.recurringManageItems.singleOrNull {
-            it.id == candidate.id && !it.explicitCyclePayment && !it.hasDatedPriceHistory
+            it.id == candidate.id && canEdit(it) &&
+                it.status == candidate.status &&
+                (!protected(it) || (protected(candidate) && it.priceEditSource == candidate.priceEditSource))
         }
         AlertDialog(
             onDismissRequest = { if (!mutationBlocked) stopCandidate = null },
@@ -424,7 +438,7 @@ fun CanonicalRecurringManagementScreen(
                     enabled = !mutationBlocked && current != null && current.status != "stopped",
                     modifier = Modifier.testTag("recurring_stop_confirm"),
                     onClick = {
-                        current?.let { onStatusChanged(it.id, "stopped") }
+                        current?.let { statusAction(it, "stopped") }
                         stopCandidate = null
                     },
                 ) { Text("Διακοπή παγίου") }
@@ -446,6 +460,29 @@ fun CanonicalRecurringManagementScreen(
             RecurringPriceEditorDialog(candidate, showAmounts,
                 onDismiss = { priceCandidate = null },
                 onSave = { request -> callback(request); priceCandidate = null })
+        }
+    }
+    definitionCandidate?.let { candidate ->
+        val current = state.recurringManageItems.singleOrNull { it.id == candidate.id }
+        val callback = onEditDefinition
+        val source = candidate.priceEditSource
+        if (callback == null || source == null || current == null || !protected(current) ||
+            current.priceEditSource != source || mutationBlocked) {
+            UnavailableEditorTargetDialog { definitionCandidate = null }
+        } else {
+            CanonicalRecurringCreateDialog(
+                accounts = selectableAccounts, initial = candidate, mutationBlocked = mutationBlocked,
+                metadataOnly = true,
+                onDismiss = { definitionCandidate = null },
+                onSave = { request ->
+                    callback(RecurringDefinitionEditRequest(candidate.id,source,RecurringDefinitionChange.Metadata(
+                        request.name,request.accountId,request.category,request.subcategory,
+                        request.recurrenceUnit,request.recurrenceInterval,request.day,
+                        request.firstExpectedDate,request.endDate,
+                    )))
+                    definitionCandidate = null
+                },
+            )
         }
     }
     val activeEdit = editingId?.let { id ->
@@ -478,6 +515,7 @@ private fun CanonicalRecurringCreateDialog(
     mutationBlocked: Boolean,
     onDismiss: () -> Unit,
     onSave: (RecurringCreateRequest) -> Unit,
+    metadataOnly: Boolean = false,
 ) {
     var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
     var amountText by rememberSaveable(initial?.id) {
@@ -513,12 +551,12 @@ private fun CanonicalRecurringCreateDialog(
     fun validDate(raw: String) = raw.isBlank() || runCatching {
         LocalDate.parse(raw).toString() == raw
     }.getOrDefault(false)
-    val amount = parseMoney(amountText)
+    val amount = if (metadataOnly) 1.0 else parseMoney(amountText)
     val lower = parseMoney(estimateMin)
     val upper = parseMoney(estimateMax)
     val interval = intervalText.toIntOrNull()
     val day = dayText.toIntOrNull()
-    val variable = mode == "variable"
+    val variable = !metadataOnly && mode == "variable"
     val boundsValid = if (!variable) true
         else if (estimateMin.isBlank() && estimateMax.isBlank()) true
         else validMoney(lower) && validMoney(upper) && lower!! <= amount.orZero() &&
@@ -527,7 +565,8 @@ private fun CanonicalRecurringCreateDialog(
         validMoney(amount) && boundsValid && accountId in accounts.map { it.id } &&
         interval != null && interval in 1..120 &&
         (dayText.isBlank() || day in 1..31) && validDate(firstDate) &&
-        validDate(endDate) && (firstDate.isNotBlank() || (unit == "month" && interval == 1))
+        validDate(endDate) && (initial?.status?.let { it != "active" } == true ||
+            firstDate.isNotBlank() || (unit == "month" && interval == 1))
     AlertDialog(
         onDismissRequest = { if (!mutationBlocked) onDismiss() },
         title = { Text(if (initial == null) "Νέο πάγιο / συνδρομή" else "Επεξεργασία παγίου") },
@@ -536,11 +575,13 @@ private fun CanonicalRecurringCreateDialog(
                 modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
             ) {
-                Text("Η εκτίμηση δεν καταχωρίζει πραγματική πληρωμή.",
+                Text(if (metadataOnly) "Οι τιμές και οι καταχωρισμένες πληρωμές διατηρούνται. Η αλλαγή τιμής γίνεται ξεχωριστά."
+                    else "Η εκτίμηση δεν καταχωρίζει πραγματική πληρωμή.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value = name, onValueChange = { name = it },
                     label = { Text("Όνομα") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_name"))
+                if (!metadataOnly) {
                 OutlinedTextField(value = amountText, onValueChange = { amountText = it },
                     label = { Text(if (variable) "Εκτιμώμενο ποσό" else "Σταθερό ποσό") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -562,6 +603,7 @@ private fun CanonicalRecurringCreateDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true, modifier = Modifier.fillMaxWidth()
                             .testTag("recurring_create_max"))
+                }
                 }
                 OutlinedTextField(value = category, onValueChange = { category = it },
                     label = { Text("Κατηγορία") }, singleLine = true,
@@ -613,7 +655,7 @@ private fun CanonicalRecurringCreateDialog(
                         RecurringCreateRequest(
                             name = name.trim(), amount = amount, accountId = accountId,
                             category = category.trim(),
-                            subcategory = subcategory.trim().ifBlank { null }, amountMode = mode,
+                            subcategory = subcategory.trim().ifBlank { null }, amountMode = if (metadataOnly) "fixed" else mode,
                             estimateMin = if (variable) lower else null,
                             estimateMax = if (variable) upper else null,
                             recurrenceUnit = unit, recurrenceInterval = interval,

@@ -225,6 +225,7 @@ internal fun MyFinHubAppContent(
     onCreateRecurring: (app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit = {},
     onEditRecurring: (String, app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit = { _, _ -> },
     onEditRecurringPrice: ((app.myfinhub.android.feature.plan.RecurringPriceEditRequest) -> Unit)? = null,
+    onEditRecurringDefinition: ((app.myfinhub.android.feature.plan.RecurringDefinitionEditRequest) -> Unit)? = null,
     onCreateScheduled: (ScheduledCreateRequest) -> Unit = {},
     onCompleteScheduled: (app.myfinhub.android.feature.plan.ScheduledCompletionRequest) -> Unit = {},
     onCloseScheduled: (String, String) -> Unit = { _, _ -> },
@@ -1083,6 +1084,7 @@ internal fun MyFinHubAppContent(
                         onCreate = onCreateRecurring,
                         onEdit = onEditRecurring,
                         onEditPrice = onEditRecurringPrice,
+                        onEditDefinition = onEditRecurringDefinition,
                         onRecordPayment = { recurring ->
                             val current = planState.recurringManageItems
                                 .singleOrNull { it.id == recurring.id }

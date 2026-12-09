@@ -290,6 +290,33 @@ internal suspend fun runDisposableFinanceParity(
                 if (row.string("id") == serviceId) row.updated("priceHistory",null) else row
             }))).updated("updatedAt",JsonPrimitive(now())))
     reject(stripped,current.revision,ApiFailureKind.INVALID_DATA)
+    // The protected native definition recipe must roundtrip without changing
+    // either explicit cycle evidence or the full dated-price schedule.
+    suspend fun definition(change: RecurringDefinitionChange) {
+        val source = requireNotNull(current.document.canonicalRecurringEditSource(serviceId))
+        val recipe = ReviewedRecurringDefinitionEdit.prepare(current.document,serviceId,source,change,now())
+        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-definition")
+            .asMutation() as ReviewedRecurringDefinitionEdit
+        val candidate = durable.applyCandidate(current.document)
+        requireExactReviewedAtomicSave(current.document,candidate,durable)
+        val beforePayment = row(cycleId)
+        val beforePrices = source.row["priceHistory"]
+        write("recurring definition candidate",candidate)
+        assertTrue(durable.candidateSatisfiedBy(current.document))
+        assertFalse(durable.satisfiedBy(current.document))
+        assertEquals(beforePayment,row(cycleId))
+        assertEquals(beforePrices,current.document.canonicalRecurringEditSource(serviceId)!!.row["priceHistory"])
+        checkFlow(500,-500,0)
+    }
+    definition(RecurringDefinitionChange.Metadata("Synthetic renamed recurring",cash,category,null,
+        "month",1,18,"2026-10-18",null))
+    assertEquals("Synthetic renamed recurring",serviceItem().name)
+    definition(RecurringDefinitionChange.Status("paused"))
+    assertEquals("paused",serviceItem().effectiveStatus)
+    definition(RecurringDefinitionChange.Status("stopped"))
+    assertEquals("stopped",serviceItem().effectiveStatus)
+    definition(RecurringDefinitionChange.Status("active"))
+    assertEquals("active",serviceItem().effectiveStatus)
     println("ISOLATED_FINANCE_STAGE=CYCLE_EDIT")
     cycle(ReviewedRecurringCyclePayment.correct(current.document,row(cycleId),
         payment.copy(amount = 6.0,settled = true),now()))

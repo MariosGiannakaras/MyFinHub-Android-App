@@ -124,7 +124,8 @@ class FinanceRepository(
                                 }
                                 requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
                             }
-                            is ReviewedRecurringCyclePayment, is ReviewedRecurringPriceEdit -> {
+                            is ReviewedRecurringCyclePayment, is ReviewedRecurringPriceEdit,
+                            is ReviewedRecurringDefinitionEdit -> {
                                 require(expectedBaseline != null && RECURRING_CYCLE_WRITES_ENABLED) {
                                     RECURRING_CYCLE_DEPLOYMENT_PENDING
                                 }

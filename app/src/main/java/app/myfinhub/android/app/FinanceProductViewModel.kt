@@ -1307,6 +1307,43 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         applyMutation(mutation)
     }
 
+    fun editRecurringDefinition(request: app.myfinhub.android.feature.plan.RecurringDefinitionEditRequest) {
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (!app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED) {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Η αποθήκευση των νέων στοιχείων παγίων δεν είναι ακόμη διαθέσιμη.",
+                details = "Η κοινή παραγωγική σύμβαση δεν έχει επιβεβαιωθεί.",
+                diagnosticCode = "MFH-APP-RECURRING-DEFINITION-DEPLOYMENT",
+            ))
+            return
+        }
+        val current = ready.projection.planState.recurringManageItems.singleOrNull { it.id == request.recurringId }
+        val source = current?.priceEditSource
+        if (source == null || source.seeded != request.source.seeded ||
+            !app.myfinhub.android.core.data.sameExpenseSnapshot(source.row,request.source.row)) {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Το πάγιο άλλαξε. Άνοιξε ξανά τα στοιχεία.",
+                details = "Η επιβεβαίωση δεν αντιστοιχεί στην τρέχουσα κατάσταση.",
+                diagnosticCode = "MFH-APP-RECURRING-DEFINITION-STALE",
+            ))
+            return
+        }
+        val mutation = runCatching {
+            app.myfinhub.android.core.data.ReviewedRecurringDefinitionEdit.prepare(
+                ready.projection.document,request.recurringId,request.source,request.change,Instant.now().toString(),
+            )
+        }.getOrElse {
+            mutableNotices.tryEmit(UserNotice(
+                message = "Δεν ήταν δυνατή η αλλαγή στοιχείων παγίου.",
+                details = "Έλεγξε τον λογαριασμό, την επανάληψη και τις ημερομηνίες.",
+                diagnosticCode = "MFH-APP-RECURRING-DEFINITION-INVALID",
+            ))
+            return
+        }
+        applyMutation(mutation)
+    }
+
     fun setRecurringStatus(recurringId: String, status: String) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
@@ -2675,6 +2712,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 PendingMutationKind.LOAN_LIABILITY_PAYMENT -> "Πληρωμή δανείου"
                 PendingMutationKind.RECURRING_CYCLE_PAYMENT -> "Πληρωμή κύκλου παγίου"
                 PendingMutationKind.RECURRING_PRICE_EDIT -> "Αλλαγή τιμής παγίου"
+                PendingMutationKind.RECURRING_DEFINITION_EDIT -> "Αλλαγή στοιχείων παγίου"
                 PendingMutationKind.CONFIRM_LENDING_PLAN -> "Επιβεβαίωση προγράμματος επιστροφής"
                 PendingMutationKind.EDIT_ACTIVITY -> "Επεξεργασία κίνησης"
                 PendingMutationKind.DELETE_ACTIVITY -> "Διαγραφή κίνησης"
