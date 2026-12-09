@@ -147,12 +147,16 @@ fun MobileRecurringOverviewScreen(
     items: List<RecurringManageItem>,
     onBack: () -> Unit,
     onOpenManagement: (() -> Unit)? = null,
+    canOpenPayment: (String, RecurringActualPaymentRow) -> Boolean = { _, _ -> false },
+    onOpenPayment: (String, RecurringActualPaymentRow) -> Unit = { _, _ -> },
 ) {
     MobileRecurringOverviewContent(
         items = items,
         onBack = onBack,
         amountsVisible = rememberAmountVisibilityPreference(),
         onOpenManagement = onOpenManagement,
+        canOpenPayment = canOpenPayment,
+        onOpenPayment = onOpenPayment,
     )
 }
 
@@ -163,6 +167,8 @@ internal fun MobileRecurringOverviewContent(
     onBack: () -> Unit,
     amountsVisible: Boolean,
     onOpenManagement: (() -> Unit)? = null,
+    canOpenPayment: (String, RecurringActualPaymentRow) -> Boolean = { _, _ -> false },
+    onOpenPayment: (String, RecurringActualPaymentRow) -> Unit = { _, _ -> },
 ) {
     val money = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("el-GR"))
     fun displayAmount(amount: Double) = if (!amountsVisible) "•••• €"
@@ -335,6 +341,9 @@ internal fun MobileRecurringOverviewContent(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
+                        if (recurring.hasDatedPriceHistory) {
+                            RecurringDatedPriceHistory(recurring, amountsVisible)
+                        }
                         if (recurring.actualPaymentHistory.isNotEmpty()) {
                             Text(
                                 "Καταγεγραμμένες πληρωμές",
@@ -344,11 +353,17 @@ internal fun MobileRecurringOverviewContent(
                                 recurring.actualPaymentHistory.size, historyBatches,
                             )
                             recurring.actualPaymentHistory.take(shown).forEachIndexed { paymentIndex, payment ->
-                                Text(
+                                val canOpen = items.count { it.id == recurring.id } == 1 &&
+                                    canOpenPayment(recurring.id, payment)
+                                val tag = "mobile_recurring_payment_${index}_$paymentIndex"
+                                if (canOpen || payment.cycleDueDateIso != null) {
+                                    RecurringLinkedPaymentRow(payment, amountsVisible, tag,
+                                        onOpen = if (canOpen) ({ onOpenPayment(recurring.id, payment) }) else null)
+                                } else Text(
                                     "${mobileRecurringDateLabel(payment.dateIso)} · ${displayAmount(payment.amount)}" +
                                         if (payment.legacyTransactionId != null) " · Ιστορική κατανομή" else "",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.testTag("mobile_recurring_payment_${index}_$paymentIndex"),
+                                    modifier = Modifier.testTag(tag),
                                 )
                             }
                             if (shown < recurring.actualPaymentHistory.size) {

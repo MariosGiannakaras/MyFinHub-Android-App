@@ -20,39 +20,44 @@ private fun JsonObject.strictPrice(key: String): Double? =
     (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.let { number(key) }
         ?.takeIf { it <= 1_000_000_000 && (exactCanonicalMoneyCentsOrNull(it) ?: 0L) > 0L }
 
-/** No inferred backfill. Validate the complete history and its mirrored latest
- * preset, then select the point by the obligation's due date, not cash date. */
-internal fun CanonicalRecurringItem.canonicalRecurringPriceAt(
-    due: LocalDate,
-): CanonicalRecurringExpectedAmount? {
-    fun expected(item: CanonicalRecurringItem): CanonicalRecurringExpectedAmount? =
-        runCatching {
-            require((exactCanonicalMoneyCentsOrNull(item.amount) ?: 0L) > 0L)
-            item.canonicalExpectedAmount()
-        }.getOrNull()
-    val raw = priceHistory ?: return expected(this)
-    val rows = raw as? JsonArray ?: return null
+internal data class CanonicalRecurringDatedPricePoint(
+    val date: LocalDate,
+    val price: CanonicalRecurringExpectedAmount,
+)
+
+private fun CanonicalRecurringItem.validatedRecurringPreset(): CanonicalRecurringExpectedAmount? =
+    runCatching {
+        require((exactCanonicalMoneyCentsOrNull(amount) ?: 0L) > 0L)
+        canonicalExpectedAmount()
+    }.getOrNull()
+
+/** Validate the full schedule and its mirrored latest preset. Never infer a backfill. */
+internal fun CanonicalRecurringItem.canonicalDatedPricePoints(): List<CanonicalRecurringDatedPricePoint>? {
+    val rows = priceHistory as? JsonArray ?: return null
     if (rows.isEmpty() || rows.size > 240) return null
-    var last: LocalDate? = null
-    var selected: CanonicalRecurringExpectedAmount? = null
-    var latest: CanonicalRecurringExpectedAmount? = null
+    val points = mutableListOf<CanonicalRecurringDatedPricePoint>()
     for (element in rows) {
         val point = element as? JsonObject ?: return null
         val day = point.strictText("effectiveDate")?.let(::strictRecurringDate) ?: return null
-        if (last?.let { day <= it } == true) return null
+        if (points.lastOrNull()?.date?.let { day <= it } == true) return null
         val mode = point.strictText("amountMode") ?: return null
         val amount = point.strictPrice("amount") ?: return null
         val low = if ("estimateMin" in point) point.strictPrice("estimateMin") ?: return null else null
         val high = if ("estimateMax" in point) point.strictPrice("estimateMax") ?: return null else null
-        val price = expected(copy(amount = amount, amountMode = mode, estimateMin = low,
+        val price = copy(amount = amount, amountMode = mode, estimateMin = low,
             estimateMax = high, estimateMinPresent = low != null, estimateMaxPresent = high != null,
-            priceHistory = null)) ?: return null
-        latest = price
-        last = day
-        if (day <= due) selected = price
+            priceHistory = null).validatedRecurringPreset() ?: return null
+        points += CanonicalRecurringDatedPricePoint(day, price)
     }
-    return selected.takeIf { latest == expected(this) }
+    return points.takeIf { it.last().price == validatedRecurringPreset() }
 }
+
+/** Select by obligation due date, not the cash posting date. */
+internal fun CanonicalRecurringItem.canonicalRecurringPriceAt(
+    due: LocalDate,
+): CanonicalRecurringExpectedAmount? =
+    if (priceHistory == null) validatedRecurringPreset()
+    else canonicalDatedPricePoints()?.lastOrNull { it.date <= due }?.price
 
 internal fun CanonicalFinanceDocument.hasExpandedRecurringProjection(item: CanonicalRecurringItem): Boolean =
     item.priceHistory != null || state.array("events").filterIsInstance<JsonObject>()

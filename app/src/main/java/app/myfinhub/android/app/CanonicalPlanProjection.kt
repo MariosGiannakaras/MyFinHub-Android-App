@@ -17,6 +17,9 @@ import app.myfinhub.android.core.data.nextCanonicalRecurringDate
 import app.myfinhub.android.core.data.hasExpandedRecurringProjection
 import app.myfinhub.android.core.data.expandedRecurringCycles
 import app.myfinhub.android.core.data.canonicalRecurringPriceAt
+import app.myfinhub.android.core.data.canonicalDatedPricePoints
+import app.myfinhub.android.core.data.exactCanonicalMoneyCentsOrNull
+import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.core.data.recurringCycleRemaining
 import app.myfinhub.android.core.data.bool
 import app.myfinhub.android.core.data.canonicalAccounts
@@ -52,6 +55,7 @@ import app.myfinhub.android.feature.plan.PlannedKind
 import app.myfinhub.android.feature.plan.PlannedUrgency
 import app.myfinhub.android.feature.plan.RecurringManageItem
 import app.myfinhub.android.feature.plan.RecurringActualPaymentRow
+import app.myfinhub.android.feature.plan.RecurringPricePointRow
 import app.myfinhub.android.feature.plan.ScheduledManageItem
 import app.myfinhub.android.feature.plan.ScheduledAccountOption
 import java.time.LocalDate
@@ -289,6 +293,11 @@ internal fun projectCanonicalPlanState(
             title = recurring.name,
             amount = if (expanded) price?.amount ?: Double.NaN else recurring.amount,
             explicitCyclePayment = expanded,
+            hasDatedPriceHistory = recurring.priceHistory != null,
+            datedPricePoints = recurring.canonicalDatedPricePoints().orEmpty().map { point ->
+                RecurringPricePointRow(point.date.toString(), point.price.amount,
+                    point.price.confidence == "estimated", point.price.min, point.price.max)
+            },
             status = recurring.effectiveStatus,
             nextDueDateIso = (if (expanded) cycles?.overdue?.firstOrNull() ?: cycles?.next
                 else document.nextCanonicalRecurringDate(recurring, today))?.toString().orEmpty(),
@@ -310,6 +319,8 @@ internal fun projectCanonicalPlanState(
                 RecurringActualPaymentRow(
                     eventId = record.eventId, dateIso = record.dateIso, amount = record.amount,
                     legacyTransactionId = record.legacyTransactionId,
+                    cycleDueDateIso = record.cycleDueDateIso,
+                    cycleSettled = record.cycleSettled,
                 )
             },
             amountMode = if (expanded && price != null) {
@@ -636,4 +647,25 @@ private fun Double.toPlainPlanMoney(): String = if (this % 1.0 == 0.0) {
     toLong().toString()
 } else {
     String.format(Locale.US, "%.2f", this)
+}
+
+
+/** Read navigation only: exact current service, payment and physical event.
+ * Never route historical allocations, stale/ambiguous or pending rows. */
+internal fun recurringPaymentActivityTarget(
+    plan: PlanUiState,
+    activity: ActivityUiState,
+    serviceId: String,
+    payment: RecurringActualPaymentRow,
+): String? {
+    if (payment.legacyTransactionId != null || serviceId.isBlank()) return null
+    val service = plan.recurringManageItems.singleOrNull { it.id == serviceId } ?: return null
+    if (service.actualPaymentHistory.singleOrNull { it.eventId == payment.eventId } != payment) return null
+    val item = activity.uniqueItem(payment.eventId) ?: return null
+    if (item.isLegacyTransaction || item.canonicalSourceOrdinal < 0 || item.canonicalKind != "expense" ||
+        item.pendingSync || item.recurringPaymentServiceId != serviceId ||
+        item.rawDate != payment.dateIso || item.recurringCycleDueDate != payment.cycleDueDateIso ||
+        item.recurringCycleSettled != payment.cycleSettled) return null
+    val cents = exactCanonicalMoneyCentsOrNull(payment.amount)?.takeIf { it > 0 } ?: return null
+    return item.id.takeIf { exactCanonicalMoneyCentsOrNull(abs(item.amount)) == cents }
 }

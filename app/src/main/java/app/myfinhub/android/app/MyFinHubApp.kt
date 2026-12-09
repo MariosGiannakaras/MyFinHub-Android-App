@@ -1058,6 +1058,14 @@ internal fun MyFinHubAppContent(
                         items = planState.recurringManageItems,
                         onBack = { planBackStack.removeLastOrNull() },
                         onOpenManagement = { planBackStack.pushIfNew(AppRoute.PlanRecurringManage) },
+                        canOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment) != null
+                        },
+                        onOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment)?.let {
+                                activeBackStack.pushIfNew(AppRoute.ActivityDetail(it))
+                            }
+                        },
                     )
                 }
                 entry<AppRoute.PlanRecurringManage> {
@@ -1091,6 +1099,14 @@ internal fun MyFinHubAppContent(
                         mutationBlocked = planMutationInFlight || planMutationBlocked,
                         paymentAccountAvailable = eligiblePayers.isNotEmpty(),
                         paymentAccountIds = eligiblePayers,
+                        canOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment) != null
+                        },
+                        onOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment)?.let {
+                                activeBackStack.pushIfNew(AppRoute.ActivityDetail(it))
+                            }
+                        },
                     )
                 }
                 entry<AppRoute.PlanScheduled> {

@@ -6,6 +6,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -112,6 +117,42 @@ class NativeRecurringManagementJourneyComposeTest {
         }
         // The actual Quick Entry screen opens; no financial event was saved.
         rule.onNodeWithContentDescription("Πίσω").assertExists()
+    }
+
+    @Test fun paymentHistoryOpensCanonicalDetailAndReturnsToEachPlanContext() {
+        val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","name":"Cash","kind":"cash"}],
+              "recurring":[{"id":"bill","name":"Synthetic bill","active":true,"amount":20,
+                "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30",
+                "amountMode":"fixed","priceHistory":[{"effectiveDate":"2026-11-01","amount":10,"amountMode":"fixed"},
+                {"effectiveDate":"2026-12-01","amount":20,"amountMode":"fixed"}]}]},
+              "state":{"events":[{"id":"payment","kind":"expense","recurringId":"bill",
+                "date":"2026-12-02","amount":4,"category":"Home","accountId":"cash","note":"Actual payment",
+                "legs":[{"accountId":"cash","amount":-4}],
+                "recurringCycle":{"dueDate":"2026-11-30","settled":false}}]}}
+        """.trimIndent()).jsonObject)
+        val product = projectCanonicalProduct(document, LocalDate.parse("2026-12-09"))
+        rule.setContent { MyFinHubTheme {
+            MyFinHubAppContent(
+                legacyTestInitialDestination = TopLevelDestination.PLAN,
+                homeState = syntheticHomeUiState(), onHomeAction = {},
+                planState = product.planState, activityState = product.activityState,
+                quickEntryState = product.quickEntryState,
+                onActivityAction = { error("History navigation must not mutate") },
+            )
+        } }
+        rule.onNodeWithTag("s7_plan_root").performScrollToNode(hasTestTag("s7_recurring_management_link"))
+        rule.onNodeWithTag("s7_recurring_management_link").performClick()
+        rule.onNodeWithTag("mobile_recurring_payment_0_0").performScrollTo().performClick()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Μερική πληρωμή"))
+        rule.onNodeWithContentDescription("Πίσω").performClick()
+        rule.onNodeWithTag("mobile_recurring_overview").assertExists()
+        rule.onNodeWithTag("mobile_recurring_manage_open").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_edit_bill").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag("recurring_actual_history_bill_0").performScrollTo().performClick()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Μερική πληρωμή"))
+        rule.onNodeWithContentDescription("Πίσω").performClick()
+        rule.onNodeWithTag("recurring_management_root").assertExists()
     }
 
     @Test fun missingOrAmbiguousPayerDisablesLiveFinancialAction() {

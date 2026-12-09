@@ -322,6 +322,9 @@ val physicalActivityItems = buildActivityItems(
         cycleRows[item.id]?.singleOrNull()?.get("recurringCycle") as? JsonObject else null
     val cycleProtected = !item.isLegacyTransaction && item.id in cycleProtectedIds
     item.copy(
+        recurringPaymentServiceId = if (!item.isLegacyTransaction && activitySourceIdCounts[item.id] == 1)
+            cycleRows[item.id]?.singleOrNull()?.takeIf { it.string("kind") == "expense" }
+                ?.string("recurringId")?.takeIf(String::isNotBlank) else null,
         recurringCycleProtected = cycleProtected,
         recurringCycleReview = if (cycleProtected && activitySourceIdCounts[item.id] == 1 && cycle != null)
             document.captureRecurringCycleActivityReview(item.id) else null,

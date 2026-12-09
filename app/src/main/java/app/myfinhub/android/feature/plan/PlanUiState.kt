@@ -63,6 +63,16 @@ data class RecurringManageItem(
     /** Append-only to preserve older positional screen/demo constructors. */
     val amountValidationError: String? = null,
     val explicitCyclePayment: Boolean = false,
+    val hasDatedPriceHistory: Boolean = false,
+    val datedPricePoints: List<RecurringPricePointRow> = emptyList(),
+)
+
+data class RecurringPricePointRow(
+    val effectiveDateIso: String,
+    val amount: Double,
+    val estimated: Boolean,
+    val estimateMin: Double? = null,
+    val estimateMax: Double? = null,
 )
 
 /** Web actual payments: no additional persisted finance data. */
@@ -71,6 +81,8 @@ data class RecurringActualPaymentRow(
     val dateIso: String,
     val amount: Double,
     val legacyTransactionId: String? = null,
+    val cycleDueDateIso: String? = null,
+    val cycleSettled: Boolean? = null,
 )
 
 data class ScheduledManageItem(

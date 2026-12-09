@@ -102,6 +102,30 @@ class RecurringCycleQuickEntryBridgeTest {
         assertNotNull(projectQuickEntryState(removed,today,confirmed).recurringCycleProblem)
     }
 
+    @Test fun linkedHistoryTargetsOnlyTheExactCurrentPhysicalExpenseAndShowsDatedPrices() {
+        val projection = projectCanonicalProduct(document, today)
+        val plan = projection.planState
+        val activity = projection.activityState
+        val owner = plan.recurringManageItems.single()
+        assertTrue(owner.hasDatedPriceHistory)
+        assertEquals(listOf("2026-11-01", "2026-12-01"), owner.datedPricePoints.map { it.effectiveDateIso })
+        assertEquals(listOf(10.0, 20.0), owner.datedPricePoints.map { it.amount })
+        val payment = owner.actualPaymentHistory.single()
+        assertEquals("2026-12-02", payment.dateIso)
+        assertEquals("2026-11-30", payment.cycleDueDateIso)
+        assertEquals(false, payment.cycleSettled)
+        assertEquals("old", recurringPaymentActivityTarget(plan, activity, "rent", payment))
+        assertNull(recurringPaymentActivityTarget(plan, activity, "another", payment))
+        assertNull(recurringPaymentActivityTarget(plan, activity, "rent", payment.copy(amount = 5.0)))
+        assertNull(recurringPaymentActivityTarget(plan, activity, "rent", payment.copy(legacyTransactionId = "legacy")))
+        assertNull(recurringPaymentActivityTarget(plan.copy(recurringManageItems = listOf(owner, owner)),
+            activity, "rent", payment))
+        val stale = activity.copy(items = activity.items.map { it.copy(recurringPaymentServiceId = "another") })
+        assertNull(recurringPaymentActivityTarget(plan, stale, "rent", payment))
+        val pending = activity.copy(items = activity.items.map { it.copy(pendingSync = true) })
+        assertNull(recurringPaymentActivityTarget(plan, pending, "rent", payment))
+    }
+
     @Test fun reviewedActivityCorrectionAndRemovalNeverUseOrdinaryWritePath() {
         val added = ReviewedRecurringCyclePayment.prepare(document,
             RecurringCyclePaymentDraft("rent","2026-12-09","2026-11-30",false,"cash",2.0),

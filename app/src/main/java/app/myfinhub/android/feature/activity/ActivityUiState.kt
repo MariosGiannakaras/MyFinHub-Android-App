@@ -109,6 +109,8 @@ data class ActivityItem(
     /** Only a uniquely verified active credit identity may open the card context. */
     val creditContextCardId: String? = null,
     val creditContextLabel: String? = null,
+    /** Exact canonical recurring owner for a unique physical expense. */
+    val recurringPaymentServiceId: String? = null,
     val recurringCycleProtected: Boolean = false,
     val recurringCycleReview: JsonObject? = null,
     val recurringCycleDueDate: String? = null,

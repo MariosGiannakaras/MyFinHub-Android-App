@@ -72,6 +72,8 @@ fun CanonicalRecurringManagementScreen(
     paymentAccountAvailable: Boolean = true,
     /** Null preserves older previews. Production supplies current eligible payer IDs. */
     paymentAccountIds: Set<String>? = null,
+    canOpenPayment: (String, RecurringActualPaymentRow) -> Boolean = { _, _ -> false },
+    onOpenPayment: (String, RecurringActualPaymentRow) -> Unit = { _, _ -> },
 ) {
     val showAmounts = rememberAmountVisibilityPreference()
     val selectableAccounts = remember(state.scheduledAccounts) {
@@ -199,6 +201,12 @@ fun CanonicalRecurringManagementScreen(
                                 modifier = Modifier.testTag("recurring_estimate_range_" + item.id),
                             )
                         }
+                        if (item.hasDatedPriceHistory) {
+                            RecurringDatedPriceHistory(item, showAmounts)
+                            Text("Η επεξεργασία χρονολογημένων τιμών δεν είναι ακόμη διαθέσιμη στο Android.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         // Read-only Web actual linked expense amounts, never the estimate.
                         if (uniqueId && item.lastActualPaymentAmount != null) {
                             Text(
@@ -230,7 +238,12 @@ fun CanonicalRecurringManagementScreen(
                             )
                             item.actualPaymentHistory.take(visibleActualRows.intValue)
                                 .forEachIndexed { paymentIndex, payment ->
-                                    Row(
+                                    val canOpen = canOpenPayment(item.id, payment)
+                                    if (canOpen || payment.cycleDueDateIso != null) {
+                                        RecurringLinkedPaymentRow(payment, showAmounts,
+                                            "recurring_actual_history_" + item.id + "_" + paymentIndex,
+                                            onOpen = if (canOpen) ({ onOpenPayment(item.id, payment) }) else null)
+                                    } else Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
@@ -307,7 +320,7 @@ fun CanonicalRecurringManagementScreen(
                         }
                         val editAction: @Composable (Modifier) -> Unit = { modifier ->
                             TextButton(
-                                enabled = !mutationBlocked && uniqueId,
+                                enabled = !mutationBlocked && uniqueId && !item.hasDatedPriceHistory,
                                 onClick = { editingId = item.id },
                                 modifier = modifier
                                     .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
@@ -406,7 +419,7 @@ fun CanonicalRecurringManagementScreen(
         )
     }
     val activeEdit = editingId?.let { id ->
-        state.recurringManageItems.singleOrNull { it.id == id }
+        state.recurringManageItems.singleOrNull { it.id == id && !it.hasDatedPriceHistory }
     }
     if (editingId != null && activeEdit == null && !mutationBlocked) {
         UnavailableEditorTargetDialog { editingId = null; creating = false }

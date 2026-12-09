@@ -167,6 +167,16 @@ class CanonicalRecurringEditMutationTest {
         assertEquals(original, source.raw)
     }
 
+    @Test fun legacyScalarEditorCannotBreakDatedPriceHistoryOrFuturePreset() {
+        val source = before.canonicalRecurringEditSource("seed")!!.row.updated(
+            "priceHistory", Json.parseToJsonElement("""[{"effectiveDate":"2026-01-01","amount":60,"amountMode":"fixed"}]"""))
+        val document = before.copy(raw = before.raw.updated("state",
+            before.state.updated("recurringOverrides", JsonObject(mapOf("seed" to source)))))
+        val draft = updated.copy(amount = 60.0, amountMode = "fixed", estimateMin = null, estimateMax = null)
+        assertThrows(IllegalArgumentException::class.java) { edit(document, "seed", draft).apply(document) }
+        assertEquals(source, document.canonicalRecurringEditSource("seed")!!.row)
+    }
+
     @Test fun storedEditRoundTripsExactExpectedSource() {
         val original=edit(before,"custom",CanonicalRecurringCreateDraft(
             name="TV+",amount=22.0,accountId="cash",category="Subscriptions",
