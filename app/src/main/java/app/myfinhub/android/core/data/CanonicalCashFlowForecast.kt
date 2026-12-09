@@ -110,19 +110,21 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
             omitted += "Το πάγιο «${item.name}» δεν προβλήθηκε επειδή ο λογαριασμός του δεν είναι διαθέσιμος."
             return@forEach
         }
-        val cycles = expandedRecurringCycles(item, asOf)
-        if (cycles.next == null) {
-            omitted += "Το πάγιο «${item.name}» δεν προβλήθηκε επειδή δεν υπάρχει αρκετή πληροφορία ημερομηνίας."
+        // A corrupt undated scalar must not enter the cycle engine or cash totals.
+        if (item.priceHistory == null && !item.amount.isFinite()) {
+            omitted += "Το πάγιο «${item.name}» δεν προβλήθηκε επειδή η εκτίμηση ποσού δεν είναι έγκυρη."
+            return@forEach
         }
+        val cycles = expandedRecurringCycles(item, asOf)
         for (due in cycles.forecastDates(item, end)) {
-            val remaining = recurringCycleRemaining(item, due, end)
+            val remaining = recurringCycleRemaining(item, due, end, allowLegacyForecastPreset = true)
             if (remaining == null) {
                 omitted += "Άγνωστο υπολειπόμενο ποσό: ${item.name} · $due"
                 continue
             }
             if (remaining <= 0.0) continue
             val overdue = due.isBefore(asOf)
-            val estimate = item.canonicalRecurringPriceAt(due)?.confidence == "estimated"
+            val estimate = item.canonicalRecurringForecastPriceAt(due)?.confidence == "estimated"
             val label = when {
                 overdue -> "Ληξιπρόθεσμο: ${item.name}" + if (estimate) " (εκτίμηση)" else ""
                 estimate -> "Εκτίμηση: ${item.name}"
@@ -130,6 +132,9 @@ fun CanonicalFinanceDocument.cashFlowForecast(asOf: LocalDate, horizonDays: Int)
             }
             add("forecast-recurring-${item.id}-$due", maxOf(due, asOf), "recurring", label,
                 listOf(leg(item.accountId, -remaining)), due.takeIf { overdue })
+        }
+        if (cycles.next == null) {
+            omitted += "Δεν υπάρχει αρκετή πληροφορία επόμενης ημερομηνίας για το πάγιο «${item.name}»."
         }
     }
     // Use the same Web loans.ts as-of projections as the Money/Loans screen,

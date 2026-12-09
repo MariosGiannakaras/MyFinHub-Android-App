@@ -68,6 +68,21 @@ class UnifiedRecurringReadProjectionTest {
         assertEquals(40.0,data.recurringCycleRemaining(item,LocalDate.parse("2027-01-10"),today)!!,0.001)
     }
 
+    @Test fun malformedDatedRangeDoesNotInheritUndatedForecastCompatibility() {
+        val malformed = """{"id":"rent","name":"Rent","active":true,"amount":25,
+          "amountMode":"variable","estimateMax":40,"accountId":"cash",
+          "firstExpectedDate":"2026-12-25",
+          "priceHistory":[{"effectiveDate":"2026-12-01","amount":25,
+          "amountMode":"variable","estimateMax":40}]}"""
+        val data = document(malformed)
+        val before = data.raw
+        val result = data.cashFlowForecast(today,30)
+        assertTrue(result.movements.none { it.source == "recurring" })
+        assertTrue(result.omitted.contains("Άγνωστο υπολειπόμενο ποσό: Rent · 2026-12-25"))
+        assertEquals(1000.0,result.projectedPortfolio,0.001)
+        assertEquals(before,data.raw)
+    }
+
     @Test fun reportCutoffUsesDatedPresetAndUnknownPreEvidenceIsNotLatestPrice() {
         val dated = """{"id":"dated","name":"Dated","active":true,"amount":30,"amountMode":"fixed",
           "accountId":"cash","category":"Home","day":15,

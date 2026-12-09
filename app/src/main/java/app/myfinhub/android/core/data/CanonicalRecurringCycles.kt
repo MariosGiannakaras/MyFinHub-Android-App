@@ -59,6 +59,20 @@ internal fun CanonicalRecurringItem.canonicalRecurringPriceAt(
     if (priceHistory == null) validatedRecurringPreset()
     else canonicalDatedPricePoints()?.lastOrNull { it.date <= due }?.price
 
+/**
+ * The deployed forecast retains the nominal undated legacy preset even if
+ * its optional variable range is incomplete. Keep that read-only compatibility
+ * without presenting the invalid range as trusted or weakening dated/writer validation.
+ */
+internal fun CanonicalRecurringItem.canonicalRecurringForecastPriceAt(
+    due: LocalDate,
+): CanonicalRecurringExpectedAmount? {
+    canonicalRecurringPriceAt(due)?.let { return it }
+    if (priceHistory != null || !isVariableEstimate) return null
+    return copy(estimateMin = null, estimateMax = null,
+        estimateMinPresent = false, estimateMaxPresent = false).validatedRecurringPreset()
+}
+
 internal fun CanonicalFinanceDocument.hasExpandedRecurringProjection(item: CanonicalRecurringItem): Boolean =
     item.priceHistory != null || state.array("events").filterIsInstance<JsonObject>()
         .any { it.string("recurringId") == item.id && "recurringCycle" in it }
@@ -77,6 +91,7 @@ private fun List<CanonicalAttributedRecurringPayment>.cycleDate(due: LocalDate):
 
 internal fun CanonicalFinanceDocument.recurringCycleRemaining(
     item: CanonicalRecurringItem, due: LocalDate, asOf: LocalDate,
+    allowLegacyForecastPreset: Boolean = false,
 ): Double? {
     val all = canonicalAttributedRecurringPayments(item.id, asOf)
     if (all.any { it.invalidCycle }) return null
@@ -84,7 +99,9 @@ internal fun CanonicalFinanceDocument.recurringCycleRemaining(
     if (matching.any { it.settlesCycle }) return 0.0
     val dates = matching.explicitDates(due)
     if (dates.size > 1) return null
-    val price = item.canonicalRecurringPriceAt(dates.singleOrNull() ?: due) ?: return null
+    val priceDate = dates.singleOrNull() ?: due
+    val price = (if (allowLegacyForecastPreset) item.canonicalRecurringForecastPriceAt(priceDate)
+        else item.canonicalRecurringPriceAt(priceDate)) ?: return null
     val expected = exactCanonicalMoneyCentsOrNull(price.amount) ?: return null
     var paid = 0L
     for (payment in matching) {
