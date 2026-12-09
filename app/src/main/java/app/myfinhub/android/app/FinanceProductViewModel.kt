@@ -2592,6 +2592,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 PendingMutationKind.APPEND_EVENT -> "Νέα κίνηση"
                 PendingMutationKind.SHARED_PURCHASE -> "Ομαδοποιημένη πληρωμή"
                 PendingMutationKind.LOAN_LIABILITY_PAYMENT -> "Πληρωμή δανείου"
+                PendingMutationKind.RECURRING_CYCLE_PAYMENT -> "Πληρωμή κύκλου παγίου"
                 PendingMutationKind.CONFIRM_LENDING_PLAN -> "Επιβεβαίωση προγράμματος επιστροφής"
                 PendingMutationKind.EDIT_ACTIVITY -> "Επεξεργασία κίνησης"
                 PendingMutationKind.DELETE_ACTIVITY -> "Διαγραφή κίνησης"

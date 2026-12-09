@@ -124,6 +124,12 @@ class FinanceRepository(
                                 }
                                 requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
                             }
+                            is ReviewedRecurringCyclePayment -> {
+                                require(expectedBaseline != null && RECURRING_CYCLE_WRITES_ENABLED) {
+                                    RECURRING_CYCLE_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
                             else -> error("Only a dedicated atomic finance recipe can authorize protected changes.")
                         }
                     }.isSuccess) {

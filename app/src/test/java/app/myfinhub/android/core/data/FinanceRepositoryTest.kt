@@ -453,6 +453,34 @@ class FinanceRepositoryTest {
     }
 
     @Test
+    fun explicitRecurringCycleCannotCrossClosedRepositoryGateOrOrdinarySave() = runBlocking {
+        val baselineDoc = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash"}],
+              "recurring":[{"id":"rent","name":"Rent","active":true,"amount":20,
+                "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30"}]},
+              "state":{"events":[]}}
+        """.trimIndent()).jsonObject)
+        val recipe = ReviewedRecurringCyclePayment.prepare(baselineDoc,
+            RecurringCyclePaymentDraft("rent","2026-12-09","2026-11-30",false,"cash",5.0),
+            "cycle",atomicTime)
+        val candidate = recipe.applyCandidate(baselineDoc)
+        requireExactReviewedAtomicSave(baselineDoc,candidate,recipe)
+        val api = FakeFinanceApi(
+            load = { ApiResult.Success(CanonicalFinanceEnvelope(baselineDoc,"7","saved")) },
+            save = { ApiResult.Success(CanonicalWriteReceipt("8","saved-again")) },
+        )
+        val repository = repository(api)
+        for (review in listOf(null,recipe,AppendCanonicalEvent(recipe.event,atomicTime))) {
+            repository.load(session)
+            val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+            val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
+            assertEquals(ApiFailureKind.INVALID_DATA,result.failure.kind)
+            assertEquals(baseline,result.recoverableEnvelope)
+            assertEquals(0,api.saveCalls)
+        }
+    }
+
+    @Test
     fun rawRepositoryWritePreservesUnknownEventAndRejectsRemovalBeforeTransport() = runBlocking {
         val future = Json.parseToJsonElement("""{"id":"future","date":"2026-08-22","kind":"future_posting","amount":4,"futureField":{"keep":true}}""").jsonObject
         val baseline = document.copy(raw = document.raw.updated("state", document.state.updated(

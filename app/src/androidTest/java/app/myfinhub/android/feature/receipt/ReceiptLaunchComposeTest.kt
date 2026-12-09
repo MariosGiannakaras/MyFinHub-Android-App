@@ -118,11 +118,21 @@ class ReceiptLaunchComposeTest {
             // Keep the staging surface alive until foreground clipboard access
             // has actually returned; do not start a chain of dialog/IME handoffs
             // while that system transition may still own focus.
-            composeRule.waitUntil(timeoutMillis = 10_000) {
-                composeRule.runOnIdle {
-                    composeRule.activity.window.decorView.hasWindowFocus() &&
-                        requireNotNull(copiedValueReadable).invoke()
+            var observation = "copy not yet observed"
+            try {
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.runOnIdle {
+                        val activity = composeRule.activity
+                        val focused = activity.window.decorView.hasWindowFocus()
+                        val readable = focused && requireNotNull(copiedValueReadable).invoke()
+                        val interactive = activity.getSystemService(android.os.PowerManager::class.java)?.isInteractive
+                        val locked = activity.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked
+                        observation = "focused=$focused, clipboardReadable=$readable, interactive=$interactive, keyguardLocked=$locked"
+                        readable
+                    }
                 }
+            } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                throw AssertionError("Synthetic copy staging failed: $observation", timeout)
             }
             composeRule.onNodeWithTag("test_open_after_copy").assertIsDisplayed()
                 .performTouchInput { click() }

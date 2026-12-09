@@ -81,4 +81,38 @@ class ReviewedRecurringCyclePaymentTest {
         rejected { recipe.applyCandidate(tampered) }
         assertFalse(recipe.candidateSatisfiedBy(rawAppend(recipe.applyCandidate(doc),recipe.event)))
     }
+
+    @Test fun reviewedRecipeSurvivesDurableQueueAndRequiresDedicatedGate() {
+        val recipe = prepare()
+        val candidate = recipe.applyCandidate(doc)
+        val pending = PendingCanonicalMutationIntent.fromMutation(recipe,"cycle-intent")
+        assertEquals(PendingMutationKind.RECURRING_CYCLE_PAYMENT,pending.kind)
+        assertEquals(setOf("new"),pending.affectedTransactionIds)
+        val wire = Json.parseToJsonElement(pending.payload.toString()).jsonObject
+        val restored = pending.copy(payload=wire)
+        val decoded = restored.asMutation() as ReviewedRecurringCyclePayment
+        assertEquals(candidate,decoded.applyCandidate(doc))
+        assertTrue(decoded.candidateSatisfiedBy(candidate))
+        assertFalse(restored.isSatisfiedBy(candidate))
+        assertEquals(listOf(restored),reconcileSatisfiedPendingMutations(candidate,listOf(restored)))
+        assertFalse(RECURRING_CYCLE_WRITES_ENABLED)
+        assertEquals(RECURRING_CYCLE_DEPLOYMENT_PENDING,
+            runCatching { decoded.apply(doc) }.exceptionOrNull()?.message)
+        val ordinary = PendingCanonicalMutationIntent.fromMutation(
+            DeleteCanonicalActivity("new",now),"ordinary")
+        assertEquals(listOf(restored),nextPendingReplayBatch(listOf(restored,ordinary),false))
+        assertEquals(listOf(ordinary),nextPendingReplayBatch(listOf(ordinary,restored),false))
+        assertEquals(listOf(restored,ordinary),compactPendingMutationIntents(listOf(restored),ordinary))
+        assertSame(recipe,recipe.reviewedAtomicSaveRecipeOrNull())
+        requireExactReviewedAtomicSave(doc,candidate,decoded)
+        val piggyback = candidate.copy(raw=candidate.raw.updated("state",
+            candidate.state.updated("futureState",JsonPrimitive(true))))
+        rejected { requireExactReviewedAtomicSave(doc,piggyback,decoded) }
+        val tampered = wire.updated("event",recipe.event.updated("recurringCycle",
+            recipe.event.obj("recurringCycle").updated("settled",JsonPrimitive(true))))
+        rejected { restored.copy(payload=tampered).asMutation() }
+        val staleRaw = doc.copy(raw=doc.raw.updated("state",doc.state.updated("events",
+            JsonArray(listOf(doc.state.array("events").single().jsonObject.updated("note",JsonPrimitive("Changed")))))))
+        rejected { decoded.applyCandidate(staleRaw) }
+    }
 }

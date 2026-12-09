@@ -124,6 +124,7 @@ private fun PendingCanonicalMutationIntent.activityPendingLabel(): String? {
         PendingMutationKind.APPEND_EVENT -> "προσθήκη" to "προσθήκης"
         PendingMutationKind.SHARED_PURCHASE -> "αλλαγή ομάδας" to "αλλαγής ομάδας"
         PendingMutationKind.LOAN_LIABILITY_PAYMENT -> "πληρωμή δανείου" to "πληρωμής δανείου"
+        PendingMutationKind.RECURRING_CYCLE_PAYMENT -> "πληρωμή κύκλου παγίου" to "πληρωμής κύκλου παγίου"
         PendingMutationKind.EDIT_ACTIVITY -> "επεξεργασία" to "επεξεργασίας"
         PendingMutationKind.DELETE_ACTIVITY -> "διαγραφή" to "διαγραφής"
         else -> return null
