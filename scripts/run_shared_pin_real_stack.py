@@ -17,8 +17,8 @@ from pathlib import Path
 
 # Exact Android-owned Web PR #699 isolated candidate (not merged); do not treat isolated proof as deployment.
 WEB_SHA = "315095e5d4bc34f788fcb71cbe7a1b4d74b94abc"
-# Accepted #701 + #704 integration source; never a production endpoint.
-FINANCE_WEB_SHA = "34750c56eec2486fa3e2d832da92930e2887ca0e"
+# Deployed v1.7.6 source (#702, including #713); never a production endpoint.
+FINANCE_WEB_SHA = "f0441fd31fb60b0b8bd82a83ef9588c86489c876"
 CLI = ["npx", "--yes", "supabase@2.119.0"]
 SUPABASE = "http://127.0.0.1:54321"
 WEB = "http://127.0.0.1:4317"
@@ -107,8 +107,8 @@ def safe_finance_stages(report: Path) -> list[str]:
     """Only fixed scenario stage names may leave the test result."""
     try:
         root = ET.parse(report).getroot()
-        return re.findall(r"(?m)^ISOLATED_FINANCE_STAGE=(GROUPS|LOAN_FIXTURE|LOAN_CREATE|LOAN_DENIAL|LOAN_EDIT|LOAN_REMOVE)$",
-                          root.findtext("system-out", ""))[-6:]
+        return re.findall(r"(?m)^ISOLATED_FINANCE_STAGE=(GROUPS|LOAN_FIXTURE|LOAN_CREATE|LOAN_DENIAL|LOAN_EDIT|LOAN_REMOVE|GROUP_SPLIT|CYCLE_FIXTURE|CYCLE_CREATE|CYCLE_DENIAL|CYCLE_EDIT|CYCLE_REMOVE)$",
+                          root.findtext("system-out", ""))[-12:]
     except (OSError, ET.ParseError):
         return []
 
@@ -260,7 +260,7 @@ def main(web: Path, finance_parity: bool = False) -> None:
                 print("Isolated transport categories: " + ", ".join(kinds))
             if finance_parity:
                 print("Isolated finance stages entered: " + ", ".join(safe_finance_stages(report)))
-                print("PASS: executed actual Kotlin grouped and loan finance parity against accepted isolated Web source")
+                print("PASS: executed actual Kotlin grouped, loan and recurring-cycle finance parity against isolated v1.7.6 source")
             else:
                 print("PASS: executed native independent-lock, device and account loopback proof against isolated Web PR #699 candidate")
         finally:

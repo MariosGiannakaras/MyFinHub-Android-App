@@ -69,8 +69,10 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
             report = Path(tmp) / "test.xml"
             report.write_text("<testsuite><system-out>ISOLATED_FINANCE_STAGE=GROUPS\n"
                               "ISOLATED_FINANCE_STAGE=PRIVATE_VALUE\n"
-                              "ISOLATED_FINANCE_STAGE=LOAN_CREATE</system-out></testsuite>")
-            self.assertEqual(safe_finance_stages(report), ["GROUPS", "LOAN_CREATE"])
+                              "ISOLATED_FINANCE_STAGE=LOAN_CREATE\n"
+                              "ISOLATED_FINANCE_STAGE=GROUP_SPLIT\n"
+                              "ISOLATED_FINANCE_STAGE=CYCLE_DENIAL</system-out></testsuite>")
+            self.assertEqual(safe_finance_stages(report), ["GROUPS", "LOAN_CREATE", "GROUP_SPLIT", "CYCLE_DENIAL"])
 
     def test_report_must_prove_execution_not_skip_or_empty_suite(self):
         name = "nativeIndependentLockAgainstRealLocalStack"

@@ -25,6 +25,7 @@ internal suspend fun runDisposableFinanceParity(
         System.getenv("MYFINHUB_RUN_ISOLATED_FINANCE_PARITY") == "1")
     assertFalse(SHARED_PURCHASE_WRITES_ENABLED)
     assertFalse(LOAN_LIABILITY_WRITES_ENABLED)
+    assertFalse(RECURRING_CYCLE_WRITES_ENABLED)
     var current = baseline
     val day = "2026-10-28"
     val asOf = "2026-10-31"
@@ -187,4 +188,111 @@ internal suspend fun runDisposableFinanceParity(
     assertEquals(4,loanRow().remainingInstallments)
     assertEquals(100.0,(loanRow().principal as CanonicalLoanPrincipalProjection.Known).principal,0.00001)
     assertFalse(projectCanonicalProduct(current.document,LocalDate.parse(asOf)).activityState.items.any { it.id == draft.id })
+
+    println("ISOLATED_FINANCE_STAGE=GROUP_SPLIT")
+    val parts = Json.parseToJsonElement("""[
+        {"id":"qa-part-one","kind":"expense","label":"First","category":"Synthetic expense","amount":1.25},
+        {"id":"qa-part-two","kind":"expense","label":"Second","category":"Synthetic expense","amount":1.25}
+    ]""") as JsonArray
+    val splitId = "qa-parity-split"
+    val ownId = "qa-parity-split-own"
+    val splitDraft = different.copy(personalParts = parts, note = "Synthetic split personal share")
+    group(AtomicSharedPurchaseMutation.replace(current.document, splitDraft, splitId, ownId, now()))
+    checkFlow(250,-500,250)
+    val split = row(ownId)
+    assertEquals("split",split.string("kind"))
+    assertEquals(2,split.array("parts").size)
+    val splitProjection = projectCanonicalProduct(current.document,LocalDate.parse(asOf)).activityState.items
+    assertEquals(1,splitProjection.count { it.id == splitId })
+    assertFalse(splitProjection.any { it.id == ownId })
+    assertEquals(250L,splitProjection.single { it.id == splitId }.sharedPurchase!!.personalCents)
+    // Older clients must not change a personal child in isolation, even when
+    // the total stays balanced and the child still looks like a valid split.
+    reject(changeRows { row ->
+        if (row.string("id") != ownId) row else row.updated("parts", JsonArray(
+            row.array("parts").mapIndexed { index, part ->
+                (part as JsonObject).updated("amount",JsonPrimitive(if (index == 0) 1.0 else 1.5))
+            }))
+    },current.revision,ApiFailureKind.INVALID_DATA)
+    val revisedParts = JsonArray(parts.mapIndexed { index, part ->
+        (part as JsonObject).updated("amount",JsonPrimitive(if (index == 0) 1.0 else 1.5))
+    })
+    group(AtomicSharedPurchaseMutation.replace(current.document,
+        splitDraft.copy(personalParts = revisedParts),splitId,null,now(),snapshot(splitId)))
+    checkFlow(250,-500,250)
+    group(AtomicSharedPurchaseMutation.remove(current.document,snapshot(splitId),now()))
+    checkFlow(0,0,0)
+
+    println("ISOLATED_FINANCE_STAGE=CYCLE_FIXTURE")
+    val serviceId = "qa-parity-recurring-cycle"
+    val service = CreateCanonicalRecurring(serviceId,now(),CanonicalRecurringCreateDraft(
+        name = "Synthetic recurring cycle", amount = 12.0, accountId = cash, category = category,
+        day = 18, firstExpectedDate = "2026-10-18",
+    )).newRow()
+    // The dated-price editor is not implemented yet. Use a disposable fixture
+    // matching the accepted #713 Web contract, not an ordinary Android writer.
+    val dated = service.updated("amount",JsonPrimitive(14.99)).updated("priceHistory",
+        Json.parseToJsonElement("""[
+            {"effectiveDate":"2026-10-17","amount":12,"amountMode":"fixed"},
+            {"effectiveDate":"2026-11-18","amount":14.99,"amountMode":"fixed"}
+        ]"""))
+    val fixture = current.document.copy(raw = current.document.raw.updated("state",
+        current.document.state.updated("recurringCustom",JsonArray(
+            current.document.state.array("recurringCustom") + dated)))
+        .updated("updatedAt",JsonPrimitive(now())))
+    write("dated recurring fixture",fixture)
+    fun serviceItem() = current.document.allCanonicalRecurringItems().single { it.id == serviceId }
+    val due = LocalDate.parse("2026-10-18")
+    val futureDue = LocalDate.parse("2026-11-18")
+    val today = LocalDate.parse(asOf)
+    assertEquals(12.0,serviceItem().canonicalRecurringPriceAt(due)!!.amount,0.00001)
+    assertEquals(14.99,serviceItem().canonicalRecurringPriceAt(futureDue)!!.amount,0.00001)
+    checkFlow(0,0,0)
+    suspend fun cycle(recipe: ReviewedRecurringCyclePayment) {
+        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-cycle")
+            .asMutation() as ReviewedRecurringCyclePayment
+        val candidate = durable.applyCandidate(current.document)
+        requireExactReviewedAtomicSave(current.document,candidate,durable)
+        write("cycle candidate",candidate)
+        assertTrue(durable.candidateSatisfiedBy(current.document))
+        assertFalse(durable.satisfiedBy(current.document))
+    }
+    val cycleId = "qa-parity-partial-cycle"
+    val payment = RecurringCyclePaymentDraft(serviceId,day,due.toString(),false,cash,5.0,
+        note = "Synthetic late partial payment")
+    println("ISOLATED_FINANCE_STAGE=CYCLE_CREATE")
+    cycle(ReviewedRecurringCyclePayment.prepare(current.document,payment,cycleId,now()))
+    checkFlow(500,-500,0)
+    assertEquals(day,row(cycleId).string("date"))
+    assertEquals(due.toString(),row(cycleId).obj("recurringCycle").string("dueDate"))
+    assertEquals(JsonPrimitive(false),row(cycleId).obj("recurringCycle")["settled"])
+    assertEquals(7.0,current.document.recurringCycleRemaining(serviceItem(),due,today)!!,0.00001)
+    val projectedPayment = projectCanonicalProduct(current.document,today).planState
+        .recurringManageItems.single { it.id == serviceId }.actualPaymentHistory.single()
+    assertEquals(day,projectedPayment.dateIso)
+    assertEquals(due.toString(),projectedPayment.cycleDueDateIso)
+    assertEquals(false,projectedPayment.cycleSettled)
+    println("ISOLATED_FINANCE_STAGE=CYCLE_DENIAL")
+    reject(changeRows { row ->
+        if (row.string("id") == cycleId) row.updated("recurringCycle",null) else row
+    },current.revision,ApiFailureKind.INVALID_DATA)
+    val stripped = current.document.copy(raw = current.document.raw.updated("state",
+        current.document.state.updated("recurringCustom",JsonArray(
+            current.document.state.array("recurringCustom").map { element ->
+                val row = element as JsonObject
+                if (row.string("id") == serviceId) row.updated("priceHistory",null) else row
+            }))).updated("updatedAt",JsonPrimitive(now())))
+    reject(stripped,current.revision,ApiFailureKind.INVALID_DATA)
+    println("ISOLATED_FINANCE_STAGE=CYCLE_EDIT")
+    cycle(ReviewedRecurringCyclePayment.correct(current.document,row(cycleId),
+        payment.copy(amount = 6.0,settled = true),now()))
+    checkFlow(600,-600,0)
+    assertEquals(0.0,current.document.recurringCycleRemaining(serviceItem(),due,today)!!,0.00001)
+    assertEquals(14.99,serviceItem().canonicalRecurringPriceAt(futureDue)!!.amount,0.00001)
+    println("ISOLATED_FINANCE_STAGE=CYCLE_REMOVE")
+    cycle(ReviewedRecurringCyclePayment.remove(current.document,row(cycleId),now()))
+    checkFlow(0,0,0)
+    assertEquals(12.0,current.document.recurringCycleRemaining(serviceItem(),due,today)!!,0.00001)
+    assertEquals(2,serviceItem().canonicalDatedPricePoints()!!.size)
+    assertFalse(projectCanonicalProduct(current.document,today).activityState.items.any { it.id == cycleId })
 }
