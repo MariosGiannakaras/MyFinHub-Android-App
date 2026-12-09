@@ -138,7 +138,7 @@ private fun JsonObject.toCycleDraft(): RecurringCyclePaymentDraft {
 
 /** Fence both the effective definition and actual attributed history. Include
  * complete raw linked event rows rather than only their rounded projections. */
-private fun CanonicalFinanceDocument.cyclePaymentReview(recurringId: String): JsonObject {
+internal fun CanonicalFinanceDocument.cyclePaymentReview(recurringId: String): JsonObject {
     val source = requireNotNull(canonicalRecurringEditSource(recurringId))
     require(source.row.string("id") == recurringId)
     val raw = state.array("events")

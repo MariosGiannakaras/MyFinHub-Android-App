@@ -288,6 +288,7 @@ internal fun projectCanonicalPlanState(
             id = recurring.id,
             title = recurring.name,
             amount = if (expanded) price?.amount ?: Double.NaN else recurring.amount,
+            explicitCyclePayment = expanded,
             status = recurring.effectiveStatus,
             nextDueDateIso = (if (expanded) cycles?.overdue?.firstOrNull() ?: cycles?.next
                 else document.nextCanonicalRecurringDate(recurring, today))?.toString().orEmpty(),

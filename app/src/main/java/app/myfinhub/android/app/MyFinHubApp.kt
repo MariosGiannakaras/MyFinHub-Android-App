@@ -1255,7 +1255,9 @@ internal fun recurringPaymentQuickEntryPrefillActions(
         add(QuickEntryAction.RecurringChanged(recurring.id, recurring.category))
         add(QuickEntryAction.AccountChanged(recurring.accountId))
         add(QuickEntryAction.NoteChanged(recurring.title.trim().ifEmpty { "Πάγια πληρωμή" }))
-        if (recurring.amountMode == "fixed" && recurring.amountValidationError == null &&
+        if (recurring.explicitCyclePayment) {
+            add(QuickEntryAction.StartRecurringCycle(recurring.nextDueDateIso))
+        } else if (recurring.amountMode == "fixed" && recurring.amountValidationError == null &&
             recurring.amount.isFinite() && recurring.amount > 0.0 &&
             recurring.amount.toString().toCurrencyCentsOrNull() != null
         ) {

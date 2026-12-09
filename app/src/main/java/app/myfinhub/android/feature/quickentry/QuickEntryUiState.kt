@@ -183,6 +183,14 @@ data class QuickEntryUiState(
     val reimbursementAccountId: String = "",
     /** Personal share only; gross amount remains independent of splitParts. */
     val personalSplitEnabled: Boolean = false,
+    val recurringCycleMode: Boolean = false,
+    val recurringDueDate: String = "",
+    val recurringSettled: Boolean = true,
+    val recurringDuplicateWarning: Boolean = false,
+    val recurringDuplicateConfirmed: Boolean = false,
+    val recurringCycleReview: kotlinx.serialization.json.JsonObject? = null,
+    val recurringCycleProblem: String? = null,
+    val recurringCycleAvailable: Boolean = false,
 ) {
     /** Pending inbox record is reserved until this unsaved reviewed draft is reset or saved. */
     val activeBankSmsDraftId: String?
@@ -267,6 +275,10 @@ sealed interface QuickEntryAction {
     data class StatementChanged(val id: String) : QuickEntryAction
     /** Carry the Web recurring category even when it was retired from current settings. */
     data class RecurringChanged(val id: String, val category: String? = null) : QuickEntryAction
+    data class StartRecurringCycle(val dueDate: String) : QuickEntryAction
+    data class RecurringDueDateChanged(val date: String) : QuickEntryAction
+    data class RecurringSettlementChanged(val settled: Boolean) : QuickEntryAction
+    data class ConfirmRecurringDuplicate(val confirmed: Boolean) : QuickEntryAction
     data class CounterpartyChanged(val id: String) : QuickEntryAction
     data class PersonChanged(val value: String) : QuickEntryAction
     data class ExpectedReturnDateChanged(val value: String) : QuickEntryAction
@@ -307,8 +319,8 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
     else state.changed(amountText = action.value)
     is QuickEntryAction.DateChanged -> state.changed(dateText = action.value, statementId = "")
     is QuickEntryAction.NoteChanged -> state.changed(note = action.value)
-    is QuickEntryAction.CategoryChanged -> state.changed(category = action.value, subcategory = "")
-    is QuickEntryAction.SubcategoryChanged -> state.changed(subcategory = action.value)
+    is QuickEntryAction.CategoryChanged -> if (state.recurringCycleMode) state else state.changed(category = action.value, subcategory = "")
+    is QuickEntryAction.SubcategoryChanged -> if (state.recurringCycleMode) state else state.changed(subcategory = action.value)
     is QuickEntryAction.AccountChanged -> state.changed(accountId = action.id)
     is QuickEntryAction.FromAccountChanged -> state.changed(fromAccountId = action.id)
     is QuickEntryAction.ToAccountChanged -> state.changed(toAccountId = action.id)
@@ -320,13 +332,22 @@ fun reduceQuickEntry(state: QuickEntryUiState, action: QuickEntryAction): QuickE
         val options = if (category != null && state.expenseCategories.none { it.name == category }) {
             state.expenseCategories + QuickEntryCategoryOption(category)
         } else state.expenseCategories
-        state.copy(expenseCategories = options).changed(
+        state.clearRecurringCycle().copy(expenseCategories = options).changed(
             recurringId = id,
             category = category ?: state.category,
             subcategory = if (category != null) "" else state.subcategory,
         )
     }
-    is QuickEntryAction.CounterpartyChanged -> state.changed(counterpartyId = action.id)
+    is QuickEntryAction.StartRecurringCycle -> if (state.kind != QuickEntryKind.EXPENSE || state.recurringId.isBlank()) state
+        else state.clearRecurringCycle().copy(recurringCycleMode = true, recurringDueDate = action.dueDate,
+            amountText = "", counterpartyId = "", contextualStart = true).changed()
+    is QuickEntryAction.RecurringDueDateChanged -> if (!state.recurringCycleMode) state
+        else state.copy(recurringDueDate = action.date, amountText = "").changed()
+    is QuickEntryAction.RecurringSettlementChanged -> if (!state.recurringCycleMode) state
+        else state.copy(recurringSettled = action.settled).changed()
+    is QuickEntryAction.ConfirmRecurringDuplicate -> if (!state.recurringCycleMode) state
+        else state.changed().copy(recurringDuplicateConfirmed = action.confirmed && state.recurringDuplicateWarning)
+    is QuickEntryAction.CounterpartyChanged -> if (state.recurringCycleMode) state else state.changed(counterpartyId = action.id)
     is QuickEntryAction.PersonChanged -> state.changed(person = action.value)
     is QuickEntryAction.ExpectedReturnDateChanged -> state.changed(expectedReturnDateText = action.value)
     is QuickEntryAction.ActualBalanceChanged -> state.changed(actualBalanceText = action.value)
@@ -443,7 +464,7 @@ private fun startBlankDraft(state: QuickEntryUiState, action: QuickEntryAction.S
 
 private fun selectKind(state: QuickEntryUiState, kind: QuickEntryKind): QuickEntryUiState {
     // A reviewed bank event must keep its type and stable inbox identity until explicit discard.
-    if (state.kind == kind || state.bankAlertDraft) return state
+    if (state.kind == kind || state.bankAlertDraft || state.recurringCycleMode) return state
     val previousKind = state.kind
     val categoryOptions = if (kind == QuickEntryKind.INCOME) state.incomeCategories else state.expenseCategories
     val canKeepCategory = previousKind.usesCategory &&
@@ -604,6 +625,7 @@ private fun QuickEntryUiState.changed(
     expectedReturnDateText = expectedReturnDateText,
     actualBalanceText = actualBalanceText,
     reviewedReconciliation = null,
+    recurringDuplicateConfirmed = false,
     validationMessage = null,
     savedSummary = null,
     persisted = false,
@@ -703,10 +725,16 @@ private fun prefillReceipt(state: QuickEntryUiState, value: ReceiptPrefill): Qui
     )
 }
 
+private fun QuickEntryUiState.clearRecurringCycle() = copy(
+    recurringCycleMode = false, recurringDueDate = "", recurringSettled = true,
+    recurringDuplicateWarning = false, recurringDuplicateConfirmed = false,
+    recurringCycleReview = null, recurringCycleProblem = null, recurringCycleAvailable = false,
+)
+
 private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
     val categoryOptions = if (state.kind == QuickEntryKind.INCOME) state.incomeCategories else state.expenseCategories
     val category = categoryOptions.firstOrNull()?.name.orEmpty()
-    return state.copy(
+    return state.clearRecurringCycle().copy(
         accountId = if (state.debitExpenseRequiresAccountChoice) {
             state.defaultExpenseAccountId.takeIf { idExists(state, it) }.orEmpty()
         } else state.accountId,
@@ -750,6 +778,19 @@ private fun resetDraft(state: QuickEntryUiState): QuickEntryUiState {
 private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
     val date = runCatching { LocalDate.parse(state.dateText) }.getOrNull()
         ?: return state.invalid("Συμπλήρωσε έγκυρη ημερομηνία.")
+    if (state.recurringCycleMode) {
+        state.recurringCycleProblem?.let { return state.invalid(it) }
+        if (state.recurringId.isBlank() || state.kind != QuickEntryKind.EXPENSE || state.isGroupedExpense ||
+            state.multiFunding || state.feeEnabled || state.counterpartyId.isNotBlank())
+            return state.invalid("Μη έγκυρη συνδεδεμένη πληρωμή παγίου.")
+        if (app.myfinhub.android.core.data.strictRecurringDate(state.recurringDueDate) == null ||
+            app.myfinhub.android.core.data.strictRecurringDate(state.dateText) == null)
+            return state.invalid("Συμπλήρωσε έγκυρη ημερομηνία κύκλου και πληρωμής.")
+        if (state.recurringCycleReview == null) return state.invalid("Άνοιξε ξανά το πάγιο για έλεγχο.")
+        if (state.recurringDuplicateWarning && !state.recurringDuplicateConfirmed)
+            return state.invalid("Επιβεβαίωσε την πιθανή διπλή πληρωμή.")
+        if (!state.recurringCycleAvailable) return state.invalid(app.myfinhub.android.core.data.RECURRING_CYCLE_DEPLOYMENT_PENDING)
+    }
     if (state.personalSplitEnabled && !state.isGroupedExpense) return state.invalid("Μη έγκυρη κατανομή προσωπικού εξόδου.")
     if (state.isGroupedExpense) {
         state.sharedPurchaseProblem()?.let { return state.invalid(it) }
@@ -854,10 +895,10 @@ private fun validateAndPreview(state: QuickEntryUiState): QuickEntryUiState {
         }
     }
 
-    if (state.kind.usesCategory && state.activeCategoryOptions.none { it.name == state.category }) {
+    if (!state.recurringCycleMode && state.kind.usesCategory && state.activeCategoryOptions.none { it.name == state.category }) {
         return state.invalid("Διάλεξε διαθέσιμη κατηγορία.")
     }
-    if (state.subcategory.isNotBlank() && state.subcategory !in state.activeSubcategoryOptions) {
+    if (!state.recurringCycleMode && state.subcategory.isNotBlank() && state.subcategory !in state.activeSubcategoryOptions) {
         return state.invalid("Διάλεξε διαθέσιμη υποκατηγορία.")
     }
 

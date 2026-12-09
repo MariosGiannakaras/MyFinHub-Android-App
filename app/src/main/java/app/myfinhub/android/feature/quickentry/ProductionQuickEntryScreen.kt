@@ -270,7 +270,23 @@ fun ProductionQuickEntryScreen(
                 )
             }
             Text("Τύπος", style = MaterialTheme.typography.labelLarge)
-            if (state.bankAlertDraft) {
+            if (state.recurringCycleMode) {
+                Text("Έξοδο · πληρωμή παγίου")
+                ProductionDateChoice(value = state.recurringDueDate,
+                    onValueChange = { onAction(QuickEntryAction.RecurringDueDateChanged(it)) },
+                    label = "Κύκλος υποχρέωσης · λήξη", errorMessage = null, enabled = editorEnabled)
+                CompactChoice(label = "Κάλυψη κύκλου", selectedId = if (state.recurringSettled) "settled" else "partial",
+                    choices = listOf("settled" to "Εξοφλήθηκε", "partial" to "Μερική πληρωμή"),
+                    enabled = editorEnabled, onSelected = { onAction(QuickEntryAction.RecurringSettlementChanged(it == "settled")) })
+                if (state.recurringDuplicateWarning) {
+                    Text("Πιθανή διπλή πληρωμή. Έλεγξε τον κύκλο και το ποσό.", style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = state.recurringDuplicateConfirmed, enabled = editorEnabled,
+                            onCheckedChange = { onAction(QuickEntryAction.ConfirmRecurringDuplicate(it)) })
+                        Text("Επιβεβαιώνω την πληρωμή", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else if (state.bankAlertDraft) {
                 Text(state.kind.label, modifier = Modifier.testTag("quick_entry_bank_fixed_kind"))
                 Text(
                     "Ο τύπος προέρχεται από το SMS. Για άλλη κίνηση, απόρριψε την καταχώριση και ξεκίνησε νέα.",
@@ -635,7 +651,11 @@ fun ProductionQuickEntryScreen(
                     Text(if (state.personalSplitEnabled) "Χωρίς κατανομή" else "Κατανομή προσωπικού εξόδου")
                 }
             }
-            if (state.kind.usesCategory && !state.personalSplitEnabled && (!state.isGroupedExpense || state.personalShareCents != 0L)) {
+            if (state.recurringCycleMode) {
+                Text(listOf(state.category, state.subcategory).filter(String::isNotBlank).joinToString(" / "),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            if (!state.recurringCycleMode && state.kind.usesCategory && !state.personalSplitEnabled && (!state.isGroupedExpense || state.personalShareCents != 0L)) {
                 CompactChoice(
                     enabled = editorEnabled,
                     label = "Κατηγορία",
@@ -668,7 +688,7 @@ fun ProductionQuickEntryScreen(
                 app.myfinhub.android.core.data.canonicalCounterpartyKindForEvent(
                     state.kind.canonicalKind
                 )
-            if (counterpartyKind != null &&
+            if (!state.recurringCycleMode && counterpartyKind != null &&
                 (!state.isGroupedExpense || state.personalShareCents != 0L || state.counterpartyId.isNotBlank()) &&
                 (state.counterpartyId.isNotBlank() || state.counterparties.any { it.kind == counterpartyKind })
             ) {
@@ -704,6 +724,7 @@ fun ProductionQuickEntryScreen(
             ProductionDateChoice(
                 enabled = editorEnabled,
                 value = state.dateText,
+                label = if (state.recurringCycleMode) "Ημερομηνία πληρωμής" else "Ημερομηνία",
                 onValueChange = { onAction(QuickEntryAction.DateChanged(it)) },
                 errorMessage = state.validationMessage.takeIf { it == "Συμπλήρωσε έγκυρη ημερομηνία." },
             )

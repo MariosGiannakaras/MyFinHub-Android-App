@@ -1,0 +1,98 @@
+package app.myfinhub.android.app
+
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.RECURRING_CYCLE_DEPLOYMENT_PENDING
+import app.myfinhub.android.core.data.array
+import app.myfinhub.android.core.data.obj
+import app.myfinhub.android.core.data.string
+import app.myfinhub.android.core.data.updated
+import app.myfinhub.android.feature.quickentry.QuickEntryAction
+import app.myfinhub.android.feature.quickentry.QuickEntryUiState
+import app.myfinhub.android.feature.quickentry.QuickEntryKind
+import app.myfinhub.android.feature.quickentry.submissionProblem
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class RecurringCycleQuickEntryBridgeTest {
+    private val today = LocalDate.parse("2026-12-09")
+    private val now = "2026-12-09T10:00:00Z"
+    private val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
+        {"seed":{"accounts":[{"id":"cash","name":"Cash","kind":"cash"}],
+         "recurring":[{"id":"rent","name":"Rent","active":true,"amount":20,"amountMode":"fixed",
+           "category":"Home","accountId":"cash","day":30,"firstExpectedDate":"2026-11-30",
+           "priceHistory":[{"effectiveDate":"2026-11-01","amount":10,"amountMode":"fixed"},
+             {"effectiveDate":"2026-12-01","amount":20,"amountMode":"fixed"}]}]},
+         "state":{"events":[{"id":"old","kind":"expense","recurringId":"rent","date":"2026-12-02",
+           "amount":4,"category":"Home","accountId":"cash","legs":[{"accountId":"cash","amount":-4}],
+           "recurringCycle":{"dueDate":"2026-11-30","settled":false}}],
+           "settings":{"expenseCategories":["Home"],"defaultExpenseAccount":"cash"}}}
+    """.trimIndent()).jsonObject)
+
+    private fun reduce(state: QuickEntryUiState, action: QuickEntryAction) =
+        reduceQuickEntryWithCanonicalStatements(document,state,action,today)
+
+    private fun opened(): QuickEntryUiState {
+        val projection = projectCanonicalProduct(document,today)
+        val owner = projection.planState.recurringManageItems.single()
+        assertTrue(owner.explicitCyclePayment)
+        assertEquals("2026-11-30",owner.nextDueDateIso)
+        return recurringPaymentQuickEntryPrefillActions(owner,projection.quickEntryState)
+            .fold(projection.quickEntryState,::reduce)
+            .let { reduce(it,QuickEntryAction.DateChanged(today.toString())) }
+    }
+
+    @Test fun contextualCycleEntryPrefillsOnlyKnownRemainderAndNeverWritesWithClosedGate() {
+        val initial = opened()
+        assertTrue(initial.recurringCycleMode)
+        assertEquals("2026-11-30",initial.recurringDueDate)
+        assertEquals(6.0,initial.amount!!,0.001)
+        assertEquals("Home",initial.category)
+        val state = reduce(initial,QuickEntryAction.RecurringSettlementChanged(false))
+        val recipe = prepareQuickEntryCyclePayment(document,state,"new",now)
+        val candidate = recipe.applyCandidate(document)
+        assertEquals("2026-12-09",recipe.event.string("date"))
+        assertEquals("2026-11-30",recipe.event.obj("recurringCycle").string("dueDate"))
+        assertEquals(JsonPrimitive(false),recipe.event.obj("recurringCycle")["settled"])
+        assertEquals(2,candidate.state.array("events").size)
+        assertEquals(RECURRING_CYCLE_DEPLOYMENT_PENDING,state.submissionProblem())
+        assertThrows(IllegalArgumentException::class.java) {
+            createQuickEntryCanonicalMutation(document,state,"new",now)
+        }
+        val future = reduce(state,QuickEntryAction.RecurringDueDateChanged("2026-12-30"))
+        assertEquals(20.0,future.amount!!,0.001)
+        assertEquals(QuickEntryKind.EXPENSE,reduce(future,QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).kind)
+        assertFalse(reduce(future,QuickEntryAction.Reset).recurringCycleMode)
+    }
+
+    @Test fun duplicateApprovalExpiresOnInputChangeAndSourceRefreshCannotRetargetDraft() {
+        val sameDay = reduce(opened(),QuickEntryAction.DateChanged("2026-12-02"))
+        val duplicate = reduce(sameDay,QuickEntryAction.AmountChanged("4.00"))
+        assertTrue(duplicate.recurringDuplicateWarning)
+        assertFalse(duplicate.recurringDuplicateConfirmed)
+        assertThrows(IllegalArgumentException::class.java) {
+            prepareQuickEntryCyclePayment(document,duplicate,"new",now)
+        }
+        val confirmed = reduce(duplicate,QuickEntryAction.ConfirmRecurringDuplicate(true))
+        assertTrue(confirmed.recurringDuplicateConfirmed)
+        prepareQuickEntryCyclePayment(document,confirmed,"new",now)
+        assertFalse(reduce(confirmed,QuickEntryAction.RecurringSettlementChanged(false)).recurringDuplicateConfirmed)
+        val changed = document.copy(raw=document.raw.updated("state",document.state.updated("events",
+            JsonArray(listOf(document.state.array("events").single().jsonObject.updated("note",JsonPrimitive("Changed")))))))
+        val refreshed = projectQuickEntryState(changed,today,confirmed)
+        assertTrue(refreshed.recurringCycleMode)
+        assertEquals("rent",refreshed.recurringId)
+        assertFalse(refreshed.recurringDuplicateConfirmed)
+        assertNotNull(refreshed.recurringCycleProblem)
+        assertThrows(IllegalArgumentException::class.java) {
+            prepareQuickEntryCyclePayment(changed,confirmed,"new",now)
+        }
+        val removed = document.copy(raw=document.raw.updated("seed",document.seed.updated("recurring",JsonArray(emptyList()))))
+        assertEquals("rent",projectQuickEntryState(removed,today,confirmed).recurringId)
+        assertNotNull(projectQuickEntryState(removed,today,confirmed).recurringCycleProblem)
+    }
+}

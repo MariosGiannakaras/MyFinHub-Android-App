@@ -1,5 +1,11 @@
 package app.myfinhub.android.app
 
+import app.myfinhub.android.core.data.expandedRecurringProtectedIds
+import app.myfinhub.android.core.data.cyclePaymentReview
+import app.myfinhub.android.core.data.sameExpenseSnapshot
+import app.myfinhub.android.core.data.RecurringCyclePaymentDraft
+import app.myfinhub.android.core.data.ReviewedRecurringCyclePayment
+
 import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
 import app.myfinhub.android.core.data.SHARED_PURCHASE_WRITES_ENABLED
 import app.myfinhub.android.core.data.SHARED_PURCHASE_DEPLOYMENT_PENDING
@@ -26,6 +32,15 @@ internal fun createQuickEntryCanonicalMutation(
 ): CanonicalFinanceMutation {
     require(state.validationMessage == null) { "Η φόρμα κίνησης δεν είναι έγκυρη." }
 
+    if (state.recurringCycleMode) {
+        require(app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED) {
+            app.myfinhub.android.core.data.RECURRING_CYCLE_DEPLOYMENT_PENDING
+        }
+        return prepareQuickEntryCyclePayment(document, state, eventId, nowIso)
+    }
+    require(state.recurringId !in document.expandedRecurringProtectedIds()) {
+        app.myfinhub.android.core.data.EXPANDED_FINANCE_METADATA_READ_ONLY
+    }
     if (state.isGroupedExpense) {
         require(SHARED_PURCHASE_WRITES_ENABLED) { SHARED_PURCHASE_DEPLOYMENT_PENDING }
         return AtomicSharedPurchaseMutation.replace(document, state.sharedPurchaseDraft(), eventId, "$eventId-own", nowIso)
@@ -102,4 +117,21 @@ internal fun createQuickEntryCanonicalMutation(
         eventId = eventId,
         nowIso = nowIso,
     )
+}
+
+internal fun prepareQuickEntryCyclePayment(
+    document: CanonicalFinanceDocument, state: QuickEntryUiState, eventId: String, nowIso: String,
+): ReviewedRecurringCyclePayment {
+    require(state.recurringCycleMode && state.kind == QuickEntryKind.EXPENSE && !state.isGroupedExpense &&
+        !state.multiFunding && !state.feeEnabled && state.counterpartyId.isBlank() &&
+        state.recurringCycleProblem == null)
+    val reviewed = requireNotNull(state.recurringCycleReview)
+    require(sameExpenseSnapshot(document.cyclePaymentReview(state.recurringId), reviewed))
+    val cents = requireNotNull(state.amountText.toCurrencyCentsOrNull())
+    require(cents > 0)
+    return ReviewedRecurringCyclePayment.prepare(document, RecurringCyclePaymentDraft(
+        recurringId = state.recurringId, postingDate = state.dateText, dueDate = state.recurringDueDate,
+        settled = state.recurringSettled, accountId = state.accountId, amount = cents / 100.0,
+        note = state.note, duplicateConfirmed = state.recurringDuplicateConfirmed && state.recurringDuplicateWarning,
+    ), eventId, nowIso)
 }

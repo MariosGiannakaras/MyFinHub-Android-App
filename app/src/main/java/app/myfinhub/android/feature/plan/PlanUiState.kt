@@ -62,6 +62,7 @@ data class RecurringManageItem(
     val subcategory: String? = null,
     /** Append-only to preserve older positional screen/demo constructors. */
     val amountValidationError: String? = null,
+    val explicitCyclePayment: Boolean = false,
 )
 
 /** Web actual payments: no additional persisted finance data. */
