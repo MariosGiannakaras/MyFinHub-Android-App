@@ -1,7 +1,6 @@
 package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
-import app.myfinhub.android.core.data.SHARED_PURCHASE_DEPLOYMENT_PENDING
 import app.myfinhub.android.core.data.SharedPurchaseDraft
 import app.myfinhub.android.core.data.SharedPurchaseMode
 import app.myfinhub.android.core.data.array
@@ -62,7 +61,7 @@ class SharedPurchaseActivityMutationAdapterTest {
         assertEquals(state.items,reduceActivity(state.copy(query="   "),ActivityAction.ClearFilters).visibleItems)
     }
 
-    @Test fun wholeGroupEditAndDeletionAreAtomicAndGateCannotBeBypassed() {
+    @Test fun wholeGroupEditAndDeletionUseReviewedAtomicWriter() {
         val doc = group()
         val p = projectCanonicalProduct(doc,today)
         val row = p.activityState.items.single()
@@ -78,9 +77,8 @@ class SharedPurchaseActivityMutationAdapterTest {
         assertEquals("Updated",after.requireSharedPurchaseSnapshot("root").root.string("note"))
         rejected { prepareSharedPurchaseActivityCandidate(after,edit,"unused",t3) }
         rejected { prepareSharedPurchaseActivityCandidate(doc,edit.copy(targetId="own"),"unused",t3) }
-        assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,runCatching {
-            createSharedPurchaseActivityMutation(doc,edit,"new",t2)
-        }.exceptionOrNull()?.message)
+        assertEquals(after,createSharedPurchaseActivityMutation(doc,edit,"new",t2).apply(doc))
+        rejected { createSharedPurchaseActivityMutation(after,edit,"unused",t3) }
         val remove = prepareSharedPurchaseActivityCandidate(after,action(after,"root",SharedPurchaseActivityOperation.DeleteGroup),"unused",t3)
         assertEquals(setOf("root","own"),remove.deletedIds)
         assertTrue(remove.applyCandidate(after).state.array("events").isEmpty())
@@ -168,6 +166,6 @@ class SharedPurchaseActivityMutationAdapterTest {
         assertEquals("split", after.requireSharedPurchaseSnapshot("root").own!!.string("kind"))
         assertEquals(250L, after.requireSharedPurchaseSnapshot("root").personalCents)
         rejected { doc.withMutableState(after.state, t2) }
-        rejected { createSharedPurchaseActivityMutation(doc, request, "unused", t2) }
+        assertEquals(after,createSharedPurchaseActivityMutation(doc, request, "unused", t2).apply(doc))
     }
 }

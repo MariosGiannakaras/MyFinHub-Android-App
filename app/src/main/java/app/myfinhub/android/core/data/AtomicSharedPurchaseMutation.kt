@@ -6,11 +6,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Deliberately fail closed until the accepted Web #701 SQL guards are verified
- * on the existing production API. Neither cached data nor a UI flag can enable
- * writes. Flip only as part of a separately validated compatible release.
+ * Web #702 deployed the accepted #701/#713 grouped-payment SQL contract at
+ * f0441fd31fb60b0b8bd82a83ef9588c86489c876 (74 migrations). This source
+ * checkpoint enables the reviewed native writer for exact-head validation.
+ * The compile-time gate cannot be changed by cached data or UI flags.
  */
-internal const val SHARED_PURCHASE_WRITES_ENABLED = false
+internal const val SHARED_PURCHASE_WRITES_ENABLED = true
 internal const val SHARED_PURCHASE_DEPLOYMENT_PENDING =
     "Οι ομαδοποιημένες πληρωμές δεν είναι ακόμη διαθέσιμες για αποθήκευση."
 

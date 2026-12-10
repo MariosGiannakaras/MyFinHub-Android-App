@@ -423,8 +423,8 @@ class FinanceRepositoryTest {
     }
 
     @Test
-    fun validAtomicRecipesAndOrdinaryRawWritesCannotCrossClosedRepositoryGates() = runBlocking {
-        assertFalse(SHARED_PURCHASE_WRITES_ENABLED)
+    fun enabledGroupedWriterRequiresExactReviewedRevisionAndOtherClosedGatesRemainClosed() = runBlocking {
+        assertTrue(SHARED_PURCHASE_WRITES_ENABLED)
         assertFalse(LOAN_LIABILITY_WRITES_ENABLED)
         val group = groupedRecipe
         val liability = liabilityRecipe
@@ -436,7 +436,9 @@ class FinanceRepositoryTest {
         for ((recipe,candidate) in listOf(group to group.applyCandidate(atomicBase),
             liability to liability.applyCandidate(atomicBase))) {
             requireExactReviewedAtomicSave(atomicBase,candidate,recipe)
-            for (review in listOf(null,recipe,DeleteCanonicalActivity("ordinary",atomicTime))) {
+            val deniedReviews = if (recipe == group) listOf(null,DeleteCanonicalActivity("ordinary",atomicTime))
+                else listOf(null,recipe,DeleteCanonicalActivity("ordinary",atomicTime))
+            for (review in deniedReviews) {
                 repository.load(session)
                 val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
                 val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
@@ -450,6 +452,25 @@ class FinanceRepositoryTest {
         val unrelated = atomicBase.copy(raw = atomicBase.raw.updated("state",atomicBase.state.updated("futureState",JsonPrimitive(false))))
         assertTrue(repository.save(session,unrelated,baseline) is FinanceSyncState.Ready)
         assertEquals(1,api.saveCalls)
+
+        val grouped = group.apply(atomicBase)
+        repository.load(session)
+        val reviewed = (repository.state.value as FinanceSyncState.Ready).envelope
+        val missingReview = repository.save(session,grouped,reviewedAtomicMutation = group) as FinanceSyncState.Error
+        assertEquals(ApiFailureKind.INVALID_DATA,missingReview.failure.kind)
+        assertEquals(1,api.saveCalls)
+        repository.load(session)
+        assertNull(repository.save(session,grouped,reviewed.copy(revision="6"),group))
+        assertEquals(1,api.saveCalls)
+        val piggyback = grouped.copy(raw = grouped.raw.updated("state",
+            grouped.state.updated("futureState",JsonPrimitive(false))))
+        assertTrue(repository.save(session,piggyback,reviewed,group) is FinanceSyncState.Error)
+        assertEquals(1,api.saveCalls)
+        repository.load(session)
+        val result = repository.save(session,grouped,reviewed,group) as FinanceSyncState.Ready
+        assertEquals("8",result.envelope.revision)
+        assertEquals(grouped,result.envelope.document)
+        assertEquals(2,api.saveCalls)
     }
 
     @Test

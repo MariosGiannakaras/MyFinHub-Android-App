@@ -171,26 +171,35 @@ class EncryptedFinanceLocalStoreTest {
     }
 
     @Test
-    fun disabledGroupRecipeRemainsReadableAndDurableButMalformedSuffixCannotOverwriteIt() = runBlocking {
+    fun conflictingGroupRecipeRemainsDurableButMalformedSuffixCannotOverwriteIt() = runBlocking {
         val baseline = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}]},
              "state":{"settings":{"expenseCategoryTree":[{"name":"Food"}]},"events":[]}}
         """.trimIndent()).jsonObject)
-        // Synthetic future-compatible recipe, never a production save.
+        // Synthetic recipe on the enabled writer, never a live production save.
         val recipe = AtomicSharedPurchaseMutation.replace(baseline,
             SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE, "2026-09-03", 5.0, 2.5, "cash", "bank", category = "Food"),
             "root", "own", NOW)
         val group = PendingCanonicalMutationIntent.fromMutation(recipe, "group", PendingMutationSyncState.NEEDS_REVIEW)
         val tail = PendingCanonicalMutationIntent.fromMutation(AppendCanonicalEvent(event("evt-tail", "Tail"), NOW), "tail")
-        val snapshot = FinanceLocalSnapshot("owner-user", baseline, listOf(group, tail), NOW)
+        val healthy = FinanceLocalSnapshot("owner-user", baseline, listOf(group, tail), NOW)
+        store.save(healthy)
+        assertEquals(healthy, EncryptedFinanceLocalStore(context).load(healthy.userId))
+        val replay = projectPendingMutationPrefix(baseline, listOf(group))
+        assertEquals(1, replay.appliedCount)
+        assertTrue(group.isSatisfiedBy(replay.document))
+        val conflictingServer = baseline.previewSharedPurchase(
+            SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE, "2026-09-03", 5.0, 2.5, "cash", "bank", category = "Food", note = "Other"),
+            "root", "own", NOW)
+        val snapshot = healthy.copy(serverDocument = conflictingServer)
         store.save(snapshot)
         val recreated = requireNotNull(EncryptedFinanceLocalStore(context).load(snapshot.userId))
         assertEquals(snapshot, recreated)
-        val projection = projectPendingMutationPrefix(baseline, recreated.pendingMutations)
+        val projection = projectPendingMutationPrefix(conflictingServer, recreated.pendingMutations)
         assertEquals(0, projection.appliedCount)
         assertEquals("group", projection.blockedIntentId)
-        assertEquals(baseline.raw, projection.document.raw)
-        assertFalse(group.isSatisfiedBy(recipe.applyCandidate(baseline)))
+        assertEquals(conflictingServer.raw, projection.document.raw)
+        assertFalse(group.isSatisfiedBy(conflictingServer))
         assertTrue(nextPendingReplayBatch(recreated.pendingMutations, false).isEmpty())
         val undone = undoLatestNeverSentPendingMutation(recreated.pendingMutations)
         assertEquals(listOf(group), undone)

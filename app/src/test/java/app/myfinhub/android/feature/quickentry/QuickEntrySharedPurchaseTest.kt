@@ -63,24 +63,25 @@ class QuickEntrySharedPurchaseTest {
         assertEquals(sms,reduceQuickEntry(sms,QuickEntryAction.SetExpenseShareMode(QuickEntryExpenseShareMode.ADVANCE)))
     }
 
-    @Test fun refreshPreservesExplicitDraftButNeverEnablesWrites() {
+    @Test fun refreshPreservesExplicitDraftAndRejectsMissingCanonicalTargets() {
         val draft = amount(mode(QuickEntryExpenseShareMode.IMMEDIATE),"20").copy(
             reimbursementAccountId = "missing-return", accountId = "missing-source",
             category = "missing-category", subcategory = "missing-subcategory", counterpartyId = "missing-merchant",
         )
         val refreshed = projectQuickEntryState(CanonicalFinanceDocument(JsonObject(emptyMap())),
             LocalDate.parse("2026-12-01"),draft)
-        assertFalse(refreshed.sharedPurchaseAvailable)
+        assertTrue(refreshed.sharedPurchaseAvailable)
         assertTrue(refreshed.isGroupedExpense)
         assertEquals(draft.accountId,refreshed.accountId)
         assertEquals(draft.reimbursementAccountId,refreshed.reimbursementAccountId)
         assertEquals(draft.category,refreshed.category)
         assertEquals(draft.subcategory,refreshed.subcategory)
         assertEquals(draft.counterpartyId,refreshed.counterpartyId)
-        assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,refreshed.submissionProblem())
+        assertNotNull(refreshed.submissionProblem())
+        assertNotEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,refreshed.submissionProblem())
     }
 
-    @Test fun productionGateCannotBeBypassedBySyntheticUiOrStaleDraft() {
+    @Test fun syntheticUiCannotBypassMissingCanonicalTargets() {
         val disabled = base.copy(sharedPurchaseAvailable = false)
         assertEquals(disabled,reduceQuickEntry(disabled,QuickEntryAction.SetExpenseShareMode(QuickEntryExpenseShareMode.ADVANCE)))
         val draft = amount(mode(QuickEntryExpenseShareMode.ADVANCE),"20").copy(person = "Alex")
@@ -88,7 +89,8 @@ class QuickEntrySharedPurchaseTest {
         assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,draft.copy(sharedPurchaseAvailable = false).submissionProblem())
         val result = runCatching { createQuickEntryCanonicalMutation(CanonicalFinanceDocument(JsonObject(emptyMap())),
             draft,"evt","2026-12-01T10:00:00Z") }
-        assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,result.exceptionOrNull()?.message)
+        assertTrue(result.isFailure)
+        assertNotEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,result.exceptionOrNull()?.message)
     }
 
     @Test fun groupedSplitUsesPersonalShareAndCreatesOneAtomicCandidate() {
@@ -135,9 +137,14 @@ class QuickEntrySharedPurchaseTest {
             ready.copy(splitParts=ready.splitParts.map { it.copy(category="Removed") }))
         assertTrue(refreshed.personalSplitEnabled)
         assertTrue(refreshed.splitParts.all { it.category=="Removed" })
-        assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,refreshed.submissionProblem())
-        assertEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,runCatching {
-            createQuickEntryCanonicalMutation(doc,ready,"evt","2026-12-01T10:00:00Z")
-        }.exceptionOrNull()?.message)
+        assertNotNull(refreshed.submissionProblem())
+        assertNotEquals(SHARED_PURCHASE_DEPLOYMENT_PENDING,refreshed.submissionProblem())
+        val production = createQuickEntryCanonicalMutation(doc,ready,"evt","2026-12-01T10:00:00Z")
+        assertTrue(production is AtomicSharedPurchaseMutation)
+        val saved = production.apply(doc).requireSharedPurchaseSnapshot("evt")
+        assertEquals(2501L,saved.grossCents)
+        assertEquals(499L,saved.personalCents)
+        assertEquals("evt-own",saved.own!!.string("id"))
+        assertEquals("split",saved.own!!.string("kind"))
     }
 }

@@ -50,15 +50,17 @@ class AtomicSharedPurchaseMutationTest {
         assertTrue(recipe.candidateSatisfiedBy(replay))
     }
 
-    @Test fun compatibilityGateBlocksApplyAcknowledgementAndOptimisticProjection() {
+    @Test fun deployedContractAllowsExactApplyAcknowledgementAndOptimisticProjection() {
         val intent = PendingCanonicalMutationIntent.fromMutation(create,"intent")
-        assertFalse(SHARED_PURCHASE_WRITES_ENABLED)
-        assertFalse(intent.isSatisfiedBy(create.applyCandidate(base)))
-        assertTrue(runCatching { intent.asMutation().apply(base) }.isFailure)
+        assertTrue(SHARED_PURCHASE_WRITES_ENABLED)
+        val saved = create.applyCandidate(base)
+        assertTrue(intent.isSatisfiedBy(saved))
+        assertFalse(intent.isSatisfiedBy(saved.withRows(JsonArray(saved.state.array("events").take(1)))))
+        assertEquals(saved,intent.asMutation().apply(base))
         val projection = projectPendingMutationPrefix(base,listOf(intent))
-        assertEquals(base,projection.document)
-        assertEquals(0,projection.appliedCount)
-        assertEquals("intent",projection.blockedIntentId)
+        assertEquals(saved,projection.document)
+        assertEquals(1,projection.appliedCount)
+        assertNull(projection.blockedIntentId)
         val remove = PendingCanonicalMutationIntent.fromMutation(DeleteCanonicalActivity("own",t2),"delete")
         assertEquals(listOf(intent,remove),compactPendingMutationIntents(listOf(intent),remove))
     }
@@ -162,9 +164,9 @@ class AtomicSharedPurchaseMutationTest {
         val ambiguous = groupIntents[0].copy(syncState = PendingMutationSyncState.NEEDS_REVIEW)
         assertTrue(nextPendingReplayBatch(listOf(ambiguous) + groupIntents.drop(1), false).isEmpty())
         assertEquals(listOf(ambiguous), nextPendingReplayBatch(listOf(ambiguous) + groupIntents.drop(1), true))
-        // Production still does not apply or acknowledge a grouped recipe while disabled.
-        assertThrows(IllegalArgumentException::class.java) { applyValidatedPendingMutations(base, groupIntents.take(1)) }
-        assertEquals(groupIntents, reconcileSatisfiedPendingMutations(created, groupIntents))
+        // A confirmed exact receipt drops only its own intent, never the later operation.
+        assertEquals(created,applyValidatedPendingMutations(base, groupIntents.take(1)))
+        assertEquals(groupIntents.drop(1), reconcileSatisfiedPendingMutations(created, groupIntents))
     }
 
 }

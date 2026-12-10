@@ -15,7 +15,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SharedPurchasePendingUiTest {
-    @Test fun candidateDeletionTombstoneIsOneLogicalRowWithoutInventingExpenseAndClosedGateShowsOriginal() {
+    @Test fun reviewedDeletionReplayShowsOneLogicalTombstoneAndStaleRecipePreservesServer() {
         val today = LocalDate.parse("2026-12-07")
         val base = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}]},
@@ -26,15 +26,19 @@ class SharedPurchasePendingUiTest {
             "root","own","2026-12-01T10:00:00Z")
         val remove = AtomicSharedPurchaseMutation.remove(server,server.requireSharedPurchaseSnapshot("root"),"2026-12-02T10:00:00Z")
         val intent = PendingCanonicalMutationIntent.fromMutation(remove,"delete-group")
-        // Real production prefix remains blocked by the compile-time compatibility gate.
-        val blocked = projectPendingMutationPrefix(server,listOf(intent))
+        val changed = base.previewSharedPurchase(
+            SharedPurchaseDraft(SharedPurchaseMode.IMMEDIATE,"2026-12-01",5.0,2.5,"cash","bank",category="Food",note="Changed"),
+            "root","own","2026-12-02T09:00:00Z")
+        val blocked = projectPendingMutationPrefix(changed,listOf(intent))
         assertEquals(0,blocked.appliedCount)
-        val original = projectPendingUi(projectCanonicalProduct(blocked.document,today),server,listOf(intent),today,blocked.appliedCount)
+        assertEquals(intent.intentId,blocked.blockedIntentId)
+        val original = projectPendingUi(projectCanonicalProduct(blocked.document,today),changed,listOf(intent),today,blocked.appliedCount)
         assertFalse(original.activityState.items.single().pendingSync)
         assertEquals(2.5,original.activityState.visibleExpense,0.001)
-        // Isolated candidate replay exercises only the future presentation, not an actual queue save.
-        val candidate = remove.applyCandidate(server)
-        val optimistic = projectPendingUi(projectCanonicalProduct(candidate,today),server,listOf(intent),today,1)
+        val replay = projectPendingMutationPrefix(server,listOf(intent))
+        assertEquals(1,replay.appliedCount)
+        assertEquals(remove.applyCandidate(server),replay.document)
+        val optimistic = projectPendingUi(projectCanonicalProduct(replay.document,today),server,listOf(intent),today,replay.appliedCount)
         val tombstone = optimistic.activityState.items.single()
         assertEquals("root",tombstone.id)
         assertTrue(tombstone.pendingSync)
