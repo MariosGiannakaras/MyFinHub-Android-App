@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.canonicalRecurringEditSource
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -197,6 +198,47 @@ class NativeRecurringManagementJourneyComposeTest {
             assertEquals("variable", request.draft.amountMode)
             assertEquals(product.planState.recurringManageItems.single().priceEditSource, request.source)
         }
+    }
+
+    @Test fun reviewedRecurringEditorsRequireFreshOpeningAfterSyncBlockOrSourceChange() {
+        val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","name":"Cash","kind":"cash"}],
+              "recurring":[{"id":"bill","name":"Synthetic bill","active":true,"amount":20,
+                "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30",
+                "amountMode":"fixed","priceHistory":[{"effectiveDate":"2026-11-01","amount":10,"amountMode":"fixed"},
+                {"effectiveDate":"2027-01-01","amount":20,"amountMode":"fixed"}]}]},
+              "state":{"events":[]}}
+        """.trimIndent()).jsonObject)
+        val today = LocalDate.parse("2026-12-09")
+        val plan = projectCanonicalProduct(doc,today).planState
+        val current = mutableStateOf(plan)
+        val blocked = mutableStateOf(false)
+        val prices = mutableListOf<app.myfinhub.android.feature.plan.RecurringPriceEditRequest>()
+        val definitions = mutableListOf<app.myfinhub.android.feature.plan.RecurringDefinitionEditRequest>()
+        rule.setContent { MyFinHubTheme {
+            app.myfinhub.android.feature.plan.CanonicalRecurringManagementScreen(
+                state=current.value,onBack={},onStatusChanged={_,_->},mutationBlocked=blocked.value,
+                onEditPrice={prices+=it},onEditDefinition={definitions+=it})
+        } }
+        rule.onNodeWithTag("recurring_price_edit_bill").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_price_amount").performScrollTo().performTextReplacement("12,50")
+        rule.onNodeWithTag("recurring_price_save").assertIsEnabled()
+        rule.runOnIdle { blocked.value = true }
+        rule.onNodeWithText("Η εγγραφή δεν είναι πλέον διαθέσιμη").assertExists()
+        rule.runOnIdle { blocked.value = false }
+        rule.onNodeWithTag("recurring_price_save").assertDoesNotExist()
+        rule.onNodeWithText("Εντάξει").performClick()
+        rule.onNodeWithTag("recurring_edit_bill").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_create_name").performScrollTo().performTextReplacement("Changed draft")
+        val source = requireNotNull(doc.canonicalRecurringEditSource("bill"))
+        val changed = app.myfinhub.android.core.data.ReviewedRecurringDefinitionEdit.prepare(doc,"bill",source,
+            app.myfinhub.android.core.data.RecurringDefinitionChange.Status("paused"),"2026-12-09T12:00:00Z").apply(doc)
+        rule.runOnIdle { current.value = projectCanonicalProduct(changed,today).planState }
+        rule.onNodeWithText("Η εγγραφή δεν είναι πλέον διαθέσιμη").assertExists()
+        rule.runOnIdle { current.value = plan }
+        rule.onNodeWithTag("recurring_create_save").assertDoesNotExist()
+        rule.onNodeWithText("Εντάξει").performClick()
+        rule.runOnIdle { assertEquals(0,prices.size); assertEquals(0,definitions.size) }
     }
 
     @Test fun protectedDefinitionEditorSeparatesMetadataFromPriceAndRoutesStatus() {

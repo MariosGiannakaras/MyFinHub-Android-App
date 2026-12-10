@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -88,6 +89,7 @@ fun CanonicalRecurringManagementScreen(
     var stopCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
     var priceCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
     var definitionCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
+    var reviewedEditorInvalidated by remember { mutableStateOf(false) }
     fun protected(item: RecurringManageItem) = item.explicitCyclePayment || item.hasDatedPriceHistory
     fun canEdit(item: RecurringManageItem) = !protected(item) ||
         (onEditDefinition != null && item.priceEditSource != null)
@@ -458,7 +460,10 @@ fun CanonicalRecurringManagementScreen(
         val callback = onEditPrice
         if (callback == null || mutationBlocked || current == null ||
             current.priceEditSource != candidate.priceEditSource || current.priceReviewAsOf != candidate.priceReviewAsOf) {
-            UnavailableEditorTargetDialog { priceCandidate = null }
+            LaunchedEffect(candidate) {
+                priceCandidate = null
+                reviewedEditorInvalidated = true
+            }
         } else {
             RecurringPriceEditorDialog(candidate, showAmounts,
                 onDismiss = { priceCandidate = null },
@@ -471,7 +476,10 @@ fun CanonicalRecurringManagementScreen(
         val source = candidate.priceEditSource
         if (callback == null || source == null || current == null || !protected(current) ||
             current.priceEditSource != source || mutationBlocked) {
-            UnavailableEditorTargetDialog { definitionCandidate = null }
+            LaunchedEffect(candidate) {
+                definitionCandidate = null
+                reviewedEditorInvalidated = true
+            }
         } else {
             CanonicalRecurringCreateDialog(
                 accounts = selectableAccounts, initial = candidate, mutationBlocked = mutationBlocked,
@@ -488,6 +496,7 @@ fun CanonicalRecurringManagementScreen(
             )
         }
     }
+    if (reviewedEditorInvalidated) UnavailableEditorTargetDialog { reviewedEditorInvalidated = false }
     val activeEdit = editingId?.let { id ->
         state.recurringManageItems.singleOrNull { it.id == id && !it.explicitCyclePayment && !it.hasDatedPriceHistory }
     }

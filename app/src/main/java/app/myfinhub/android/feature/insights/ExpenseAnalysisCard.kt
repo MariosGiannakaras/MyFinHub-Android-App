@@ -12,6 +12,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import app.myfinhub.android.core.data.CanonicalExpenseCategoryChoice
 import app.myfinhub.android.core.data.CanonicalClassifiedAllocation
 import app.myfinhub.android.core.data.ExpenseAnalysisEditRequest
 import app.myfinhub.android.designsystem.MyFinHubSectionCard
+import app.myfinhub.android.designsystem.MyFinHubDesignMetrics
 import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.feature.money.financialPositionAmount
 import java.text.NumberFormat
@@ -135,6 +137,7 @@ private fun ExpenseCategoryDefaults(
     var query by remember { mutableStateOf("") }
     var limit by remember(query) { mutableStateOf(12) }
     var selected by remember { mutableStateOf<CanonicalExpenseCategoryChoice?>(null) }
+    var invalidated by remember { mutableStateOf(false) }
     TextButton(onClick = { expanded = !expanded; selected = null; query = "" },
         modifier = Modifier.testTag("expense_category_defaults")) {
         Text(if (expanded) "Απόκρυψη προεπιλογών" else "Προεπιλογές κατηγοριών")
@@ -168,12 +171,18 @@ private fun ExpenseCategoryDefaults(
                 onEdit(ExpenseAnalysisEditRequest.Category(captured,choice))
             }
         } else {
-            AlertDialog(onDismissRequest = { selected = null },
-                title = { Text("Η ταξινόμηση άλλαξε") },
-                text = { Text("Κλείσε τον επεξεργαστή και φόρτωσε ξανά τα στοιχεία.") },
-                confirmButton = { TextButton(onClick = { selected = null }) { Text("Κλείσιμο") } })
+            // Once the captured source becomes unavailable, recovering the old
+            // values or reconnecting must never resurrect the previous draft.
+            LaunchedEffect(captured) {
+                selected = null
+                invalidated = true
+            }
         }
     }
+    if (invalidated) AlertDialog(onDismissRequest = { invalidated = false },
+        title = { Text("Η ταξινόμηση άλλαξε") },
+        text = { Text("Άνοιξε ξανά την κατηγορία για να επιβεβαιώσεις την αλλαγή.") },
+        confirmButton = { TextButton(onClick = { invalidated = false }) { Text("Κλείσιμο") } })
 }
 
 @Composable
@@ -185,6 +194,7 @@ private fun AllocationClassificationEditor(
     onEdit: (ExpenseAnalysisEditRequest) -> Unit,
 ) {
     var captured by remember(row.sourceId,row.partId,month,asOf) { mutableStateOf<CanonicalClassifiedAllocation?>(null) }
+    var invalidated by remember(row.sourceId,row.partId,month,asOf) { mutableStateOf(false) }
     TextButton(onClick = { captured = row }, enabled = row.editable && !blocked,
         modifier = Modifier.testTag("expense_allocation_edit")) {
         Text(if (row.editable) "Ταξινόμηση: " + row.explicit.explicitLabel()
@@ -195,8 +205,8 @@ private fun AllocationClassificationEditor(
             ClassificationChoiceDialog(
                 listOfNotNull(row.category,row.subcategory).joinToString(" › "),
                 reviewed.explicit,
-                "Αυτόματη (μόνο προεπιλογή)",
-                if (row.amount < 0) "Για επιστροφή, επίλεξε τάξη μόνο εάν γνωρίζεις την αρχική δαπάνη."
+                if (row.amount < 0) "Χωρίς ρητή ταξινόμηση" else "Αυτόματη (μόνο προεπιλογή)",
+                if (row.amount < 0) "Χωρίς ρητή επιλογή, η επιστροφή παραμένει μη ταξινομημένη. Επίλεξε τάξη μόνο εάν γνωρίζεις την αρχική δαπάνη."
                 else "Η αλλαγή αφορά μόνο αυτή την κίνηση ή το επιλεγμένο μέρος.",
                 { captured = null },
             ) { choice ->
@@ -204,16 +214,21 @@ private fun AllocationClassificationEditor(
                 onEdit(ExpenseAnalysisEditRequest.Allocation(month,asOf,reviewed,choice))
             }
         } else {
-            AlertDialog(onDismissRequest = { captured = null },
-                title = { Text("Η κίνηση άλλαξε") },
-                text = { Text("Άνοιξε ξανά την κίνηση για να επιβεβαιώσεις την ταξινόμηση.") },
-                confirmButton = { TextButton(onClick = { captured = null }) { Text("Κλείσιμο") } })
+            LaunchedEffect(reviewed) {
+                captured = null
+                invalidated = true
+            }
         }
     }
+    if (invalidated) AlertDialog(onDismissRequest = { invalidated = false },
+        title = { Text("Η κίνηση άλλαξε") },
+        text = { Text("Άνοιξε ξανά την κίνηση για να επιβεβαιώσεις την ταξινόμηση.") },
+        confirmButton = { TextButton(onClick = { invalidated = false }) { Text("Κλείσιμο") } })
 }
 
+/** Shared actual editor, including official synthetic screenshot fixtures. */
 @Composable
-private fun ClassificationChoiceDialog(
+internal fun ClassificationChoiceDialog(
     title: String,
     previous: CanonicalExpenseClass?,
     clearLabel: String,
@@ -234,7 +249,9 @@ private fun ClassificationChoiceDialog(
                         selected = choice == option,
                         onClick = { choice = option },
                         label = { Text(option?.label() ?: clearLabel) },
-                        modifier = Modifier.fillMaxWidth().testTag("expense_choice_" + (option?.wire ?: "inherit")),
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                            .testTag("expense_choice_" + (option?.wire ?: "inherit")),
                     )
                 }
             }

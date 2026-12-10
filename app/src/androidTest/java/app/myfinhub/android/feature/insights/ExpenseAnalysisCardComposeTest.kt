@@ -41,6 +41,50 @@ class ExpenseAnalysisCardComposeTest {
         rule.onNodeWithText("Προβολή ταξινομημένων κινήσεων").assertDoesNotExist()
     }
 
+    @Test fun blockedAndChangedSourceCannotResurrectAnalyticalDraftAndRefundDoesNotInherit() {
+        val category = CanonicalExpenseCategoryChoice("food","Synthetic food",
+            Json.parseToJsonElement("""{"id":"food","kind":"expense","label":"Synthetic food"}""").jsonObject,
+            CanonicalExpenseClass.NEEDS)
+        val refund = CanonicalClassifiedAllocation("event:refund",null,null,"2026-12-01",
+            "Synthetic food",null,"Synthetic refund",-7.01,CanonicalExpenseClass.WANTS,CanonicalExpenseClass.WANTS,true)
+        val analysis = CanonicalExpenseAnalysis(
+            listOf(CanonicalExpenseAnalysisRow(CanonicalExpenseClass.WANTS,-7.01,-0.07)),
+            listOf(refund),100.0,0.0,0.0,-7.01,listOf(category),"2026-12","2026-12-09",true)
+        val current = mutableStateOf(analysis)
+        val blocked = mutableStateOf(false)
+        val submitted = mutableListOf<ExpenseAnalysisEditRequest>()
+        rule.setContent { MyFinHubTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ExpenseAnalysisCard(current.value,true,{ submitted += it },blocked.value)
+            }
+        } }
+        rule.onNodeWithTag("expense_category_defaults").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_category_food").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_choice_wants").performClick()
+        rule.runOnIdle { blocked.value = true }
+        rule.onNodeWithText("Η ταξινόμηση άλλαξε").assertExists()
+        rule.runOnIdle { blocked.value = false }
+        rule.onNodeWithTag("expense_choice_confirm").assertDoesNotExist()
+        rule.onNodeWithText("Κλείσιμο").performClick()
+        rule.onNodeWithTag("expense_analysis_details").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_allocation_edit").performScrollTo().performClick()
+        rule.onNodeWithText("Χωρίς ρητή ταξινόμηση").assertExists()
+        rule.onNodeWithText("Αυτόματη (μόνο προεπιλογή)").assertDoesNotExist()
+        rule.onNodeWithTag("expense_choice_inherit").performClick()
+        rule.runOnIdle { current.value = analysis.copy(allocations=listOf(refund.copy(note="Changed"))) }
+        rule.onNodeWithText("Η κίνηση άλλαξε").assertExists()
+        rule.runOnIdle { current.value = analysis }
+        rule.onNodeWithTag("expense_choice_confirm").assertDoesNotExist()
+        rule.onNodeWithText("Κλείσιμο").performClick()
+        rule.runOnIdle { assertTrue(submitted.isEmpty()) }
+        rule.onNodeWithTag("expense_allocation_edit").performScrollTo().performClick()
+        rule.onNodeWithTag("expense_choice_inherit").performClick()
+        rule.onNodeWithTag("expense_choice_confirm").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(ExpenseAnalysisEditRequest.Allocation("2026-12","2026-12-09",refund,null)),submitted)
+        }
+    }
+
     @Test fun editorRequiresExplicitConfirmationAndHidingAmountsDiscardsOpenDraft() {
         val category = CanonicalExpenseCategoryChoice("food","Synthetic food",
             Json.parseToJsonElement("""{"id":"food","kind":"expense","label":"Synthetic food"}""").jsonObject,
