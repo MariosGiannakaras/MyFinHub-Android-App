@@ -140,6 +140,40 @@ class MobileDeviceSettingsJourneyTest {
         }
     }
 
+    @Test fun amountDisclosureIsSessionOnlyAndEveryMountedObserverResetsTogether() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME,
+            android.content.Context.MODE_PRIVATE)
+        val original = AmountVisibilityPreference.read(context)
+        try {
+            AmountVisibilityPreference.reset(context)
+            // Installed upgrade with an old persisted visible setting cannot reveal amounts.
+            preferences.edit().putBoolean(AmountVisibilityPreference.KEY,true).commit()
+            assertEquals(false,AmountVisibilityPreference.read(context))
+            compose.setContent {
+                MyFinHubTheme {
+                    androidx.compose.foundation.layout.Column {
+                        androidx.compose.material3.Text(if (rememberAmountVisibilityPreference()) "Observer A visible" else "Observer A hidden")
+                        androidx.compose.material3.Text(if (rememberAmountVisibilityPreference()) "Observer B visible" else "Observer B hidden")
+                    }
+                }
+            }
+            compose.onNodeWithText("Observer A hidden").assertExists()
+            compose.onNodeWithText("Observer B hidden").assertExists()
+            compose.runOnIdle {
+                AmountVisibilityPreference.write(context,true)
+                assertEquals(false,preferences.contains(AmountVisibilityPreference.KEY))
+            }
+            compose.onNodeWithText("Observer A visible").assertExists()
+            compose.onNodeWithText("Observer B visible").assertExists()
+            compose.runOnIdle { AmountVisibilityPreference.reset(context) }
+            compose.onNodeWithText("Observer A hidden").assertExists()
+            compose.onNodeWithText("Observer B hidden").assertExists()
+        } finally {
+            AmountVisibilityPreference.write(context,original)
+        }
+    }
+
     @Test fun manySessionsStayCollapsedAndSupportRemainsReachable() {
         val records = List(16) { index ->
             DeviceSessionRecord(

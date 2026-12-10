@@ -1884,7 +1884,6 @@ fun ActivityEditScreen(
     // Require a freshly entered actual balance for financial corrections.
     var verifiedBalanceText by rememberSaveable(item.id) { mutableStateOf("") }
     var statementMovementText by rememberSaveable(item.id) { mutableStateOf("") }
-    var reviewedReconciliation by remember(item.id) { mutableStateOf<CanonicalReconciliationPreview?>(null) }
     val verifiedBalanceCents = verifiedBalanceText.toCurrencyCentsOrNull()
     val statementMovementCents = statementMovementText.toCurrencyCentsOrNull()
     val reconciliationPreview = remember(reconciliationDocument, editReconciliation, eventAccount, date,
@@ -1900,11 +1899,13 @@ fun ActivityEditScreen(
     val reconciliationInputsMatch = reconciliationPreview != null && verifiedBalanceCents != null &&
         reconciliationOriginalMatches &&
         (statementMovementText.isBlank() || statementMovementCents?.let { it in 1..MAX_SAFE_CANONICAL_CENTS } == true)
+    // Reset synchronously when the reviewed evidence changes. A delayed
+    // effect for an older preview must never clear a newer explicit tap.
+    var reviewedReconciliation by remember(item.id, reconciliationPreview, reconciliationInputsMatch) {
+        mutableStateOf<CanonicalReconciliationPreview?>(null)
+    }
     val reconciliationConfirmed = reconciliationInputsMatch && reviewedReconciliation == reconciliationPreview &&
         reconciliationPreview?.problem(true) == null
-    LaunchedEffect(reconciliationPreview, reconciliationInputsMatch) {
-        if (!reconciliationInputsMatch || reviewedReconciliation != reconciliationPreview) reviewedReconciliation = null
-    }
     val reconciliationFinancialChange = editReconciliation &&
         (verifiedBalanceText.isNotBlank() || statementMovementText.isNotBlank() ||
             eventAccount != originalEventFields?.accountId || date != expectedEvent?.string("date"))

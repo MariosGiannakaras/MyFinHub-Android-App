@@ -208,6 +208,11 @@ class AuthShellViewModel(
     private var publishedAuthState: AuthShellUiState
         get() = mutableState.value
         set(next) {
+            val previousReady = mutableState.value as? AuthShellUiState.Ready
+            val nextReady = next as? AuthShellUiState.Ready
+            if (nextReady == null || previousReady?.session?.userId != nextReady.session.userId) {
+                app.myfinhub.android.feature.utilities.AmountVisibilityPreference.reset(getApplication<Application>())
+            }
             reconcileBankSmsAuthenticationState(next, ::reconcileBankSmsOwner)
             mutableState.value = next
         }
@@ -910,6 +915,7 @@ class AuthShellViewModel(
     }
 
     private fun dropNativeAuthority(session: AuthSession) {
+        app.myfinhub.android.feature.utilities.AmountVisibilityPreference.reset(getApplication<Application>())
         val ticket = nativeAuthority.clear() ?: return
         if (ticket.valueFor(session) == null) return
         viewModelScope.launch {
@@ -920,6 +926,7 @@ class AuthShellViewModel(
     private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000
 
     override fun onCleared() {
+        app.myfinhub.android.feature.utilities.AmountVisibilityPreference.reset(getApplication<Application>())
         nativeAuthority.clear()
         super.onCleared()
     }

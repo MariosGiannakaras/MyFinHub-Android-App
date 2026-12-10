@@ -376,9 +376,23 @@ internal suspend fun runDisposableFinanceParity(
         assertEquals(before.settingsObject() - "expenseAnalysis",candidate.settingsObject() - "expenseAnalysis")
         assertEquals(before.accountBalances(asOf),candidate.accountBalances(asOf))
         assertEquals(before.monthlyFlow(month,asOf),candidate.monthlyFlow(month,asOf))
+        val beforeHistory = success("analysis history before",api.loadServerFinanceHistory(session))
+        val beforeRevision = current.revision
         write("reviewed analytical candidate",candidate)
+        assertEquals(beforeRevision.toBigInteger() + java.math.BigInteger.ONE,current.revision.toBigInteger())
         assertTrue("Exact analytical receipt must survive bearer roundtrip",durable.candidateSatisfiedBy(current.document))
         assertEquals(current.document.raw,durable.applyCandidate(current.document).raw)
+        val afterHistory = success("analysis history after",api.loadServerFinanceHistory(session))
+        assertEquals(current.revision,afterHistory.financeRevision)
+        assertTrue(beforeHistory.available && afterHistory.available)
+        assertNotNull(afterHistory.currentPointId)
+        assertNotEquals(beforeHistory.currentPointId,afterHistory.currentPointId)
+        // Simulate losing the response after acceptance: reloading proves the
+        // exact candidate without issuing a second network write.
+        val reloaded = success("analysis ambiguous receipt readback",api.loadFinanceData(session))
+        assertEquals(current.revision,reloaded.revision)
+        assertTrue(durable.candidateSatisfiedBy(reloaded.document))
+        assertEquals(afterHistory,success("analysis history after readback",api.loadServerFinanceHistory(session)))
     }
     fun allocation() = requireNotNull(current.document.canonicalExpenseAnalysis(month,asOf)).allocations
         .single { it.sourceId == "event:$analysisId" && it.partId == null }
@@ -424,4 +438,45 @@ internal suspend fun runDisposableFinanceParity(
     } else assertEquals(baselinePreferences,prefs())
     assertTrue("Deliberate clear keeps metadata object","expenseAnalysis" in current.document.settingsObject())
     checkFlow(321,-321,0)
+
+    println("ISOLATED_FINANCE_STAGE=ANALYSIS_MOVE")
+    val destination = "Synthetic analytical destination Android"
+    val child = "Synthetic analytical child Android"
+    val childEventId = "qa-parity-analysis-child"
+    write("new destination category",AddCanonicalCategoryTaxonomy("expense",destination,null,
+        current.document.settingsObject(),now()).apply(current.document))
+    write("new child category",AddCanonicalCategoryTaxonomy("expense",child,renamedCategory,
+        current.document.settingsObject(),now()).apply(current.document))
+    val childIdentityId = requireNotNull(current.document.settingsObject().obj("categoryIdentities").values
+        .filterIsInstance<JsonObject>().single { it.string("kind") == "expense" &&
+            it.string("label") == child }.string("id"))
+    fun childIdentity() = current.document.settingsObject().obj("categoryIdentities").obj(childIdentityId)
+    fun childAllocation() = requireNotNull(current.document.canonicalExpenseAnalysis(month,asOf)).allocations
+        .single { it.sourceId == "event:$childEventId" && it.partId == null }
+    analytical(ReviewedExpenseAnalysisEdit.category(current.document,childIdentityId,childIdentity(),
+        null,CanonicalExpenseClass.WANTS,now()))
+    val childPrefs = prefs()
+    write("historical child posting",createCanonicalTransactionEntryMutation(current.document,
+        CanonicalTransactionEntryDraft(kind="expense",date=day,amount=1.09,note="Synthetic child allocation",
+            category=renamedCategory,subcategory=child,accountId=cash),childEventId,now()).apply(current.document))
+    assertEquals(CanonicalExpenseClass.WANTS,childAllocation().classification)
+    val rawChildEvent = row(childEventId)
+    write("move analytical identity",MoveCanonicalSubcategoryTaxonomy("expense",renamedCategory,child,
+        destination,current.document.settingsObject(),now()).apply(current.document))
+    assertEquals(childPrefs,prefs())
+    assertEquals(rawChildEvent,row(childEventId))
+    assertEquals(CanonicalExpenseClass.WANTS,childAllocation().classification)
+    assertTrue(childIdentity().array("parentAliases").contains(JsonPrimitive(identityId)))
+
+    println("ISOLATED_FINANCE_STAGE=ANALYSIS_RETIRE")
+    write("retire analytical identity",RetireCanonicalCategoryTaxonomy("expense",destination,child,
+        asOf,current.document.settingsObject(),now()).apply(current.document))
+    assertEquals(childPrefs,prefs())
+    assertEquals(rawChildEvent,row(childEventId))
+    assertEquals(CanonicalExpenseClass.WANTS,childAllocation().classification)
+    assertEquals(childIdentityId,childIdentity().string("id"))
+    analytical(ReviewedExpenseAnalysisEdit.category(current.document,childIdentityId,childIdentity(),
+        CanonicalExpenseClass.WANTS,null,now()))
+    assertEquals(CanonicalExpenseClass.UNCLASSIFIED,childAllocation().classification)
+    checkFlow(430,-430,0)
 }

@@ -480,8 +480,8 @@ class ActivityExpenseCorrectionComposeTest {
         rule.onNodeWithTag("reconciliation_statement_amount").performScrollTo().performTextReplacement("5,00")
         rule.onNodeWithTag("reconciliation_confirm").performScrollTo().assertIsOff()
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
-        rule.onNodeWithTag("reconciliation_confirm").performClick().assertIsOn()
-        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performClick()
+        rule.onNodeWithTag("reconciliation_confirm").performScrollTo().assertIsOff().performClick().assertIsOn()
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performScrollTo().performClick()
         rule.runOnIdle {
             assertEquals(1, writes.size)
             assertEquals(adjustment, writes.single().expected)
