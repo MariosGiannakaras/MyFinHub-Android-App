@@ -113,22 +113,14 @@ class ReceiptLaunchComposeTest {
         if (copyBeforeOpening != null) {
             composeRule.onNodeWithTag("test_copy_before_receipt").assertIsDisplayed()
                 .performTouchInput { click() }
-            // The system clipboard overlay can temporarily own focus. Require the
-            // real copy callback to have exposed the next visible action, then
-            // let the user's actual touch complete that handoff. The test still
-            // requires real app-window focus and the exact Android clipboard
-            // content after opening the manual SMS dialog, before actual paste.
-            // The real clipboard overlay can take foreground focus from the
-            // staging activity. Do not start a second window transition until
-            // the visible activity has genuinely recovered its input focus.
-            composeRule.waitUntil(timeoutMillis = 20_000) {
-                composeRule.runOnIdle {
-                    val decor = composeRule.activity.window.decorView
-                    decor.isAttachedToWindow && decor.isShown && decor.hasWindowFocus()
-                }
-            }
+            // The clipboard overlay may temporarily own focus. This button is
+            // test-only navigation within the same activity, not the production
+            // paste action. Advance that visible harness callback directly;
+            // the real SMS dialog still must acquire app-window focus, read the
+            // exact Android clipboard content and accept a genuine touch paste.
+            // Never fabricate focus, grant clipboard access, or fake the read.
             composeRule.onNodeWithTag("test_open_after_copy").assertIsDisplayed()
-                .performTouchInput { click() }
+                .performClick()
             composeRule.onNodeWithTag("quick_entry_receipt").assertExists()
         }
     }

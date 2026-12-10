@@ -74,6 +74,58 @@ class ExplicitLoanLiabilityDialogComposeTest {
         }
     }
 
+    @Test fun completedScheduleRetainsReviewedCorrectionAndRealMutationBlock() {
+        val fullFields = fields.copy(gross="100",principal="80",interest="20",fee="0",completedInstallments="4")
+        val created = createLoanLiabilityEditorMutation(base,captureLoanLiabilityEditorReview(base,"loan","payment"),
+            LoanLiabilityEditorAction.Confirm(fullFields),now).apply(base)
+        val product = projectCanonicalProduct(created,java.time.LocalDate.parse("2026-12-09"))
+        assertEquals(0,product.moneyState.loans.single().remainingInstallments)
+        assertEquals(0.0,(product.moneyState.loans.single().principal as CanonicalLoanPrincipalProjection.Known).principal,0.001)
+        val blocked = mutableStateOf(false)
+        val actions = mutableListOf<Pair<LoanLiabilityEditorReview,LoanLiabilityEditorAction>>()
+        rule.setContent { MyFinHubTheme {
+            CanonicalLoansScreen(product.moneyState,onBack={},liabilityDocument=created,
+                liabilityCategories=categories,mutationBlocked=blocked.value,
+                onManageLiability={ review, action -> actions += review to action })
+        } }
+        rule.onNodeWithTag("loans_list").performScrollToNode(hasTestTag("loan_history_toggle_loan"))
+        rule.onNodeWithTag("loan_history_toggle_loan").performClick()
+        rule.onNodeWithTag("loans_list").performScrollToNode(hasTestTag("loan_explicit_edit_payment"))
+        rule.onNodeWithTag("loan_explicit_edit_payment").assertIsEnabled()
+        rule.runOnIdle { blocked.value = true }
+        rule.onNodeWithTag("loan_explicit_edit_payment").assertIsNotEnabled()
+        rule.runOnIdle { blocked.value = false }
+        rule.onNodeWithTag("loan_explicit_edit_payment").assertIsEnabled().performClick()
+        rule.onNodeWithTag("liability_remove").performScrollTo().assertIsEnabled().performClick()
+        rule.runOnIdle { assertTrue(actions.isEmpty()) }
+        rule.onNodeWithTag("liability_confirm_remove").assertIsEnabled().performClick()
+        rule.runOnIdle {
+            val (review,action) = actions.single()
+            assertEquals("payment",review.eventId)
+            assertEquals(LoanLiabilityEditorAction.Remove,action)
+            val removed = createLoanLiabilityEditorMutation(created,review,action,"2026-12-09T12:00:00Z").apply(created)
+            assertEquals(4,removed.canonicalLoanBalanceRows().single().remainingInstallments)
+            assertEquals(80.0,(removed.canonicalLoanBalanceRows().single().principal as CanonicalLoanPrincipalProjection.Known).principal,0.001)
+        }
+    }
+
+    @Test fun completedInstallmentCountWithOutstandingPrincipalKeepsActualPaymentReachable() {
+        val payment = fields.copy(gross="100",principal="60",interest="40",fee="0",completedInstallments="4")
+        val created = createLoanLiabilityEditorMutation(base,captureLoanLiabilityEditorReview(base,"loan","payment"),
+            LoanLiabilityEditorAction.Confirm(payment),now).apply(base)
+        val product = projectCanonicalProduct(created,java.time.LocalDate.parse("2026-12-09"))
+        val item = product.moneyState.loans.single()
+        assertEquals(0,item.remainingInstallments)
+        assertEquals(20.0,(item.principal as CanonicalLoanPrincipalProjection.Known).principal,0.001)
+        rule.setContent { MyFinHubTheme {
+            CanonicalLoansScreen(product.moneyState,onBack={},liabilityDocument=created,liabilityCategories=categories,
+                onManageLiability={ _, _ -> error("Opening payment must not write") })
+        } }
+        rule.onNodeWithTag("loans_list").performScrollToNode(hasTestTag("loan_explicit_payment_loan"))
+        rule.onNodeWithTag("loan_explicit_payment_loan").assertIsEnabled().performClick()
+        rule.onNodeWithTag("liability_confirm").assertIsNotEnabled()
+    }
+
     @Test fun editRemovalRequiresSecondConfirmationAndStaleClosureDisablesBoth() {
         val stored = saved("payment")
         val current = mutableStateOf(stored)

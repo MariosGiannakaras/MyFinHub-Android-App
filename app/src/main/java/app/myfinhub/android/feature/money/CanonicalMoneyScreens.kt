@@ -1053,6 +1053,9 @@ private fun CanonicalLoanFinanceRow(
     onEdit: (() -> Unit)? = null,
     onExplicitPayment: (() -> Unit)? = null,
     onExplicitCorrection: ((String) -> Unit)? = null,
+    // A completed schedule disables generic installment actions, not a
+    // separately reviewed actual liability payment or correction.
+    explicitMutationBlocked: Boolean = mutationBlocked,
 ) {
     var showHistory by rememberSaveable(loan.id) { mutableStateOf(false) }
     var historyLimit by rememberSaveable(loan.id) { mutableStateOf(10) }
@@ -1134,7 +1137,7 @@ private fun CanonicalLoanFinanceRow(
             }
             if (onExplicitPayment != null) {
                 TextButton(
-                    enabled = !mutationBlocked,
+                    enabled = !explicitMutationBlocked,
                     onClick = onExplicitPayment,
                     modifier = Modifier.fillMaxWidth().testTag("loan_explicit_payment_" + loan.id),
                 ) { Text("Καταχώριση πληρωμής δανείου") }
@@ -1209,7 +1212,7 @@ private fun CanonicalLoanFinanceRow(
                                     if (allocation != null && onExplicitCorrection != null &&
                                         entry.eventId.isNotBlank() && history.count { it.eventId == entry.eventId } == 1) {
                                         TextButton(
-                                            enabled = !mutationBlocked,
+                                            enabled = !explicitMutationBlocked,
                                             onClick = { onExplicitCorrection(entry.eventId) },
                                             modifier = Modifier.fillMaxWidth().testTag("loan_explicit_edit_" + entry.eventId),
                                         ) { Text("Διόρθωση / διαγραφή πληρωμής") }
@@ -1304,9 +1307,13 @@ internal fun CanonicalLoansScreen(
         } else a.index.compareTo(b.index)
     }
     val invalid = sorted.filter { !it.value.remaining.isFinite() }
-    val active = sorted.filter {
-        it.value.remaining.isFinite() && it.value.remaining > 0.005 &&
-            (it.value.isSelfLoan || it.value.remainingInstallments > 0)
+    val active = sorted.filter { indexed ->
+        val loan = indexed.value
+        val principal = loan.principal as? CanonicalLoanPrincipalProjection.Known
+        val evidencedOutstanding = loan.liabilityRepayment && !loan.isSelfLoan &&
+            principal != null && principal.principal.isFinite() && principal.principal > 0.005
+        loan.remaining.isFinite() && (evidencedOutstanding ||
+            (loan.remaining > 0.005 && (loan.isSelfLoan || loan.remainingInstallments > 0)))
     }
     val completed = sorted.filterNot { it in active || it in invalid }
     val editorLoan = editingLoanId?.let { targetId ->
@@ -1504,9 +1511,11 @@ internal fun CanonicalLoansScreen(
                 }
                 if (completed.isNotEmpty()) {
                     item {
+                        val hasLiability = completed.any { it.value.liabilityRepayment && !it.value.isSelfLoan }
                         MyFinHubSectionHeading(
-                            title = "Ολοκληρωμένα δάνεια",
-                            subtitle = "Ιστορικά στοιχεία χωρίς ενεργή πληρωμή",
+                            title = if (hasLiability) "Ολοκληρωμένα προγράμματα δόσεων" else "Ολοκληρωμένα δάνεια",
+                            subtitle = if (hasLiability) "Η ολοκλήρωση δόσεων δεν επιβεβαιώνει την εξόφληση κεφαλαίου."
+                                else "Ιστορικά στοιχεία χωρίς ενεργή πληρωμή",
                             icon = MyFinHubIcons.Plan,
                             tone = FinanceTone.Neutral,
                         )
@@ -1520,6 +1529,7 @@ internal fun CanonicalLoansScreen(
                             loan = indexed.value,
                             amountsVisible = amountsVisible,
                             mutationBlocked = true,
+                            explicitMutationBlocked = mutationBlocked,
                             eligible = false,
                             duplicateIdentity = state.loans.count { it.id == indexed.value.id } > 1,
                             history = state.loanPaymentsById[indexed.value.id].orEmpty(),
