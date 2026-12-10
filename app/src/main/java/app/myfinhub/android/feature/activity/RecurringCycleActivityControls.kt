@@ -122,86 +122,16 @@ internal fun RecurringCycleActivityControls(
     }
     if (!enabled || review == null || onAction == null) return
     when(dialog) {
-        "correct" -> {
-            val original = remember(review) { review.initialRecurringCycleFields() }
-            var fields by remember(review,dialog) { mutableStateOf(original) }
-            fun change(next: RecurringCycleActivityFields) { fields=next.copy(duplicateConfirmed=false) }
-            val choices = (selectableLegacyActivityAccounts(accounts).filter { it.id != CREDIT_ACCOUNT_ID }
-                .map { it.id to it.label } + (original.account to (accounts.singleOrNull { it.id==original.account }?.label ?: original.account)))
-                .distinctBy { it.first }
-            val duplicate = review.hasRecurringCycleCorrectionDuplicate(fields)
-            val amountValid = (fields.amount.toCurrencyCentsOrNull() ?: 0L) > 0L
-            val valid = strictRecurringDate(fields.postingDate)!=null && strictRecurringDate(fields.dueDate)!=null &&
-                amountValid && choices.count { it.first==fields.account }==1 &&
-                (!duplicate || fields.duplicateConfirmed)
-            AlertDialog(onDismissRequest={dialog=null}, title={Text("Διόρθωση πληρωμής παγίου")},
-                text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Η πραγματική πληρωμή μπορεί να γίνει σε διαφορετική ημερομηνία από την υποχρέωση.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    DateEntryField(
-                        value = fields.postingDate,
-                        onValueChange = { change(fields.copy(postingDate = it)) },
-                        label = "Ημερομηνία πληρωμής",
-                        errorMessage = if (strictRecurringDate(fields.postingDate) == null) "Επίλεξε έγκυρη ημερομηνία." else null,
-                        modifier = Modifier.testTag("cycle_posting_date"),
-                    )
-                    DateEntryField(
-                        value = fields.dueDate,
-                        onValueChange = { change(fields.copy(dueDate = it)) },
-                        label = "Ημερομηνία κύκλου",
-                        errorMessage = if (strictRecurringDate(fields.dueDate) == null) "Επίλεξε έγκυρη ημερομηνία." else null,
-                        modifier = Modifier.testTag("cycle_due_date"),
-                    )
-                    MyFinHubOutlinedField(
-                        value = fields.amount,
-                        onValueChange = { change(fields.copy(amount = it)) },
-                        label = "Ποσό πληρωμής",
-                        suffix = { Text("€") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        visualTransformation = if (amountsVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        errorMessage = if (!amountValid) "Συμπλήρωσε θετικό ποσό." else null,
-                        modifier = Modifier.testTag("cycle_payment_amount"),
-                    )
-                    S3ChoiceField("Λογαριασμός πληρωμής",fields.account,choices,enabled=enabled,
-                        onSelected={change(fields.copy(account=it))})
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
-                            .testTag("cycle_settled")
-                            .toggleable(value = fields.settled, role = Role.Checkbox,
-                                onValueChange = { change(fields.copy(settled = it)) }),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Checkbox(checked = fields.settled, onCheckedChange = null)
-                        Text("Οριστική εξόφληση κύκλου", modifier = Modifier.weight(1f))
-                    }
-                    MyFinHubOutlinedField(value=fields.note,onValueChange={change(fields.copy(note=it))},
-                        label="Σημείωση",singleLine=false)
-                    if(duplicate) {
-                        Text("Εντοπίστηκε πιθανή διπλοπληρωμή.",color=MaterialTheme.colorScheme.error)
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
-                                .testTag("cycle_duplicate_confirm")
-                                .toggleable(value = fields.duplicateConfirmed, role = Role.Checkbox,
-                                    onValueChange = { fields = fields.copy(duplicateConfirmed = it) }),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Checkbox(checked = fields.duplicateConfirmed, onCheckedChange = null)
-                            Text("Επιβεβαιώνω τη συγκεκριμένη πληρωμή", modifier = Modifier.weight(1f))
-                        }
-                    }
-                }},
-                confirmButton={TextButton(enabled=valid,onClick={
-                    onAction(ActivityAction.ManageRecurringCycle(item.id,review,fields));dialog=null
-                }){Text("Αποθήκευση διόρθωσης")}},
-                dismissButton={TextButton(onClick={dialog=null}){Text("Ακύρωση")}})
-        }
+        "correct" -> RecurringCycleCorrectionDialog(
+            review = review,
+            accounts = accounts,
+            amountsVisible = amountsVisible,
+            onDismiss = { dialog = null },
+            onSave = { fields ->
+                onAction(ActivityAction.ManageRecurringCycle(item.id, review, fields))
+                dialog = null
+            },
+        )
         "remove" -> AlertDialog(onDismissRequest={dialog=null},title={Text("Διαγραφή πληρωμής παγίου;")},
             text={Text("Θα αφαιρεθεί μόνο αυτή η καταχώριση και θα επανυπολογιστεί το υπόλοιπο του κύκλου. Δεν ακυρώνεται τραπεζική συναλλαγή.")},
             confirmButton={TextButton(onClick={
@@ -209,4 +139,93 @@ internal fun RecurringCycleActivityControls(
             }){Text("Διαγραφή")}},
             dismissButton={TextButton(onClick={dialog=null}){Text("Ακύρωση")}})
     }
+}
+
+/** The production correction dialog; also rendered by official synthetic previews. */
+@Composable
+internal fun RecurringCycleCorrectionDialog(
+    review: JsonObject,
+    accounts: List<ActivityAccountOption>,
+    amountsVisible: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (RecurringCycleActivityFields) -> Unit,
+) {
+    val original = remember(review) { review.initialRecurringCycleFields() }
+    var fields by remember(review) { mutableStateOf(original) }
+    fun change(next: RecurringCycleActivityFields) { fields=next.copy(duplicateConfirmed=false) }
+    val choices = (selectableLegacyActivityAccounts(accounts).filter { it.id != CREDIT_ACCOUNT_ID }
+        .map { it.id to it.label } + (original.account to (accounts.singleOrNull { it.id==original.account }?.label ?: original.account)))
+        .distinctBy { it.first }
+    val duplicate = review.hasRecurringCycleCorrectionDuplicate(fields)
+    val amountValid = (fields.amount.toCurrencyCentsOrNull() ?: 0L) > 0L
+    val valid = strictRecurringDate(fields.postingDate)!=null && strictRecurringDate(fields.dueDate)!=null &&
+        amountValid && choices.count { it.first==fields.account }==1 &&
+        (!duplicate || fields.duplicateConfirmed)
+    AlertDialog(onDismissRequest=onDismiss, title={Text("Διόρθωση πληρωμής παγίου")},
+        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Η πραγματική πληρωμή μπορεί να γίνει σε διαφορετική ημερομηνία από την υποχρέωση.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            DateEntryField(
+                value = fields.postingDate,
+                onValueChange = { change(fields.copy(postingDate = it)) },
+                label = "Ημερομηνία πληρωμής",
+                errorMessage = if (strictRecurringDate(fields.postingDate) == null) "Επίλεξε έγκυρη ημερομηνία." else null,
+                modifier = Modifier.testTag("cycle_posting_date"),
+            )
+            DateEntryField(
+                value = fields.dueDate,
+                onValueChange = { change(fields.copy(dueDate = it)) },
+                label = "Ημερομηνία κύκλου",
+                errorMessage = if (strictRecurringDate(fields.dueDate) == null) "Επίλεξε έγκυρη ημερομηνία." else null,
+                modifier = Modifier.testTag("cycle_due_date"),
+            )
+            MyFinHubOutlinedField(
+                value = fields.amount,
+                onValueChange = { change(fields.copy(amount = it)) },
+                label = "Ποσό πληρωμής",
+                suffix = { Text("€") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                visualTransformation = if (amountsVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                errorMessage = if (!amountValid) "Συμπλήρωσε θετικό ποσό." else null,
+                modifier = Modifier.testTag("cycle_payment_amount"),
+            )
+            S3ChoiceField("Λογαριασμός πληρωμής",fields.account,choices,enabled=true,
+                onSelected={change(fields.copy(account=it))})
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                    .testTag("cycle_settled")
+                    .toggleable(value = fields.settled, role = Role.Checkbox,
+                        onValueChange = { change(fields.copy(settled = it)) }),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(checked = fields.settled, onCheckedChange = null)
+                Text("Οριστική εξόφληση κύκλου", modifier = Modifier.weight(1f))
+            }
+            MyFinHubOutlinedField(value=fields.note,onValueChange={change(fields.copy(note=it))},
+                label="Σημείωση",singleLine=false)
+            if(duplicate) {
+                Text("Εντοπίστηκε πιθανή διπλοπληρωμή.",color=MaterialTheme.colorScheme.error)
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                        .testTag("cycle_duplicate_confirm")
+                        .toggleable(value = fields.duplicateConfirmed, role = Role.Checkbox,
+                            onValueChange = { fields = fields.copy(duplicateConfirmed = it) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(checked = fields.duplicateConfirmed, onCheckedChange = null)
+                    Text("Επιβεβαιώνω τη συγκεκριμένη πληρωμή", modifier = Modifier.weight(1f))
+                }
+            }
+        }},
+        confirmButton={TextButton(enabled=valid,onClick={
+            onSave(fields)
+        }){Text("Αποθήκευση διόρθωσης")}},
+        dismissButton={TextButton(onClick=onDismiss){Text("Ακύρωση")}})
 }

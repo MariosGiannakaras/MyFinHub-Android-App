@@ -521,7 +521,7 @@ fun CanonicalRecurringManagementScreen(
  * The optional Web logo upload intentionally remains a separate service workflow.
  */
 @Composable
-private fun CanonicalRecurringCreateDialog(
+internal fun CanonicalRecurringCreateDialog(
     accounts: List<ScheduledAccountOption>,
     initial: RecurringManageItem? = null,
     mutationBlocked: Boolean,
