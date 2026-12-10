@@ -40,3 +40,9 @@ fun RecurringDefinitionLightScreenshot() = RecurringDefinitionFixture(false)
 @Preview(name="recurring_definition_dark_large",widthDp=412,heightDp=915,fontScale=1.5f,showBackground=true)
 @Composable
 fun RecurringDefinitionDarkLargeScreenshot() = RecurringDefinitionFixture(true)
+
+@PreviewTest
+@Preview(name = "recurring_definition_landscape_large_font", widthDp = 915, heightDp = 412,
+    fontScale = 1.5f, showBackground = true)
+@Composable
+fun RecurringDefinitionLandscapeLargeFontScreenshot() = RecurringDefinitionFixture(true)

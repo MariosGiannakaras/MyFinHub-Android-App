@@ -214,3 +214,19 @@ private fun GroupedQuickEntryFixture(darkTheme: Boolean, immediate: Boolean) {
         )
     }
 }
+
+// Compact-height and wide phone fixtures use the same production editor.
+@PreviewTest
+@Preview(name = "production_quick_entry_landscape", widthDp = 915, heightDp = 412, showBackground = true)
+@Composable
+fun ProductionQuickEntryLandscapeScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = false)
+}
+
+@PreviewTest
+@Preview(name = "production_quick_entry_short_large_font", widthDp = 412, heightDp = 360,
+    fontScale = 1.5f, showBackground = true)
+@Composable
+fun ProductionQuickEntryShortLargeFontScreenshot() {
+    ProductionQuickEntryFixture(darkTheme = true)
+}

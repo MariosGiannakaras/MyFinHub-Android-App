@@ -3,6 +3,11 @@ package app.myfinhub.android.feature.quickentry
 import app.myfinhub.android.core.data.CanonicalReconciliationPreview
 
 import androidx.activity.OnBackPressedDispatcher
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -593,6 +598,40 @@ class ProductionQuickEntryScreenTest {
         }
         composeRule.onNodeWithTag("quick_entry_split_amount_2").performScrollTo().performTextReplacement("2.97")
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun shortViewportLargeFontKeepsAmountAndStickySaveReachable() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
+        var saves = 0
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                MyFinHubTheme(darkTheme = true) {
+                    // Constrained content height only; this does not emulate actual IME insets.
+                    Box(Modifier.fillMaxWidth().height(360.dp)) {
+                        ProductionQuickEntryScreen(
+                            state = state,
+                            onAction = {
+                                if (it == QuickEntryAction.Save) saves++
+                                else state = reduceQuickEntry(state, it)
+                            },
+                            onBack = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_amount").performScrollTo()
+            .assertIsDisplayed().performTextReplacement("12,34")
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("quick_entry_date_picker").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, saves)
+            assertEquals("12,34", state.amountText)
+        }
     }
 
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(
