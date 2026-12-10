@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -701,9 +702,11 @@ private fun LazyListScope.walletCardsContent(
                     modifier = Modifier.fillMaxWidth().testTag("card_companion_summary"),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
-                        Text("Επιλεγμένη κάρτα", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(active.nickname, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            active.nickname,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() }.testTag("card_companion_context_title"),
+                        )
                         if (!safeCardIdentity) {
                             Text(
                                 "Μη μοναδική ή κενή ταυτότητα κάρτας · οι ενέργειες " +
@@ -723,7 +726,7 @@ private fun LazyListScope.walletCardsContent(
                         } else {
                             Text(
                                 if (canOpenDebitCardQuickEntry(contextualCard))
-                                    "Επίλεξε τον λογαριασμό χρέωσης στην καταχώριση εξόδου."
+                                    "Επιλογή λογαριασμού χρέωσης κατά την καταχώριση."
                                 else
                                     "Οι αγορές χρεωστικής ή προπληρωμένης καταχωρίζονται ως κινήσεις λογαριασμού.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
