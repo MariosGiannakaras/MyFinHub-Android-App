@@ -95,7 +95,8 @@ internal fun projectSharedPurchaseActivity(
             splitParts = own?.splitParts.orEmpty(),
             financeIncomeContribution = members.sumOf { requireNotNull(it.financeIncomeContribution) },
             financeExpenseContribution = members.sumOf { requireNotNull(it.financeExpenseContribution) },
-            legAccountIds = legs.map { it.accountId }.toSet(),
+            legAccountIds = legs.map { it.accountId }.filter { it != "credit-card" }.toSet(),
+            hasCreditLedgerLeg = legs.any { it.accountId == "credit-card" },
             sharedPurchase = presentation,
             sharedPurchaseReview = review,
         )

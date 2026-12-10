@@ -610,8 +610,7 @@ fun ActivityLedgerScreen(
                                 identityWarning = activityLedgerIdentityWarning(item.id, state.ambiguousIds),
                                 rowTag = "activity_ledger_source_${sectionIndex}_$itemIndex",
                                 runningBalance = runningBalances?.invoke(item)?.let { balances ->
-                                    val account = state.accountFilterId ?: balances.keys.firstOrNull()
-                                    account?.let { id -> balances[id]?.let { id to it } }
+                                    item.ledgerRowRunningBalance(balances,state.accountFilterId)
                                 },
                                 categoryIconColors = categoryIconColors,
                                 subcategoryIconColors = subcategoryIconColors,
@@ -1296,13 +1295,16 @@ fun ActivityReadDetailScreen(
             ) {
                 item(key = "amount") {
                     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs)) {
+                        val personal = item.sharedPurchase?.personalCents
+                        val headline = if (personal != null) formatSignedEuro(-personal / 100.0)
+                            else formatActivityFlowEuro(item)
                         MyFinHubAmountText(
-                            text = amountVisibilityText(formatActivityFlowEuro(item), amountsVisible),
+                            text = amountVisibilityText(headline, amountsVisible),
                             tone = item.s3Tone(),
                             style = MaterialTheme.typography.headlineLarge,
                         )
                         Text(
-                            text = item.sharedPurchase?.let { "Σύνολο πληρωμής · ${it.modeLabel}" } ?: item.ledgerTypeLabel,
+                            text = item.sharedPurchase?.let { "Προσωπικό έξοδο · ${it.modeLabel}" } ?: item.ledgerTypeLabel,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1314,7 +1316,7 @@ fun ActivityReadDetailScreen(
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = MyFinHubSpacing.md))
                 }
-                // Show personal spending beside the gross payment before generic ledger metadata.
+                // The headline is the personal expense; show gross and third-party amounts separately.
                 item.sharedPurchase?.let { group ->
                     item(key = "shared-purchase-breakdown") {
                         Text("Ανάλυση ομαδοποιημένης πληρωμής", style = MaterialTheme.typography.titleMedium,
@@ -1322,8 +1324,6 @@ fun ActivityReadDetailScreen(
                     }
                     item(key = "shared-gross") { ActivityReadField("Συνολικό ποσό", amountVisibilityText(
                         formatActivityPartEuro(group.grossCents / 100.0), amountsVisible)) }
-                    item(key = "shared-own") { ActivityReadField("Προσωπικό έξοδο", amountVisibilityText(
-                        formatActivityPartEuro(group.personalCents / 100.0), amountsVisible)) }
                     item(key = "shared-third") { ActivityReadField("Ποσό τρίτου", amountVisibilityText(
                         formatActivityPartEuro(group.thirdPartyCents / 100.0), amountsVisible)) }
                 }
@@ -1338,19 +1338,22 @@ fun ActivityReadDetailScreen(
                 // never a fabricated intraday bank statement. Legacy isolated previews
                 // retain the separately labelled daily-close fallback.
                 if (runningBalances != null && !item.pendingSync) {
-                    if (runningBalances.isNotEmpty()) {
+                    val expectedAccounts = item.runningBalanceAccountIds()
+                    if (expectedAccounts.isNotEmpty()) {
                         item(key = "running-balance-explanation") {
                             Text("Υπολογισμένο υπόλοιπο μετά τη συναλλαγή · όχι επιβεβαιωμένη ενδοημερήσια σειρά.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        runningBalances.entries.forEachIndexed { index, (id, amount) ->
+                        expectedAccounts.forEachIndexed { index, id ->
+                            val amount = runningBalances[id]?.takeIf(Double::isFinite)
                             item(key = "running-account-$index") {
                                 ActivityReadField(activityRunningBalanceAccountLabel(id, accountOptions),
-                                    amountVisibilityText(formatActivityPartEuro(amount), amountsVisible))
+                                    amount?.let { amountVisibilityText(formatActivityPartEuro(it), amountsVisible) }
+                                        ?: "Μη διαθέσιμο")
                             }
                         }
-                    } else if (item.legAccountIds.isNotEmpty() || item.isLegacyTransaction) {
+                    } else if (item.isLegacyTransaction) {
                         item(key = "running-balance-unknown") {
                             ActivityReadField("Υπολογισμένο υπόλοιπο μετά τη συναλλαγή", "Μη διαθέσιμο")
                         }
@@ -1369,8 +1372,12 @@ fun ActivityReadDetailScreen(
                         )
                     }
                 }
-                item { ActivityReadField("Κατηγορία", activityDetailCategoryLabel(item)) }
-                item.ledgerSubcategory?.takeIf(String::isNotBlank)?.let { subcategory ->
+                val categoryLabel = if (item.sharedPurchase != null && item.splitParts.isNotEmpty())
+                    "Επιμέρους κατηγορίες" else activityDetailCategoryLabel(item)
+                item { ActivityReadField("Κατηγορία", categoryLabel) }
+                // Canonical category labels already contain the subcategory path.
+                item.ledgerSubcategory?.takeIf { it.isNotBlank() && categoryLabel !=
+                    "${item.ledgerCategory} › $it" }?.let { subcategory ->
                     item { ActivityReadField("Υποκατηγορία", subcategory) }
                 }
                 val counterpartyKind = if (item.sharedPurchase != null) {
@@ -2865,5 +2872,5 @@ private fun ActivityKind.s3Icon() = when (this) {
 }
 
 private fun activityRunningBalanceAccountLabel(id: String, options: List<ActivityAccountOption>): String =
-    if (id == "credit-card") "Πιστωτικό υπόλοιπο"
+    if (id == "credit-card") "Συνολικό πιστωτικό καθολικό"
     else options.singleOrNull { it.id == id }?.label ?: "Λογαριασμός"

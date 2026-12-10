@@ -46,6 +46,12 @@ class SharedPurchaseDetailActionsComposeTest {
                 onManageSharedPurchase = { actions += it },sharedPurchaseActionsBlocked = false,
                 sharedPurchaseCategories = initial.expenseCategories)
         } }
+        rule.onNodeWithText("Προσωπικό έξοδο · ",substring=true).assertExists()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Συνολικό ποσό"))
+        rule.onNodeWithText("Συνολικό ποσό").assertExists()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Food › Market"))
+        rule.onNodeWithText("Food › Market").assertExists()
+        rule.onNodeWithText("Υποκατηγορία",substring=false).assertDoesNotExist()
         rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Επεξεργασία ομάδας"))
         rule.onNodeWithTag("shared_edit_group").assertIsEnabled().performClick()
         rule.onNodeWithText("Επεξεργασία ολόκληρης ομάδας").assertExists()

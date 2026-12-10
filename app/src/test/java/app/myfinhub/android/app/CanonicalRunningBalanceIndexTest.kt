@@ -2,6 +2,8 @@ package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.feature.activity.ActivityItem
+import app.myfinhub.android.feature.activity.runningBalanceAccountIds
+import app.myfinhub.android.feature.activity.ledgerRowRunningBalance
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -36,6 +38,22 @@ class CanonicalRunningBalanceIndexTest {
         val removed = document(b)
         val changed = rows(removed)
         assertEquals(mapOf("cash" to 97.99),CanonicalRunningBalanceIndex(removed,changed).after(changed.single()))
+    }
+
+    @Test fun unfilteredTransferNeverSubstitutesAnotherLegWhenOneBalanceIsUnknown() {
+        val data = document(a,balances=""""bank":200""")
+        val activity = rows(data)
+        val transfer = activity.single()
+        val balances = CanonicalRunningBalanceIndex(data,activity).after(transfer)
+        assertEquals(mapOf("bank" to 195.0),balances)
+        assertEquals(setOf("cash","bank"),transfer.runningBalanceAccountIds())
+        assertNull(transfer.ledgerRowRunningBalance(balances,null))
+        assertNull(transfer.ledgerRowRunningBalance(balances,"cash"))
+        assertEquals("bank" to 195.0,transfer.ledgerRowRunningBalance(balances,"bank"))
+        assertNull(transfer.copy(pendingSync=true).ledgerRowRunningBalance(balances,"bank"))
+        val expense = rows(document(b)).single()
+        assertEquals("cash" to 97.99,expense.ledgerRowRunningBalance(mapOf("cash" to 97.99),null))
+        assertNull(expense.ledgerRowRunningBalance(mapOf("cash" to Double.NaN),null))
     }
 
     @Test fun missingOpeningBalanceAndMovedLegacyOverrideDoNotInventIntermediateBalance() {
@@ -86,7 +104,14 @@ class CanonicalRunningBalanceIndexTest {
         val data = document("$payment,$purchase")
         val rows = rows(data)
         val index = CanonicalRunningBalanceIndex(data,rows)
-        assertEquals(mapOf("credit-card" to -10.0),index.after(rows.single { it.id=="p" }))
-        assertEquals(mapOf("bank" to 193.75,"credit-card" to -3.75),index.after(rows.single { it.id=="q" }))
+        val p = rows.single { it.id=="p" }
+        val q = rows.single { it.id=="q" }
+        assertEquals(mapOf("credit-card" to -10.0),index.after(p))
+        assertEquals(mapOf("bank" to 193.75,"credit-card" to -3.75),index.after(q))
+        assertEquals(setOf("credit-card"),p.runningBalanceAccountIds())
+        assertEquals(setOf("bank","credit-card"),q.runningBalanceAccountIds())
+        assertEquals("credit-card" to -10.0,p.ledgerRowRunningBalance(index.after(p),null))
+        assertNull(q.ledgerRowRunningBalance(index.after(q),null))
+        assertEquals("bank" to 193.75,q.ledgerRowRunningBalance(index.after(q),"bank"))
     }
 }

@@ -115,6 +115,9 @@ data class ActivityItem(
     val recurringCycleReview: JsonObject? = null,
     val recurringCycleDueDate: String? = null,
     val recurringCycleSettled: Boolean? = null,
+    /** Includes the synthetic credit ledger only when an actual physical leg exists.
+     * Separate from legAccountIds, whose account-filter contract excludes it. */
+    val hasCreditLedgerLeg: Boolean = false,
 ) {
     val isCanonicalCreditHistory: Boolean get() = !isLegacyTransaction &&
         canonicalSourceOrdinal >= 0 && canonicalKind in setOf("card_purchase", "card_payment")
@@ -134,6 +137,30 @@ data class ActivityItem(
     val hasReviewedClassification: Boolean get() = isLegacyTransaction && legacyDescriptionKind != null &&
         (ledgerKind != canonicalKind || ledgerCategory != (category?.takeIf(String::isNotEmpty) ?: "Άλλο") ||
             ledgerSubcategory != subcategory)
+}
+
+/** Only physical posting identities; never infer a ledger account from a card label.
+ * For a multi-account row without a filter, the detail displays all legs rather
+ * than presenting an arbitrary surviving balance as the transaction's balance. */
+internal fun ActivityItem.runningBalanceAccountIds(): Set<String> = buildSet {
+    if (isLegacyTransaction) {
+        if (canonicalKind == "transfer") addAll(listOfNotNull(fromAccountId,toAccountId))
+        else addAll(listOfNotNull(accountId))
+    } else {
+        addAll(legAccountIds)
+        if (hasCreditLedgerLeg) add("credit-card")
+    }
+}.filter(String::isNotBlank).toSet()
+
+internal fun ActivityItem.ledgerRowRunningBalance(
+    balances: Map<String, Double>,
+    selectedAccountId: String?,
+): Pair<String, Double>? {
+    if (pendingSync) return null
+    val ids = runningBalanceAccountIds()
+    val account = selectedAccountId?.takeIf { it in ids }
+        ?: if (selectedAccountId == null) ids.singleOrNull() else null
+    return account?.let { id -> balances[id]?.takeIf(Double::isFinite)?.let { id to it } }
 }
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */

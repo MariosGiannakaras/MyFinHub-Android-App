@@ -900,6 +900,7 @@ private fun buildActivityItems(
                     canonicalSourceOrdinal = index,
                     typeLabel = activityTypeLabel(event.kind),
                     legAccountIds = legAccounts.toSet(),
+                    hasCreditLedgerLeg = event.legs.any { it.accountId == "credit-card" },
                     fundingSources = fundingSources,
                     splitParts = if (event.kind == "split") event.parts.map { part ->
                         ActivitySplitPart(

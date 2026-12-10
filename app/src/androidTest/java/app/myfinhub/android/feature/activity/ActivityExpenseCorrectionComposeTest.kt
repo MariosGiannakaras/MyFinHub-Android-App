@@ -3,6 +3,7 @@ package app.myfinhub.android.feature.activity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -481,7 +482,8 @@ class ActivityExpenseCorrectionComposeTest {
         rule.onNodeWithTag("reconciliation_confirm").performScrollTo().assertIsOff()
         rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsNotEnabled()
         rule.onNodeWithTag("reconciliation_confirm").performScrollTo().assertIsOff().performClick().assertIsOn()
-        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().performScrollTo().performClick()
+        // The save action is a fixed Scaffold bottom bar, not a scroll child.
+        rule.onNodeWithText("Αποθήκευση αλλαγών").assertIsEnabled().assertIsDisplayed().performClick()
         rule.runOnIdle {
             assertEquals(1, writes.size)
             assertEquals(adjustment, writes.single().expected)
