@@ -125,6 +125,26 @@ class ReceiptLaunchComposeTest {
         }
     }
 
+    @Test
+    fun receiptChooserKeepsAllImportAndManagementActionsReachable() {
+        showHost()
+        composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().performClick()
+        composeRule.onNodeWithText("Εισαγωγή απόδειξης ή SMS").assertIsDisplayed()
+        listOf(
+            "receipt_scan_qr",
+            "receipt_camera",
+            "receipt_gallery",
+            "receipt_open_inbox",
+            "bank_sms_inbox",
+            "bank_alert_aliases",
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        }
+        composeRule.onNodeWithText("Ακύρωση").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Εισαγωγή απόδειξης ή SMS").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_entry_receipt").assertExists()
+    }
+
     private fun startReceipt(tag: String) {
         composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().performClick()
         if (tag == "bank_alert_import") {

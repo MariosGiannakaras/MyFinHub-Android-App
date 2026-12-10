@@ -32,7 +32,7 @@ internal fun ReceiptImportChoices(
         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
     ) {
         Text(
-            "Η αναγνώριση γίνεται στη συσκευή. Ελέγχεις τα στοιχεία πριν τα καταχωρίσεις.",
+            "Αναγνώριση στη συσκευή. Ελέγχεις πριν καταχωρίσεις.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -41,28 +41,26 @@ internal fun ReceiptImportChoices(
         MyFinHubSettingsLinkRow(
             label = "Σάρωση QR Code",
             leadingIcon = MyFinHubIcons.QrCode,
-            supporting = "Κωδικός QR της απόδειξης",
             onClick = onScanQr,
             modifier = Modifier.testTag("receipt_scan_qr"),
         )
         MyFinHubSettingsLinkRow(
             label = "Φωτογράφιση απόδειξης",
             leadingIcon = MyFinHubIcons.Camera,
-            supporting = "Κατάστημα και είδη με την κάμερα",
+            supporting = "Αναγνώριση καταστήματος και ειδών",
             onClick = onCamera,
             modifier = Modifier.testTag("receipt_camera"),
         )
         MyFinHubSettingsLinkRow(
             label = "Επιλογή φωτογραφίας",
             leadingIcon = MyFinHubIcons.Photo,
-            supporting = "Από τις φωτογραφίες της συσκευής",
             onClick = onGallery,
             modifier = Modifier.testTag("receipt_gallery"),
         )
         if (onReceiptInbox != null) MyFinHubSettingsLinkRow(
             label = "Τοπικές αποδείξεις",
             leadingIcon = MyFinHubIcons.Photo,
-            supporting = "Αποθηκευμένες αποδείξεις και σύνδεση με υπάρχουσα αγορά",
+            supporting = "Σύνδεση με υπάρχουσα αγορά",
             onClick = onReceiptInbox,
             modifier = Modifier.testTag("receipt_open_inbox"),
         )
@@ -72,7 +70,7 @@ internal fun ReceiptImportChoices(
         MyFinHubSettingsLinkRow(
             label = "Εισερχόμενα τραπεζικά SMS",
             leadingIcon = MyFinHubIcons.Message,
-            supporting = "Έλεγχος ή εισαγωγή τραπεζικής ειδοποίησης",
+            supporting = "Έλεγχος ή επικόλληση SMS",
             onClick = onBankInbox,
             modifier = Modifier.testTag("bank_sms_inbox"),
         )
