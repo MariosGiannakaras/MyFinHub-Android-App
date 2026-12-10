@@ -104,8 +104,13 @@ class ExplicitLoanLiabilityDialogComposeTest {
             assertEquals("payment",review.eventId)
             assertEquals(LoanLiabilityEditorAction.Remove,action)
             val removed = createLoanLiabilityEditorMutation(created,review,action,"2026-12-09T12:00:00Z").apply(created)
-            assertEquals(4,removed.canonicalLoanBalanceRows().single().remainingInstallments)
-            assertEquals(80.0,(removed.canonicalLoanBalanceRows().single().principal as CanonicalLoanPrincipalProjection.Known).principal,0.001)
+            // Principal evidence is intentionally as-of only; the undated
+            // schedule projection never represents a verified principal.
+            val restored = removed.canonicalLoanBalanceRows("2026-12-09").single()
+            assertEquals(4,restored.remainingInstallments)
+            val principal = restored.principal
+            assertTrue("Expected evidenced principal after removal: $principal",principal is CanonicalLoanPrincipalProjection.Known)
+            assertEquals(80.0,(principal as CanonicalLoanPrincipalProjection.Known).principal,0.001)
         }
     }
 

@@ -182,8 +182,22 @@ class ReceiptLaunchComposeTest {
                 matched != null
             }
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
-            // No clipboard value, SMS content, or other sensitive data in logs.
-            throw AssertionError("SMS dialog $tag did not become ready: $observation", timeout)
+            // The synthetic hosted test has failed intermittently while both
+            // windows are attached. Capture only OS focus owners and lock/power
+            // state; never log clipboard text, view hierarchy or financial data.
+            val focusOwners = runCatching {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    instrumentation.uiAutomation.executeShellCommand("dumpsys window displays")
+                ).bufferedReader().useLines { lines ->
+                    lines.map(String::trim).filter {
+                        it.startsWith("mCurrentFocus=") || it.startsWith("mFocusedApp=")
+                    }.take(8).joinToString(" | ")
+                }
+            }.getOrDefault("focus-owner diagnostics unavailable")
+            val power = composeRule.activity.getSystemService(android.os.PowerManager::class.java)
+            val keyguard = composeRule.activity.getSystemService(android.app.KeyguardManager::class.java)
+            throw AssertionError("SMS dialog $tag did not become ready: $observation; " +
+                "interactive=${power?.isInteractive}, keyguardLocked=${keyguard?.isKeyguardLocked}; $focusOwners", timeout)
         }
         return requireNotNull(matched)
     }
