@@ -1,12 +1,17 @@
 pluginManagement {
-    // The Compose plugin marker is POM-only. Resolve its published implementation
-    // directly at the requested version; avoid probing a nonexistent marker JAR
+    // Both Kotlin plugin markers are POM-only. Resolve their published implementations
+    // directly at the requested version; avoid probing nonexistent marker JARs
     // (repeated Maven Central 429s in screenshot and instrumentation runtime).
     resolutionStrategy {
         eachPlugin {
             val version = requested.version
-            if (requested.id.id == "org.jetbrains.kotlin.plugin.compose" && version != null) {
-                useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:$version")
+            if (version != null) {
+                when (requested.id.id) {
+                    "org.jetbrains.kotlin.plugin.compose" ->
+                        useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:$version")
+                    "org.jetbrains.kotlin.plugin.serialization" ->
+                        useModule("org.jetbrains.kotlin:kotlin-serialization:$version")
+                }
             }
         }
     }
