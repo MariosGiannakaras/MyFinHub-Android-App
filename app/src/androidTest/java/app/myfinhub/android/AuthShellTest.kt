@@ -4,6 +4,15 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.Composable
@@ -109,6 +118,54 @@ class AuthShellTest {
         composeRule.onNodeWithText("Κωδικός").assertIsDisplayed()
         composeRule.onNodeWithText("Supabase URL").assertDoesNotExist()
         composeRule.onNodeWithText("Vercel project").assertDoesNotExist()
+    }
+
+    @Test
+    fun compactHeightLargeFontLoginKeepsFieldsAndSignInReachable() {
+        var calls = 0
+        var submittedEmail: String? = null
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                MyFinHubTheme {
+                    Box(Modifier.fillMaxWidth().height(412.dp)) {
+                        AuthShellScreen(
+                            state = AuthShellUiState.Login(),
+                            onSignIn = { email, password ->
+                                calls++
+                                submittedEmail = email
+                                assertEquals("synthetic-secret", password.concatToString())
+                                password.fill('\u0000')
+                            },
+                            onSubmitTotp = { it.fill('\u0000') },
+                            onEnrollPin = { pin, confirmation ->
+                                pin.fill('\u0000')
+                                confirmation.fill('\u0000')
+                            },
+                            onVerifyPin = { it.fill('\u0000') },
+                            onBiometricSuccess = {},
+                            onPinFallbackRequested = {},
+                            readyContent = { error("Login must not expose ready content") },
+                            biometricGateway = FakeBiometricGateway(BiometricCapability.UNAVAILABLE),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("Smart. Clear. In Control.").assertDoesNotExist()
+        composeRule.onNodeWithText("Σύνδεση").performScrollTo()
+            .assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithText("Email").performScrollTo()
+            .assertIsDisplayed().performTextReplacement("synthetic@example.invalid")
+        composeRule.onNodeWithText("Κωδικός").performScrollTo()
+            .assertIsDisplayed().performTextReplacement("synthetic-secret")
+        composeRule.onNodeWithText("Σύνδεση").performScrollTo()
+            .assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, calls)
+            assertEquals("synthetic@example.invalid", submittedEmail)
+        }
+        composeRule.onNodeWithText("Σύνδεση").assertIsNotEnabled()
     }
 
     @Test

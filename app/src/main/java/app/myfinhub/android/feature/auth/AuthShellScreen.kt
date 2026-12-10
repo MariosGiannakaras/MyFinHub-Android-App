@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.biometric.BiometricManager
 import androidx.lifecycle.Lifecycle
@@ -484,28 +486,34 @@ private fun ErrorMessage(message: String) {
 @Composable
 private fun AuthSurface(content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier.fillMaxSize().padding(
-                horizontal = MyFinHubSpacing.xl,
-                vertical = MyFinHubSpacing.xxl,
-            ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = MyFinHubDesignMetrics.authContentMaxWidth)
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.md),
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val compactHeight = maxHeight < 480.dp
+            Box(
+                modifier = Modifier.fillMaxSize().padding(
+                    horizontal = MyFinHubSpacing.xl,
+                    vertical = if (compactHeight) MyFinHubSpacing.sm else MyFinHubSpacing.xxl,
+                ),
+                contentAlignment = Alignment.Center,
             ) {
-                MyFinHubBrandMark(
-                    mode = MyFinHubBrandMode.Lockup,
-                    iconSize = MyFinHubDesignMetrics.authBrandMarkSize,
-                    subtitle = "Smart. Clear. In Control.",
-                )
-                content()
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = MyFinHubDesignMetrics.authContentMaxWidth)
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (compactHeight) MyFinHubSpacing.sm else MyFinHubSpacing.md,
+                    ),
+                ) {
+                    MyFinHubBrandMark(
+                        mode = MyFinHubBrandMode.Lockup,
+                        iconSize = if (compactHeight) MyFinHubDesignMetrics.brandMarkDefaultSize
+                            else MyFinHubDesignMetrics.authBrandMarkSize,
+                        subtitle = if (compactHeight) null else "Smart. Clear. In Control.",
+                    )
+                    content()
+                }
             }
         }
     }
