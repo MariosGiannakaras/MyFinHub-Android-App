@@ -113,10 +113,13 @@ class ActivitySplitDetailComposeTest {
                 onBack = {},onEdit = {},onDelete = {},onDeleted = {})
         } }
         // The gross/personal distinction must be visible before the user scrolls past metadata.
+        rule.onNodeWithText("Προσωπικό έξοδο · Άμεση εξυπηρέτηση").assertIsDisplayed()
         rule.onNodeWithText("Συνολικό ποσό").assertIsDisplayed()
-        rule.onNodeWithText("Προσωπικό έξοδο").assertIsDisplayed()
-        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Άμεση επιστροφή · Μισθοδοσία"))
-        rule.onNodeWithText("Άμεση επιστροφή · Μισθοδοσία").assertIsDisplayed()
+        rule.onNodeWithText("Ποσό τρίτου").assertIsDisplayed()
+        listOf("Πληρωμή για τρίτο · Μετρητά", "Άμεση επιστροφή · Μισθοδοσία", "Προσωπικό έξοδο · Μετρητά").forEach { leg ->
+            rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText(leg))
+            rule.onNodeWithText(leg).assertIsDisplayed()
+        }
         rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
         rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
     }

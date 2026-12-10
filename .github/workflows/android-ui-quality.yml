@@ -221,3 +221,41 @@ jobs:
             exit 1
           fi
           echo 'Both S24 shards succeeded; required instrumentation gate passed.'
+
+  # TEMPORARY: only #639's reviewed immutable artifact bytes; remove before merge.
+  reviewed-grouped-detail-blob-transfer:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.number == 639 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'android/finance-parity-canonical-read-20261207'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Transfer the two exact reviewed PNG blobs (no ref changes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent="$(gh api "repos/$GH_REPO/git/commits/$HEAD_SHA" --jq '.parents[0].sha')"
+          test "$parent" = '36e96ec1f5c7d0d42414c832f5448b99acd3a37a'
+          gh run download 48507883066 -n android-ui-screenshots-48507883066 -D "$RUNNER_TEMP/reviewed-grouped-details"
+          source="$RUNNER_TEMP/reviewed-grouped-details/src/screenshotTestDebug/reference/app/myfinhub/android/feature/activity/GroupedPaymentScreenshotTestKt"
+          transfer() {
+            local name="$1" digest="$2" expected="$3" actual
+            printf '%s  %s\n' "$digest" "$source/$name" | sha256sum --check --status
+            test "$(git hash-object "$source/$name")" = "$expected"
+            python3 -c 'import base64,json,sys; print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode("ascii")}))' "$source/$name" > "$RUNNER_TEMP/reviewed-blob.json"
+            actual="$(gh api --method POST "repos/$GH_REPO/git/blobs" --input "$RUNNER_TEMP/reviewed-blob.json" --jq '.sha')"
+            test "$actual" = "$expected"
+            rm "$RUNNER_TEMP/reviewed-blob.json"
+            printf 'Verified reviewed PNG Git blob %s\n' "$actual"
+          }
+          transfer 'GroupedAdvanceDetailDarkLargeFontScreenshot_grouped_advance_detail_dark_large_font_7eac8401_0.png' 'a4c0653f6b861b212a922a202b170f19b6d5685384c538b5092cb31d4bd8036e' '2202a32dec8141dbb65fd7b61f4dffb63a2a6a38'
+          transfer 'GroupedImmediateDetailLightScreenshot_grouped_immediate_detail_light_a506a3c6_0.png' 'cdfa25d3230dacd0f5b2f6513a56797f97f93b20eca5573d54d6da3fcfabcbdd' '837f516e4aef705564b6dbebd0449b2772af6336'
