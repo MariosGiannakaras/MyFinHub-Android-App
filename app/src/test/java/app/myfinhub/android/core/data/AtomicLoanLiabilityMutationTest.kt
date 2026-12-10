@@ -127,25 +127,30 @@ class AtomicLoanLiabilityMutationTest {
         }
     }
 
-    @Test fun disabledRecipeCannotSaveAcknowledgeOrOptimisticallyProjectAndIsNeverCompactedOrBatched() {
+    @Test fun enabledRecipeAppliesExactlyAndRemainsIsolatedFromOrdinaryEdits() {
         val mutation = create
         val intent = PendingCanonicalMutationIntent.fromMutation(mutation, "loan")
         val saved = mutation.applyCandidate(base)
-        assertFalse(LOAN_LIABILITY_WRITES_ENABLED)
-        assertFalse(intent.isSatisfiedBy(saved))
-        assertEquals(LOAN_LIABILITY_DEPLOYMENT_PENDING, runCatching { intent.asMutation().apply(base) }.exceptionOrNull()?.message)
+        assertTrue(LOAN_LIABILITY_WRITES_ENABLED)
+        assertTrue(intent.isSatisfiedBy(saved))
+        assertFalse(intent.isSatisfiedBy(base))
+        assertEquals(saved,intent.asMutation().apply(base))
         assertThrows(IllegalArgumentException::class.java) { base.withMutableState(saved.state, t1) }
         val ordinary = PendingCanonicalMutationIntent.fromMutation(DeleteCanonicalActivity("payment",t2),"ordinary")
         assertEquals(listOf(intent, ordinary), compactPendingMutationIntents(listOf(intent), ordinary))
         assertEquals(listOf(ordinary, intent), compactPendingMutationIntents(listOf(ordinary), intent))
         assertEquals(listOf(intent), nextPendingReplayBatch(listOf(intent, ordinary), true))
         assertEquals(listOf(ordinary), nextPendingReplayBatch(listOf(ordinary, intent), true))
-        assertEquals(listOf(intent, ordinary), reconcileSatisfiedPendingMutations(saved, listOf(intent, ordinary)))
+        assertEquals(listOf(ordinary), reconcileSatisfiedPendingMutations(saved, listOf(intent, ordinary)))
         requireReconstructablePendingQueue(base, listOf(intent, ordinary))
         val projection = projectPendingMutationPrefix(base, listOf(intent, ordinary))
-        assertEquals(base, projection.document)
-        assertEquals(0, projection.appliedCount)
-        assertEquals("loan", projection.blockedIntentId)
+        assertEquals(saved, projection.document)
+        assertEquals(1, projection.appliedCount)
+        assertEquals("ordinary", projection.blockedIntentId)
+        assertThrows(IllegalArgumentException::class.java) { applyValidatedPendingMutations(base,listOf(intent,ordinary)) }
+        val replay = projectPendingMutationPrefix(base,listOf(intent))
+        assertEquals(saved,replay.document)
+        assertNull(replay.blockedIntentId)
         assertEquals(emptyList<PendingCanonicalMutationIntent>(), undoLatestNeverSentPendingMutation(listOf(intent)))
     }
 }

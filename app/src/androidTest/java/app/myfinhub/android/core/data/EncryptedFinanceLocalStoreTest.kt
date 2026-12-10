@@ -143,7 +143,7 @@ class EncryptedFinanceLocalStoreTest {
     }
 
     @Test
-    fun disabledLoanRecipeSurvivesEncryptedReconstructionWithoutAcknowledgingOrApplying() = runBlocking {
+    fun enabledLoanRecipeSurvivesEncryptedReplayAndConflictingLoanEvidence() = runBlocking {
         val baseline = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"cash","kind":"cash"}],"loans":[{"id":"loan","name":"Δάνειο",
               "accountingMode":"liability-repayment","total":100,"installment":25,"installments":4,
@@ -158,16 +158,32 @@ class EncryptedFinanceLocalStoreTest {
         val reopened = requireNotNull(EncryptedFinanceLocalStore(context).load(snapshot.userId))
         assertEquals(snapshot, reopened)
         val restored = reopened.pendingMutations.first().asMutation() as AtomicLoanLiabilityMutation
-        assertEquals(recipe.applyCandidate(baseline), restored.applyCandidate(baseline))
-        assertFalse(intent.isSatisfiedBy(restored.applyCandidate(baseline)))
-        assertEquals("loan", projectPendingMutationPrefix(reopened.serverDocument, reopened.pendingMutations).blockedIntentId)
-        assertEquals(baseline, projectPendingMutationPrefix(reopened.serverDocument, reopened.pendingMutations).document)
+        val saved = restored.apply(baseline)
+        assertEquals(recipe.applyCandidate(baseline),saved)
+        assertTrue(intent.isSatisfiedBy(saved))
+        assertFalse(intent.isSatisfiedBy(baseline))
+        val replay = projectPendingMutationPrefix(reopened.serverDocument,listOf(intent))
+        assertEquals(1,replay.appliedCount)
+        assertEquals(saved,replay.document)
+        assertNull(replay.blockedIntentId)
+        val conflictingServer = AtomicLoanLiabilityMutation.replace(baseline,
+            ExplicitLoanPaymentDraft("other-payment","loan","2026-09-03","cash",1.0,0.0,1.0,0.0,0,"Δάνεια"),NOW)
+            .apply(baseline)
+        val conflicting = snapshot.copy(serverDocument=conflictingServer)
+        store.save(conflicting)
+        val conflicted = requireNotNull(EncryptedFinanceLocalStore(context).load(snapshot.userId))
+        assertEquals(conflicting,conflicted)
+        val blocked = projectPendingMutationPrefix(conflicted.serverDocument,conflicted.pendingMutations)
+        assertEquals("loan",blocked.blockedIntentId)
+        assertEquals(0,blocked.appliedCount)
+        assertEquals(conflictingServer,blocked.document)
+        assertFalse(intent.isSatisfiedBy(conflictingServer))
         assertTrue(nextPendingReplayBatch(reopened.pendingMutations, false).isEmpty())
         assertEquals(listOf(intent), nextPendingReplayBatch(reopened.pendingMutations, true))
         assertEquals(listOf(intent), undoLatestNeverSentPendingMutation(reopened.pendingMutations))
         val bad = intent.copy(payload = intent.payload.updated("after", JsonPrimitive(false)))
-        assertTrue(runCatching { store.save(snapshot.copy(pendingMutations = listOf(intent, bad.copy(intentId = "bad")))) }.isFailure)
-        assertEquals(snapshot, EncryptedFinanceLocalStore(context).load(snapshot.userId))
+        assertTrue(runCatching { store.save(conflicting.copy(pendingMutations = listOf(intent, bad.copy(intentId = "bad")))) }.isFailure)
+        assertEquals(conflicting, EncryptedFinanceLocalStore(context).load(snapshot.userId))
     }
 
     @Test

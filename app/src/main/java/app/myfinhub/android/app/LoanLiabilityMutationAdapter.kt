@@ -37,8 +37,8 @@ internal sealed interface LoanLiabilityEditorAction {
     data object Remove: LoanLiabilityEditorAction
 }
 
-/** No optimistic save or queue dispatch while compatibility is unverified,
- * even for an already-known row. The contextual UI also has a closed gate. */
+/** Only a compatible, explicitly reviewed liability recipe can enter the
+ * optimistic queue. Recheck the captured source closure before dispatch. */
 internal fun createLoanLiabilityEditorMutation(document: CanonicalFinanceDocument, review: LoanLiabilityEditorReview,
                                                action: LoanLiabilityEditorAction, nowIso: String): AtomicLoanLiabilityMutation {
     require(LOAN_LIABILITY_WRITES_ENABLED) { LOAN_LIABILITY_DEPLOYMENT_PENDING }

@@ -14,8 +14,8 @@ import org.junit.Assert.*
 
 /**
  * Only invoked by the hosted loopback runner against a freshly provisioned
- * synthetic owner. Grouped payments exercise the enabled production repository
- * path against loopback; the other recipes still use isolated candidates.
+ * synthetic owner. Grouped and explicit liability payments exercise the enabled
+ * production repository path against loopback; remaining recipes use isolated candidates.
  * No production server or gate override is involved.
  */
 internal suspend fun runDisposableFinanceParity(
@@ -25,7 +25,7 @@ internal suspend fun runDisposableFinanceParity(
         System.getenv("GITHUB_ACTIONS") == "true" &&
         System.getenv("MYFINHUB_RUN_ISOLATED_FINANCE_PARITY") == "1")
     assertTrue(SHARED_PURCHASE_WRITES_ENABLED)
-    assertFalse(LOAN_LIABILITY_WRITES_ENABLED)
+    assertTrue(LOAN_LIABILITY_WRITES_ENABLED)
     assertFalse(RECURRING_CYCLE_WRITES_ENABLED)
     var current = baseline
     val day = "2026-10-28"
@@ -60,36 +60,30 @@ internal suspend fun runDisposableFinanceParity(
         assertEquals(before.document.raw,current.document.raw)
         assertEquals(history,success("parity history after denial",api.loadServerFinanceHistory(session)))
     }
-    suspend fun group(recipe: AtomicSharedPurchaseMutation) {
-        val intent = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-group")
-        val durable = intent.asMutation() as AtomicSharedPurchaseMutation
+    suspend fun reviewedWrite(recipe: CanonicalFinanceMutation, label: String) {
+        val intent = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-$label")
+        val durable = requireNotNull(intent.asMutation().reviewedAtomicSaveRecipeOrNull())
         val repository = FinanceRepository(api)
         repository.load(session)
         val reviewed = (repository.state.value as FinanceSyncState.Ready).envelope
         assertEquals(current,reviewed)
-        val beforeHistory = success("group history before",api.loadServerFinanceHistory(session))
+        val beforeHistory = success("$label history before",api.loadServerFinanceHistory(session))
         val candidate = applyValidatedPendingMutations(reviewed.document,listOf(intent))
         requireExactReviewedAtomicSave(reviewed.document,candidate,durable)
         val saved = repository.save(session,candidate,reviewed,durable) as FinanceSyncState.Ready
         assertEquals(reviewed.revision.toBigInteger() + java.math.BigInteger.ONE,saved.envelope.revision.toBigInteger())
-        current = success("group exact readback",api.loadFinanceData(session))
+        current = success("$label exact readback",api.loadFinanceData(session))
         assertEquals(saved.envelope.revision,current.revision)
-        assertTrue("Complete grouped receipt must survive server roundtrip",durable.satisfiedBy(current.document))
+        assertTrue("Complete reviewed receipt must survive server roundtrip",intent.isSatisfiedBy(current.document))
         assertTrue(reconcileSatisfiedPendingMutations(current.document,listOf(intent)).isEmpty())
-        val afterHistory = success("group history after",api.loadServerFinanceHistory(session))
+        val afterHistory = success("$label history after",api.loadServerFinanceHistory(session))
         assertEquals(current.revision,afterHistory.financeRevision)
         assertTrue(beforeHistory.available && afterHistory.available)
         assertNotNull(afterHistory.currentPointId)
         assertNotEquals(beforeHistory.currentPointId,afterHistory.currentPointId)
     }
-    suspend fun liability(recipe: AtomicLoanLiabilityMutation, source: CanonicalFinanceDocument = current.document) {
-        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-loan").asMutation() as AtomicLoanLiabilityMutation
-        val candidate = durable.applyCandidate(source)
-        requireExactReviewedAtomicSave(source,candidate,durable)
-        write("liability candidate",candidate)
-        assertTrue("Complete loan receipt must survive server roundtrip",durable.candidateSatisfiedBy(current.document))
-        assertFalse("Production gate must remain closed",durable.satisfiedBy(current.document))
-    }
+    suspend fun group(recipe: AtomicSharedPurchaseMutation) = reviewedWrite(recipe,"group")
+    suspend fun liability(recipe: AtomicLoanLiabilityMutation) = reviewedWrite(recipe,"loan")
     fun row(id: String) = current.document.state.array("events").filterIsInstance<JsonObject>()
         .single { it.string("id") == id }
     // Deliberately model an older/malformed client for the loopback server
@@ -174,8 +168,12 @@ internal suspend fun runDisposableFinanceParity(
         .updated("updatedAt",JsonPrimitive(now())))
     val draft = ExplicitLoanPaymentDraft("qa-parity-payment",loanId,day,cash,25.37,20.10,4.27,1.0,0,category,
         note="Synthetic explicit loan payment")
+    // Provision only the synthetic loan in a separate fixture revision. All
+    // payment lifecycle changes below must cross the actual reviewed repository.
+    write("synthetic loan fixture",withLoan)
+    checkFlow(0,0,0)
     println("ISOLATED_FINANCE_STAGE=LOAN_CREATE")
-    liability(AtomicLoanLiabilityMutation.replace(withLoan,draft,now()),withLoan)
+    liability(AtomicLoanLiabilityMutation.replace(current.document,draft,now()))
     checkFlow(527,-2537,0)
     fun loanRow() = current.document.canonicalLoanBalanceRows(asOf).single { it.id == loanId }
     assertEquals(4,loanRow().remainingInstallments)

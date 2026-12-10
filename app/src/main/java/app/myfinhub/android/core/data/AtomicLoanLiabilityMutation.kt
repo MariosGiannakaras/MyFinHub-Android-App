@@ -6,9 +6,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Source/replay candidate only. The repository's common raw-row guards also
- * remain closed until the compatible protected backend is verified. */
-internal const val LOAN_LIABILITY_WRITES_ENABLED = false
+/** Web #702 deployed the #704 explicit liability contract in v1.7.6 at
+ * f0441fd31fb60b0b8bd82a83ef9588c86489c876. Only the dedicated reviewed
+ * recipe may write; the ordinary raw-row and principal-evidence guards remain. */
+internal const val LOAN_LIABILITY_WRITES_ENABLED = true
 internal const val LOAN_LIABILITY_DEPLOYMENT_PENDING =
     "Η καταχώριση πληρωμών δανείου δεν είναι ακόμη διαθέσιμη για αποθήκευση."
 
