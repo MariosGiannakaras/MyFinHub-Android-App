@@ -9,8 +9,10 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-// Independent gate: enabling another protected recipe cannot authorize analysis.
-internal const val EXPENSE_ANALYSIS_WRITES_ENABLED = false
+// Web/API v1.7.6 #702 includes the E9 expense-analysis contract, deployed at
+// f0441fd31fb60b0b8bd82a83ef9588c86489c876. Only reviewed analytical recipes
+// may change preferences; ordinary ledger/metadata guards remain independent.
+internal const val EXPENSE_ANALYSIS_WRITES_ENABLED = true
 internal const val EXPENSE_ANALYSIS_DEPLOYMENT_PENDING =
     "Η επεξεργασία ταξινομήσεων δεν είναι ακόμη διαθέσιμη."
 

@@ -482,9 +482,13 @@ class FinanceRepositoryTest {
         val baselineDoc = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"cash","kind":"cash"}],
               "recurring":[{"id":"rent","name":"Rent","active":true,"amount":20,
-                "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30"}]},
+                "accountId":"cash","category":"Home","day":30,"firstExpectedDate":"2026-11-30",
+                "amountMode":"fixed","priceHistory":[{"effectiveDate":"2026-11-01","amount":20,"amountMode":"fixed"}]}]},
               "state":{"events":[]}}
         """.trimIndent()).jsonObject)
+        // A legacy undated definition is intentionally editable by ordinary status changes.
+        // This matrix tests a genuinely protected dated definition instead.
+        assertTrue("rent" in baselineDoc.expandedRecurringProtectedIds())
         val recipe = ReviewedRecurringCyclePayment.prepare(baselineDoc,
             RecurringCyclePaymentDraft("rent","2026-12-09","2026-11-30",false,"cash",5.0),
             "cycle",atomicTime)
@@ -505,7 +509,9 @@ class FinanceRepositoryTest {
             for (review in listOf(null,wrongRecipe,AppendCanonicalEvent(recipe.event,atomicTime))) {
                 repository.load(session)
                 val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
-                val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
+                val outcome = repository.save(session,candidate,baseline,review)
+                assertTrue("Protected recurring recipe $index must reject nonmatching review",outcome is FinanceSyncState.Error)
+                val result = outcome as FinanceSyncState.Error
                 assertEquals(ApiFailureKind.INVALID_DATA,result.failure.kind)
                 assertEquals(baseline,result.recoverableEnvelope)
                 assertEquals(index,api.saveCalls)
@@ -529,7 +535,8 @@ class FinanceRepositoryTest {
     }
 
     @Test
-    fun reviewedAnalysisCannotCrossClosedRepositoryGateOrOrdinarySave() = runBlocking {
+    fun enabledAnalysisRequiresExactReviewedRevisionAndNoOrdinarySave() = runBlocking {
+        assertTrue(EXPENSE_ANALYSIS_WRITES_ENABLED)
         val baselineDoc = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"cash","kind":"cash"}]},
              "state":{"settings":{"categoryIdentities":{
@@ -546,14 +553,31 @@ class FinanceRepositoryTest {
             save = { ApiResult.Success(CanonicalWriteReceipt("8","saved-again")) },
         )
         val repository = repository(api)
-        for (review in listOf(null,recipe,DeleteCanonicalActivity("ordinary",atomicTime))) {
+        for (review in listOf(null,DeleteCanonicalActivity("ordinary",atomicTime))) {
             repository.load(session)
             val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
-            val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
+            val outcome = repository.save(session,candidate,baseline,review)
+            assertTrue(outcome is FinanceSyncState.Error)
+            val result = outcome as FinanceSyncState.Error
             assertEquals(ApiFailureKind.INVALID_DATA,result.failure.kind)
             assertEquals(baseline,result.recoverableEnvelope)
             assertEquals(0,api.saveCalls)
         }
+        repository.load(session)
+        val reviewed = (repository.state.value as FinanceSyncState.Ready).envelope
+        assertNull(repository.save(session,candidate,reviewed.copy(revision="6"),recipe))
+        assertTrue(repository.save(session,candidate,reviewedAtomicMutation=recipe) is FinanceSyncState.Error)
+        repository.load(session)
+        val piggyback = candidate.copy(raw=candidate.raw.updated("state",
+            candidate.state.updated("unrelated",JsonPrimitive(true))))
+        assertTrue(repository.save(session,piggyback,reviewed,recipe) is FinanceSyncState.Error)
+        assertEquals(0,api.saveCalls)
+        repository.load(session)
+        val result = repository.save(session,recipe.apply(baselineDoc),reviewed,recipe) as FinanceSyncState.Ready
+        assertEquals("8",result.envelope.revision)
+        assertEquals(candidate,result.envelope.document)
+        assertEquals(1,api.saveCalls)
+        assertEquals(baselineDoc.state - "settings",result.envelope.document.state - "settings")
     }
 
     @Test

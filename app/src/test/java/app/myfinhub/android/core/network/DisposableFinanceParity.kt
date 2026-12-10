@@ -14,8 +14,8 @@ import org.junit.Assert.*
 
 /**
  * Only invoked by the hosted loopback runner against a freshly provisioned
- * synthetic owner. Grouped, explicit liability and recurring writes exercise the
- * enabled production repository path against loopback; analytics remains a candidate.
+ * synthetic owner. All four protected write families exercise the enabled
+ * production repository path against the pinned, disposable loopback stack.
  * No production server or gate override is involved.
  */
 internal suspend fun runDisposableFinanceParity(
@@ -332,7 +332,7 @@ internal suspend fun runDisposableFinanceParity(
     println("ISOLATED_FINANCE_STAGE=EXPENSE_ANALYSIS")
     val analysisCategory = "Synthetic analytical category Android"
     val analysisId = "qa-parity-analysis-expense"
-    assertFalse(EXPENSE_ANALYSIS_WRITES_ENABLED)
+    assertTrue(EXPENSE_ANALYSIS_WRITES_ENABLED)
     // The pinned disposable fixture predates category trees. Establish its
     // existing flat catalog explicitly before exercising the real native editor.
     // Never use this fixture preparation in a production mutation.
@@ -361,30 +361,26 @@ internal suspend fun runDisposableFinanceParity(
         val queued = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-analysis")
         val durable = queued.asMutation() as ReviewedExpenseAnalysisEdit
         val before = current.document
-        val candidate = durable.applyCandidate(before)
+        val candidate = durable.apply(before)
         requireExactReviewedAtomicSave(before,candidate,durable)
-        assertFalse(queued.isSatisfiedBy(candidate))
+        assertTrue(queued.isSatisfiedBy(candidate))
         assertEquals(before.seed,candidate.seed)
         assertEquals(before.state - "settings",candidate.state - "settings")
         assertEquals(before.settingsObject() - "expenseAnalysis",candidate.settingsObject() - "expenseAnalysis")
         assertEquals(before.accountBalances(asOf),candidate.accountBalances(asOf))
         assertEquals(before.monthlyFlow(month,asOf),candidate.monthlyFlow(month,asOf))
-        val beforeHistory = success("analysis history before",api.loadServerFinanceHistory(session))
-        val beforeRevision = current.revision
-        write("reviewed analytical candidate",candidate)
-        assertEquals(beforeRevision.toBigInteger() + java.math.BigInteger.ONE,current.revision.toBigInteger())
-        assertTrue("Exact analytical receipt must survive bearer roundtrip",durable.candidateSatisfiedBy(current.document))
-        assertEquals(current.document.raw,durable.applyCandidate(current.document).raw)
+        reviewedWrite(durable,"analysis")
+        assertTrue(queued.isSatisfiedBy(current.document))
+        assertEquals(current.document.raw,durable.apply(current.document).raw)
+        assertEquals(before.accountBalances(asOf),current.document.accountBalances(asOf))
+        assertEquals(before.monthlyFlow(month,asOf),current.document.monthlyFlow(month,asOf))
         val afterHistory = success("analysis history after",api.loadServerFinanceHistory(session))
-        assertEquals(current.revision,afterHistory.financeRevision)
-        assertTrue(beforeHistory.available && afterHistory.available)
-        assertNotNull(afterHistory.currentPointId)
-        assertNotEquals(beforeHistory.currentPointId,afterHistory.currentPointId)
-        // Simulate losing the response after acceptance: reloading proves the
-        // exact candidate without issuing a second network write.
+        // Reconcile an ambiguous acknowledged write without a second write.
+        val uncertain = queued.copy(syncState=PendingMutationSyncState.NEEDS_REVIEW)
         val reloaded = success("analysis ambiguous receipt readback",api.loadFinanceData(session))
         assertEquals(current.revision,reloaded.revision)
-        assertTrue(durable.candidateSatisfiedBy(reloaded.document))
+        assertTrue(uncertain.isSatisfiedBy(reloaded.document))
+        assertTrue(reconcileSatisfiedPendingMutations(reloaded.document,listOf(uncertain)).isEmpty())
         assertEquals(afterHistory,success("analysis history after readback",api.loadServerFinanceHistory(session)))
     }
     fun allocation() = requireNotNull(current.document.canonicalExpenseAnalysis(month,asOf)).allocations
