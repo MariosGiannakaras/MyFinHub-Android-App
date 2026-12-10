@@ -4,6 +4,7 @@ import app.myfinhub.android.app.rememberOwnerProductStateHolder
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onNodeWithTag
@@ -40,15 +41,24 @@ class RecurringManagementComposeTest {
         rule.onNodeWithTag("recurring_create_save").assertIsNotEnabled()
         rule.onNodeWithTag("recurring_create_name").performScrollTo().performTextInput("Ρεύμα")
         rule.onNodeWithTag("recurring_create_amount").performScrollTo().performTextInput("80")
-        rule.onNodeWithTag("recurring_create_mode").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_create_mode").performScrollTo()
+            .assertContentDescriptionEquals("Τύπος ποσού: Σταθερό ποσό").performClick()
         rule.onNodeWithText("Μεταβλητή εκτίμηση").performClick()
+        rule.onNodeWithTag("recurring_create_mode")
+            .assertContentDescriptionEquals("Τύπος ποσού: Μεταβλητή εκτίμηση")
         rule.onNodeWithTag("recurring_create_min").performScrollTo().performTextInput("60")
         rule.onNodeWithTag("recurring_create_max").performScrollTo().performTextInput("100")
         rule.onNodeWithTag("recurring_create_save").assertIsNotEnabled()
-        rule.onNodeWithTag("recurring_create_account").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_create_account").performScrollTo()
+            .assertContentDescriptionEquals("Λογαριασμός πληρωμής: Επιλογή λογαριασμού").performClick()
         rule.onNodeWithText("Μετρητά").performClick()
-        rule.onNodeWithTag("recurring_create_unit").performScrollTo().performClick()
+        rule.onNodeWithTag("recurring_create_account")
+            .assertContentDescriptionEquals("Λογαριασμός πληρωμής: Μετρητά")
+        rule.onNodeWithTag("recurring_create_unit").performScrollTo()
+            .assertContentDescriptionEquals("Μονάδα επανάληψης: Μήνες").performClick()
         rule.onNodeWithText("Χρόνια").performClick()
+        rule.onNodeWithTag("recurring_create_unit")
+            .assertContentDescriptionEquals("Μονάδα επανάληψης: Χρόνια")
         rule.onNodeWithTag("recurring_create_interval").performScrollTo().performTextReplacement("2")
         rule.onNodeWithTag("recurring_create_save").assertIsEnabled().performClick()
         rule.runOnIdle {

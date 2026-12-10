@@ -37,6 +37,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -574,6 +576,14 @@ internal fun CanonicalRecurringCreateDialog(
     val interval = intervalText.toIntOrNull()
     val day = dayText.toIntOrNull()
     val variable = !metadataOnly && mode == "variable"
+    val modeLabel = if (variable) "Μεταβλητή εκτίμηση" else "Σταθερό ποσό"
+    val payerLabel = accounts.firstOrNull { it.id == accountId }?.label
+        ?: if (initial == null) "Επιλογή λογαριασμού" else "Μη διαθέσιμος — επίλεξε λογαριασμό"
+    val unitLabel = when (unit) {
+        "month" -> "Μήνες"
+        "year" -> "Χρόνια"
+        else -> "Επιλογή μονάδας"
+    }
     val boundsValid = if (!variable) true
         else if (estimateMin.isBlank() && estimateMax.isBlank()) true
         else validMoney(lower) && validMoney(upper) && lower!! <= amount.orZero() &&
@@ -603,9 +613,10 @@ internal fun CanonicalRecurringCreateDialog(
                     MyFinHubSelectorButton(
                         label = "Τύπος ποσού",
                         onClick = { modeMenu = true },
-                        modifier = Modifier.testTag("recurring_create_mode"),
+                        modifier = Modifier.testTag("recurring_create_mode")
+                            .semantics { contentDescription = "Τύπος ποσού: $modeLabel" },
                     ) {
-                        Text(if (variable) "Μεταβλητή εκτίμηση" else "Σταθερό ποσό", Modifier.weight(1f))
+                        Text(modeLabel, Modifier.weight(1f))
                         Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
                     }
                     DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
@@ -647,14 +658,10 @@ internal fun CanonicalRecurringCreateDialog(
                     MyFinHubSelectorButton(
                         label = "Λογαριασμός πληρωμής",
                         onClick = { accountMenu = true },
-                        modifier = Modifier.testTag("recurring_create_account"),
+                        modifier = Modifier.testTag("recurring_create_account")
+                            .semantics { contentDescription = "Λογαριασμός πληρωμής: $payerLabel" },
                     ) {
-                        Text(
-                            accounts.firstOrNull { it.id == accountId }?.label
-                                ?: if (initial == null) "Επιλογή λογαριασμού"
-                                else "Μη διαθέσιμος — επίλεξε λογαριασμό",
-                            modifier = Modifier.weight(1f),
-                        )
+                        Text(payerLabel, modifier = Modifier.weight(1f))
                         Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
                     }
                     DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
@@ -669,16 +676,10 @@ internal fun CanonicalRecurringCreateDialog(
                     MyFinHubSelectorButton(
                         label = "Μονάδα επανάληψης",
                         onClick = { unitMenu = true },
-                        modifier = Modifier.testTag("recurring_create_unit"),
+                        modifier = Modifier.testTag("recurring_create_unit")
+                            .semantics { contentDescription = "Μονάδα επανάληψης: $unitLabel" },
                     ) {
-                        Text(
-                            when (unit) {
-                                "month" -> "Μήνες"
-                                "year" -> "Χρόνια"
-                                else -> "Επιλογή μονάδας"
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
+                        Text(unitLabel, modifier = Modifier.weight(1f))
                         Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
                     }
                     DropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
