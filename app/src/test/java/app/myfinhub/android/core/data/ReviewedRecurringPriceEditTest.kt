@@ -61,7 +61,7 @@ class ReviewedRecurringPriceEditTest {
         }
     }
 
-    @Test fun durableReviewRequiresExactSourceReceiptAndProtectedGate() {
+    @Test fun durablePriceReviewReplaysAndAcknowledgesOnlyExactSourceReceipt() {
         val original = recipe(doc,RecurringPriceChangeDraft("2026-12-09","2026-12-09",15.0))
         val pending = PendingCanonicalMutationIntent.fromMutation(original,"price-edit")
         assertEquals(PendingMutationKind.RECURRING_PRICE_EDIT,pending.kind)
@@ -70,16 +70,27 @@ class ReviewedRecurringPriceEditTest {
         val candidate = replay.applyCandidate(doc)
         assertEquals(candidate,original.applyCandidate(doc))
         assertTrue(replay.candidateSatisfiedBy(candidate))
-        assertFalse(restored.isSatisfiedBy(candidate))
+        assertTrue(restored.isSatisfiedBy(candidate))
+        assertFalse(restored.isSatisfiedBy(doc))
+        assertTrue(reconcileSatisfiedPendingMutations(candidate,listOf(restored)).isEmpty())
         assertEquals(candidate,replay.applyCandidate(candidate))
         assertEquals(listOf(restored),nextPendingReplayBatch(listOf(restored,restored.copy(intentId="later")),false))
-        assertThrows(IllegalArgumentException::class.java) { replay.apply(doc) }
+        assertEquals(candidate,replay.apply(doc))
+        val optimistic = projectPendingMutationPrefix(doc,listOf(restored))
+        assertEquals(candidate,optimistic.document)
+        assertEquals(1,optimistic.appliedCount)
+        assertNull(optimistic.blockedIntentId)
         requireExactReviewedAtomicSave(doc,candidate,replay)
         val piggyback = candidate.copy(raw=candidate.raw.updated("state",candidate.state.updated("unrelated",JsonPrimitive(true))))
         assertThrows(IllegalArgumentException::class.java) { requireExactReviewedAtomicSave(doc,piggyback,replay) }
         val changed = doc.copy(raw=doc.raw.updated("state",doc.state.updated("recurringOverrides",
             JsonObject(mapOf("rent" to source(doc).row.updated("name",JsonPrimitive("Changed")))))))
-        assertThrows(IllegalArgumentException::class.java) { replay.applyCandidate(changed) }
+        assertThrows(IllegalArgumentException::class.java) { replay.apply(changed) }
+        val blocked = projectPendingMutationPrefix(changed,listOf(restored))
+        assertEquals(changed,blocked.document)
+        assertEquals(0,blocked.appliedCount)
+        assertEquals(restored.intentId,blocked.blockedIntentId)
+        assertFalse(restored.isSatisfiedBy(changed))
         val duplicate = doc.copy(raw=doc.raw.updated("state",doc.state.updated("recurringCustom",JsonArray(listOf(source(doc).row)))))
         assertFalse(replay.candidateSatisfiedBy(duplicate))
         assertThrows(IllegalArgumentException::class.java) { replay.applyCandidate(duplicate) }

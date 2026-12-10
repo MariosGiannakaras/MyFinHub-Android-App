@@ -82,7 +82,7 @@ class ReviewedRecurringCyclePaymentTest {
         assertFalse(recipe.candidateSatisfiedBy(rawAppend(recipe.applyCandidate(doc),recipe.event)))
     }
 
-    @Test fun reviewedRecipeSurvivesDurableQueueAndRequiresDedicatedGate() {
+    @Test fun reviewedRecipeSurvivesDurableQueueAndRequiresExactDedicatedReceipt() {
         val recipe = prepare()
         val candidate = recipe.applyCandidate(doc)
         val pending = PendingCanonicalMutationIntent.fromMutation(recipe,"cycle-intent")
@@ -93,11 +93,15 @@ class ReviewedRecurringCyclePaymentTest {
         val decoded = restored.asMutation() as ReviewedRecurringCyclePayment
         assertEquals(candidate,decoded.applyCandidate(doc))
         assertTrue(decoded.candidateSatisfiedBy(candidate))
-        assertFalse(restored.isSatisfiedBy(candidate))
-        assertEquals(listOf(restored),reconcileSatisfiedPendingMutations(candidate,listOf(restored)))
-        assertFalse(RECURRING_CYCLE_WRITES_ENABLED)
-        assertEquals(RECURRING_CYCLE_DEPLOYMENT_PENDING,
-            runCatching { decoded.apply(doc) }.exceptionOrNull()?.message)
+        assertTrue(restored.isSatisfiedBy(candidate))
+        assertFalse(restored.isSatisfiedBy(doc))
+        assertTrue(reconcileSatisfiedPendingMutations(candidate,listOf(restored)).isEmpty())
+        assertTrue(RECURRING_CYCLE_WRITES_ENABLED)
+        assertEquals(candidate,decoded.apply(doc))
+        val replay = projectPendingMutationPrefix(doc,listOf(restored))
+        assertEquals(1,replay.appliedCount)
+        assertNull(replay.blockedIntentId)
+        assertEquals(candidate,replay.document)
         val ordinary = PendingCanonicalMutationIntent.fromMutation(
             DeleteCanonicalActivity("new",now),"ordinary")
         assertEquals(listOf(restored),nextPendingReplayBatch(listOf(restored,ordinary),false))
@@ -113,7 +117,12 @@ class ReviewedRecurringCyclePaymentTest {
         rejected { restored.copy(payload=tampered).asMutation() }
         val staleRaw = doc.copy(raw=doc.raw.updated("state",doc.state.updated("events",
             JsonArray(listOf(doc.state.array("events").single().jsonObject.updated("note",JsonPrimitive("Changed")))))))
-        rejected { decoded.applyCandidate(staleRaw) }
+        rejected { decoded.apply(staleRaw) }
+        val blocked = projectPendingMutationPrefix(staleRaw,listOf(restored))
+        assertEquals(0,blocked.appliedCount)
+        assertEquals(restored.intentId,blocked.blockedIntentId)
+        assertEquals(staleRaw,blocked.document)
+        assertFalse(restored.isSatisfiedBy(staleRaw))
     }
 
     @Test fun correctionPreservesIdentityAndMetadataAndRemovalReopensCycle() {
@@ -147,7 +156,8 @@ class ReviewedRecurringCyclePaymentTest {
         requireExactReviewedAtomicSave(corrected,removed,remove)
         val intent = PendingCanonicalMutationIntent.fromMutation(remove,"remove-cycle")
         assertEquals(setOf("new"),intent.deletedTransactionIds)
-        assertFalse(intent.isSatisfiedBy(removed))
+        assertTrue(intent.isSatisfiedBy(removed))
+        assertFalse(intent.isSatisfiedBy(corrected))
         rejected { corrected.withMutableState(removed.state,"2026-12-09T12:00:00Z") }
         rejected { ReviewedRecurringCyclePayment.remove(corrected,withMetadata,"2026-12-09T12:00:00Z") }
         rejected { correction.applyCandidate(removed) }

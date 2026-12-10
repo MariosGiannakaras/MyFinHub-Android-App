@@ -7,9 +7,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Explicit cycle writes require their own deployment gate, separate from ordinary
- * expense appends and the two earlier atomic finance contracts. */
-internal const val RECURRING_CYCLE_WRITES_ENABLED = false
+/** Web #702 deployed the #713 recurring cycle and dated-price contract in
+ * v1.7.6 at f0441fd31fb60b0b8bd82a83ef9588c86489c876. Only the dedicated
+ * reviewed recipes may change protected cycles, prices and definitions. */
+internal const val RECURRING_CYCLE_WRITES_ENABLED = true
 internal const val RECURRING_CYCLE_DEPLOYMENT_PENDING =
     "Η καταχώριση κύκλων παγίων δεν είναι ακόμη διαθέσιμη για αποθήκευση."
 

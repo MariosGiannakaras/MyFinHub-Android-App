@@ -477,7 +477,8 @@ class FinanceRepositoryTest {
     }
 
     @Test
-    fun explicitRecurringCycleCannotCrossClosedRepositoryGateOrOrdinarySave() = runBlocking {
+    fun enabledRecurringWritersRequireExactReviewedRevisionAndNoOrdinarySave() = runBlocking {
+        assertTrue(RECURRING_CYCLE_WRITES_ENABLED)
         val baselineDoc = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"cash","kind":"cash"}],
               "recurring":[{"id":"rent","name":"Rent","active":true,"amount":20,
@@ -487,20 +488,43 @@ class FinanceRepositoryTest {
         val recipe = ReviewedRecurringCyclePayment.prepare(baselineDoc,
             RecurringCyclePaymentDraft("rent","2026-12-09","2026-11-30",false,"cash",5.0),
             "cycle",atomicTime)
-        val candidate = recipe.applyCandidate(baselineDoc)
-        requireExactReviewedAtomicSave(baselineDoc,candidate,recipe)
+        val source = requireNotNull(baselineDoc.canonicalRecurringEditSource("rent"))
+        val price = ReviewedRecurringPriceEdit.prepare(baselineDoc,"rent",source,
+            RecurringPriceChangeDraft("2027-01-01","2026-12-09",25.0),atomicTime)
+        val definition = ReviewedRecurringDefinitionEdit.prepare(baselineDoc,"rent",source,
+            RecurringDefinitionChange.Status("paused"),atomicTime)
         val api = FakeFinanceApi(
             load = { ApiResult.Success(CanonicalFinanceEnvelope(baselineDoc,"7","saved")) },
             save = { ApiResult.Success(CanonicalWriteReceipt("8","saved-again")) },
         )
         val repository = repository(api)
-        for (review in listOf(null,recipe,AppendCanonicalEvent(recipe.event,atomicTime))) {
+        for ((index,reviewedRecipe) in listOf(recipe,price,definition).withIndex()) {
+            val candidate = reviewedRecipe.apply(baselineDoc)
+            requireExactReviewedAtomicSave(baselineDoc,candidate,reviewedRecipe)
+            val wrongRecipe = if (reviewedRecipe == recipe) price else recipe
+            for (review in listOf(null,wrongRecipe,AppendCanonicalEvent(recipe.event,atomicTime))) {
+                repository.load(session)
+                val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
+                val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
+                assertEquals(ApiFailureKind.INVALID_DATA,result.failure.kind)
+                assertEquals(baseline,result.recoverableEnvelope)
+                assertEquals(index,api.saveCalls)
+            }
             repository.load(session)
-            val baseline = (repository.state.value as FinanceSyncState.Ready).envelope
-            val result = repository.save(session,candidate,baseline,review) as FinanceSyncState.Error
-            assertEquals(ApiFailureKind.INVALID_DATA,result.failure.kind)
-            assertEquals(baseline,result.recoverableEnvelope)
-            assertEquals(0,api.saveCalls)
+            val reviewed = (repository.state.value as FinanceSyncState.Ready).envelope
+            assertNull(repository.save(session,candidate,reviewed.copy(revision="6"),reviewedRecipe))
+            val noBaseline = repository.save(session,candidate,reviewedAtomicMutation=reviewedRecipe)
+            assertTrue(noBaseline is FinanceSyncState.Error)
+            repository.load(session)
+            val piggyback = candidate.copy(raw=candidate.raw.updated("state",
+                candidate.state.updated("unrelated",JsonPrimitive(true))))
+            assertTrue(repository.save(session,piggyback,reviewed,reviewedRecipe) is FinanceSyncState.Error)
+            assertEquals(index,api.saveCalls)
+            repository.load(session)
+            val result = repository.save(session,candidate,reviewed,reviewedRecipe) as FinanceSyncState.Ready
+            assertEquals("8",result.envelope.revision)
+            assertEquals(candidate,result.envelope.document)
+            assertEquals(index + 1,api.saveCalls)
         }
     }
 

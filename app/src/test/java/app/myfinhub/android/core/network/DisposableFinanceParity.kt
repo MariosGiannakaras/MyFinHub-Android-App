@@ -14,8 +14,8 @@ import org.junit.Assert.*
 
 /**
  * Only invoked by the hosted loopback runner against a freshly provisioned
- * synthetic owner. Grouped and explicit liability payments exercise the enabled
- * production repository path against loopback; remaining recipes use isolated candidates.
+ * synthetic owner. Grouped, explicit liability and recurring writes exercise the
+ * enabled production repository path against loopback; analytics remains a candidate.
  * No production server or gate override is involved.
  */
 internal suspend fun runDisposableFinanceParity(
@@ -26,7 +26,7 @@ internal suspend fun runDisposableFinanceParity(
         System.getenv("MYFINHUB_RUN_ISOLATED_FINANCE_PARITY") == "1")
     assertTrue(SHARED_PURCHASE_WRITES_ENABLED)
     assertTrue(LOAN_LIABILITY_WRITES_ENABLED)
-    assertFalse(RECURRING_CYCLE_WRITES_ENABLED)
+    assertTrue(RECURRING_CYCLE_WRITES_ENABLED)
     var current = baseline
     val day = "2026-10-28"
     val asOf = "2026-10-31"
@@ -252,13 +252,7 @@ internal suspend fun runDisposableFinanceParity(
     suspend fun price(draft: RecurringPriceChangeDraft) {
         val source = requireNotNull(current.document.canonicalRecurringEditSource(serviceId))
         val recipe = ReviewedRecurringPriceEdit.prepare(current.document,serviceId,source,draft,now())
-        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-price")
-            .asMutation() as ReviewedRecurringPriceEdit
-        val candidate = durable.applyCandidate(current.document)
-        requireExactReviewedAtomicSave(current.document,candidate,durable)
-        write("dated recurring price candidate",candidate)
-        assertTrue(durable.candidateSatisfiedBy(current.document))
-        assertFalse(durable.satisfiedBy(current.document))
+        reviewedWrite(recipe,"recurring-price")
     }
     price(RecurringPriceChangeDraft("2026-11-18","2026-10-17",14.99))
     fun serviceItem() = current.document.allCanonicalRecurringItems().single { it.id == serviceId }
@@ -268,15 +262,7 @@ internal suspend fun runDisposableFinanceParity(
     assertEquals(12.0,serviceItem().canonicalRecurringPriceAt(due)!!.amount,0.00001)
     assertEquals(14.99,serviceItem().canonicalRecurringPriceAt(futureDue)!!.amount,0.00001)
     checkFlow(0,0,0)
-    suspend fun cycle(recipe: ReviewedRecurringCyclePayment) {
-        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-cycle")
-            .asMutation() as ReviewedRecurringCyclePayment
-        val candidate = durable.applyCandidate(current.document)
-        requireExactReviewedAtomicSave(current.document,candidate,durable)
-        write("cycle candidate",candidate)
-        assertTrue(durable.candidateSatisfiedBy(current.document))
-        assertFalse(durable.satisfiedBy(current.document))
-    }
+    suspend fun cycle(recipe: ReviewedRecurringCyclePayment) = reviewedWrite(recipe,"recurring-cycle")
     val cycleId = "qa-parity-partial-cycle"
     val payment = RecurringCyclePaymentDraft(serviceId,day,due.toString(),false,cash,5.0,
         note = "Synthetic late partial payment")
@@ -308,15 +294,9 @@ internal suspend fun runDisposableFinanceParity(
     suspend fun definition(change: RecurringDefinitionChange) {
         val source = requireNotNull(current.document.canonicalRecurringEditSource(serviceId))
         val recipe = ReviewedRecurringDefinitionEdit.prepare(current.document,serviceId,source,change,now())
-        val durable = PendingCanonicalMutationIntent.fromMutation(recipe,"qa-parity-definition")
-            .asMutation() as ReviewedRecurringDefinitionEdit
-        val candidate = durable.applyCandidate(current.document)
-        requireExactReviewedAtomicSave(current.document,candidate,durable)
         val beforePayment = row(cycleId)
         val beforePrices = source.row["priceHistory"]
-        write("recurring definition candidate",candidate)
-        assertTrue(durable.candidateSatisfiedBy(current.document))
-        assertFalse(durable.satisfiedBy(current.document))
+        reviewedWrite(recipe,"recurring-definition")
         assertEquals(beforePayment,row(cycleId))
         assertEquals(beforePrices,current.document.canonicalRecurringEditSource(serviceId)!!.row["priceHistory"])
         checkFlow(500,-500,0)

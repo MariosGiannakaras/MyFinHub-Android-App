@@ -7,7 +7,6 @@ import app.myfinhub.android.feature.activity.hasRecurringCycleCorrectionDuplicat
 import app.myfinhub.android.core.data.captureRecurringCycleActivityReview
 import app.myfinhub.android.core.data.RecurringCyclePaymentDraft
 import app.myfinhub.android.core.data.ReviewedRecurringCyclePayment
-import app.myfinhub.android.core.data.RECURRING_CYCLE_DEPLOYMENT_PENDING
 import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.obj
 import app.myfinhub.android.core.data.string
@@ -53,7 +52,7 @@ class RecurringCycleQuickEntryBridgeTest {
             .let { reduce(it,QuickEntryAction.DateChanged(today.toString())) }
     }
 
-    @Test fun contextualCycleEntryPrefillsOnlyKnownRemainderAndNeverWritesWithClosedGate() {
+    @Test fun contextualCycleEntryPrefillsOnlyKnownRemainderAndUsesReviewedWriter() {
         val initial = opened()
         assertTrue(initial.recurringCycleMode)
         assertEquals("2026-11-30",initial.recurringDueDate)
@@ -66,10 +65,10 @@ class RecurringCycleQuickEntryBridgeTest {
         assertEquals("2026-11-30",recipe.event.obj("recurringCycle").string("dueDate"))
         assertEquals(JsonPrimitive(false),recipe.event.obj("recurringCycle")["settled"])
         assertEquals(2,candidate.state.array("events").size)
-        assertEquals(RECURRING_CYCLE_DEPLOYMENT_PENDING,state.submissionProblem())
-        assertThrows(IllegalArgumentException::class.java) {
-            createQuickEntryCanonicalMutation(document,state,"new",now)
-        }
+        assertNull(state.submissionProblem())
+        val production = createQuickEntryCanonicalMutation(document,state,"new",now)
+        assertTrue(production is ReviewedRecurringCyclePayment)
+        assertEquals(candidate,production.apply(document))
         val future = reduce(state,QuickEntryAction.RecurringDueDateChanged("2026-12-30"))
         assertEquals(20.0,future.amount!!,0.001)
         assertEquals(QuickEntryKind.EXPENSE,reduce(future,QuickEntryAction.SelectKind(QuickEntryKind.INCOME)).kind)
@@ -100,10 +99,10 @@ class RecurringCycleQuickEntryBridgeTest {
         assertEquals("2026-11-30", recipe.event.obj("recurringCycle").string("dueDate"))
         assertEquals(1, recipe.applyCandidate(legacy).state.array("events").size)
         assertTrue(legacy.state.array("events").isEmpty())
-        assertEquals(RECURRING_CYCLE_DEPLOYMENT_PENDING, state.submissionProblem())
-        assertThrows(IllegalArgumentException::class.java) {
-            createQuickEntryCanonicalMutation(legacy, state, "late", now)
-        }
+        assertNull(state.submissionProblem())
+        val production = createQuickEntryCanonicalMutation(legacy,state,"late",now)
+        assertTrue(production is ReviewedRecurringCyclePayment)
+        assertEquals(recipe.applyCandidate(legacy),production.apply(legacy))
     }
 
     @Test fun duplicateApprovalExpiresOnInputChangeAndSourceRefreshCannotRetargetDraft() {
@@ -126,7 +125,7 @@ class RecurringCycleQuickEntryBridgeTest {
         assertFalse(refreshed.recurringDuplicateConfirmed)
         assertNotNull(refreshed.recurringCycleProblem)
         assertThrows(IllegalArgumentException::class.java) {
-            prepareQuickEntryCyclePayment(changed,confirmed,"new",now)
+            createQuickEntryCanonicalMutation(changed,confirmed,"new",now)
         }
         val removed = document.copy(raw=document.raw.updated("seed",document.seed.updated("recurring",JsonArray(emptyList()))))
         assertEquals("rent",projectQuickEntryState(removed,today,confirmed).recurringId)
@@ -177,15 +176,13 @@ class RecurringCycleQuickEntryBridgeTest {
         val corrected = prepareRecurringCycleActivityCandidate(added,action,time).applyCandidate(added)
         val next = projectCanonicalProduct(corrected,today).activityState.uniqueItem("new")!!
         assertEquals(true,next.recurringCycleSettled)
-        assertThrows(IllegalArgumentException::class.java) {
-            createRecurringCycleActivityMutation(added,action,time)
-        }
+        assertEquals(corrected,createRecurringCycleActivityMutation(added,action,time).apply(added))
         assertThrows(IllegalArgumentException::class.java) {
             prepareRecurringCycleActivityCandidate(corrected,action,"2026-12-09T12:00:00Z")
         }
         val remove = ActivityAction.ManageRecurringCycle("new",next.recurringCycleReview!!,null)
-        val removed = prepareRecurringCycleActivityCandidate(corrected,remove,"2026-12-09T12:00:00Z")
-            .applyCandidate(corrected)
+        val removed = createRecurringCycleActivityMutation(corrected,remove,"2026-12-09T12:00:00Z")
+            .apply(corrected)
         assertEquals(document.state.array("events"),removed.state.array("events"))
         assertNull(removed.captureRecurringCycleActivityReview("new"))
     }

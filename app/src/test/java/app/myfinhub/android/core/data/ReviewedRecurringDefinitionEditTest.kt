@@ -45,7 +45,7 @@ class ReviewedRecurringDefinitionEditTest {
         assertEquals(doc.monthlyFlow("2026-12").expense,current.monthlyFlow("2026-12").expense,0.001)
     }
 
-    @Test fun durableReviewRequiresExactSourceAndCannotPiggybackOrBypassGate() {
+    @Test fun durableDefinitionReviewReplaysAndRejectsPiggybackOrStaleSource() {
         val original = recipe(doc,metadata)
         val intent = PendingCanonicalMutationIntent.fromMutation(original,"definition")
         assertEquals(PendingMutationKind.RECURRING_DEFINITION_EDIT,intent.kind)
@@ -54,15 +54,26 @@ class ReviewedRecurringDefinitionEditTest {
         val candidate = replay.applyCandidate(doc)
         assertEquals(original.applyCandidate(doc),candidate)
         assertTrue(replay.candidateSatisfiedBy(candidate))
-        assertFalse(restored.isSatisfiedBy(candidate))
+        assertTrue(restored.isSatisfiedBy(candidate))
+        assertFalse(restored.isSatisfiedBy(doc))
+        assertTrue(reconcileSatisfiedPendingMutations(candidate,listOf(restored)).isEmpty())
         assertEquals(listOf(restored),nextPendingReplayBatch(listOf(restored,restored.copy(intentId="later")),false))
-        assertThrows(IllegalArgumentException::class.java) { replay.apply(doc) }
+        assertEquals(candidate,replay.apply(doc))
+        val optimistic = projectPendingMutationPrefix(doc,listOf(restored))
+        assertEquals(candidate,optimistic.document)
+        assertEquals(1,optimistic.appliedCount)
+        assertNull(optimistic.blockedIntentId)
         requireExactReviewedAtomicSave(doc,candidate,replay)
         val piggyback = candidate.copy(raw=candidate.raw.updated("state",candidate.state.updated("events",JsonArray(emptyList()))))
         assertThrows(IllegalArgumentException::class.java) { requireExactReviewedAtomicSave(doc,piggyback,replay) }
         val changed = doc.copy(raw=doc.raw.updated("state",doc.state.updated("recurringOverrides",
             JsonObject(mapOf("rent" to source(doc).row.updated("name",JsonPrimitive("Changed")))))))
-        assertThrows(IllegalArgumentException::class.java) { replay.applyCandidate(changed) }
+        assertThrows(IllegalArgumentException::class.java) { replay.apply(changed) }
+        val blocked = projectPendingMutationPrefix(changed,listOf(restored))
+        assertEquals(changed,blocked.document)
+        assertEquals(0,blocked.appliedCount)
+        assertEquals(restored.intentId,blocked.blockedIntentId)
+        assertFalse(restored.isSatisfiedBy(changed))
         val tampered = restored.payload.updated("edited",source(candidate).row.updated("amount",JsonPrimitive(99)))
         assertThrows(IllegalArgumentException::class.java) { restored.copy(payload=tampered).asMutation() }
     }
