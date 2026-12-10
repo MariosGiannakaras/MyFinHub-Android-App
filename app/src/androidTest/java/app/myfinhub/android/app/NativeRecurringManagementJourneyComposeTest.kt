@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -267,6 +268,11 @@ class NativeRecurringManagementJourneyComposeTest {
         rule.onNodeWithTag("recurring_edit_bill").performScrollTo().performClick()
         rule.onNodeWithTag("recurring_create_amount").assertDoesNotExist()
         rule.onNodeWithTag("recurring_create_name").performScrollTo().performTextReplacement("Νέο όνομα")
+        listOf("recurring_create_account", "recurring_create_unit", "recurring_create_interval",
+            "recurring_create_day", "recurring_create_first_date", "recurring_create_end_date").forEach { tag ->
+            rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        rule.onNodeWithTag("recurring_create_save").assertIsDisplayed()
         rule.runOnIdle { assertEquals(0, requests.size) }
         rule.onNodeWithTag("recurring_create_save").assertIsEnabled().performClick()
         rule.runOnIdle {

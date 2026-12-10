@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -46,6 +47,8 @@ import app.myfinhub.android.designsystem.LocalRecurringServiceAssets
 import app.myfinhub.android.designsystem.MyFinHubCertifiedRecurringServiceMark
 import app.myfinhub.android.designsystem.MyFinHubDesignMetrics
 import app.myfinhub.android.designsystem.MyFinHubScreenHeader
+import app.myfinhub.android.designsystem.MyFinHubSelectorButton
+import app.myfinhub.android.designsystem.MyFinHubIcons
 import app.myfinhub.android.designsystem.MyFinHubSectionCard
 import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference
@@ -540,6 +543,8 @@ internal fun CanonicalRecurringCreateDialog(
         mutableStateOf(initial?.accountId.orEmpty())
     }
     var accountMenu by remember { mutableStateOf(false) }
+    var modeMenu by remember { mutableStateOf(false) }
+    var unitMenu by remember { mutableStateOf(false) }
     var mode by rememberSaveable(initial?.id) {
         // The record stays lossless on read, but repair starts from a valid choice.
         mutableStateOf(initial?.amountMode?.takeIf { it in setOf("fixed", "variable") } ?: "fixed")
@@ -575,7 +580,7 @@ internal fun CanonicalRecurringCreateDialog(
             amount.orZero() <= upper!!
     val valid = name.trim().isNotEmpty() && name.trim().length <= 500 &&
         validMoney(amount) && boundsValid && accountId in accounts.map { it.id } &&
-        interval != null && interval in 1..120 &&
+        unit in setOf("month", "year") && interval != null && interval in 1..120 &&
         (dayText.isBlank() || day in 1..31) && validDate(firstDate) &&
         validDate(endDate) && (initial?.status?.let { it != "active" } == true ||
             firstDate.isNotBlank() || (unit == "month" && interval == 1))
@@ -584,26 +589,41 @@ internal fun CanonicalRecurringCreateDialog(
         title = { Text(if (initial == null) "Νέο πάγιο / συνδρομή" else "Επεξεργασία παγίου") },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
             ) {
-                Text(if (metadataOnly) "Οι τιμές και οι καταχωρισμένες πληρωμές διατηρούνται. Η αλλαγή τιμής γίνεται ξεχωριστά."
+                Text(if (metadataOnly) "Οι τιμές και οι πληρωμές διατηρούνται. Η τιμή αλλάζει ξεχωριστά."
                     else "Η εκτίμηση δεν καταχωρίζει πραγματική πληρωμή.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value = name, onValueChange = { name = it },
                     label = { Text("Όνομα") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_name"))
                 if (!metadataOnly) {
+                Box {
+                    MyFinHubSelectorButton(
+                        label = "Τύπος ποσού",
+                        onClick = { modeMenu = true },
+                        modifier = Modifier.testTag("recurring_create_mode"),
+                    ) {
+                        Text(if (variable) "Μεταβλητή εκτίμηση" else "Σταθερό ποσό", Modifier.weight(1f))
+                        Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                        listOf("fixed" to "Σταθερό ποσό", "variable" to "Μεταβλητή εκτίμηση").forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                if (mode != value) {
+                                    mode = value
+                                    estimateMin = ""; estimateMax = ""
+                                }
+                                modeMenu = false
+                            })
+                        }
+                    }
+                }
                 OutlinedTextField(value = amountText, onValueChange = { amountText = it },
-                    label = { Text(if (variable) "Εκτιμώμενο ποσό" else "Σταθερό ποσό") },
+                    label = { Text(if (variable) "Εκτιμώμενο ποσό" else "Ποσό") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_amount"))
-                TextButton(onClick = {
-                    mode = if (variable) "fixed" else "variable"
-                    estimateMin = ""; estimateMax = ""
-                }, modifier = Modifier.fillMaxWidth().testTag("recurring_create_mode")) {
-                    Text(if (variable) "Μεταβλητό · εκτίμηση" else "Σταθερό ποσό · αλλαγή τύπου")
-                }
                 if (variable) {
                     OutlinedTextField(value = estimateMin, onValueChange = { estimateMin = it },
                         label = { Text("Κατώτερη εκτίμηση (€)") },
@@ -624,12 +644,18 @@ internal fun CanonicalRecurringCreateDialog(
                     label = { Text("Υποκατηγορία (προαιρετικά)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_subcategory"))
                 Box {
-                    TextButton(onClick = { accountMenu = true },
-                        modifier = Modifier.fillMaxWidth().testTag("recurring_create_account")) {
-                        Text("Λογαριασμός: " +
-                            (accounts.firstOrNull { it.id == accountId }?.label
-                                ?: if (initial == null) "Επιλογή"
-                                else "Μη διαθέσιμος — επίλεξε λογαριασμό"))
+                    MyFinHubSelectorButton(
+                        label = "Λογαριασμός πληρωμής",
+                        onClick = { accountMenu = true },
+                        modifier = Modifier.testTag("recurring_create_account"),
+                    ) {
+                        Text(
+                            accounts.firstOrNull { it.id == accountId }?.label
+                                ?: if (initial == null) "Επιλογή λογαριασμού"
+                                else "Μη διαθέσιμος — επίλεξε λογαριασμό",
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
                     }
                     DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
                         accounts.forEach { account ->
@@ -639,9 +665,30 @@ internal fun CanonicalRecurringCreateDialog(
                         }
                     }
                 }
-                TextButton(onClick = { unit = if (unit == "month") "year" else "month" },
-                    modifier = Modifier.fillMaxWidth().testTag("recurring_create_unit")) {
-                    Text(if (unit == "month") "Επανάληψη: μήνες" else "Επανάληψη: χρόνια")
+                Box {
+                    MyFinHubSelectorButton(
+                        label = "Μονάδα επανάληψης",
+                        onClick = { unitMenu = true },
+                        modifier = Modifier.testTag("recurring_create_unit"),
+                    ) {
+                        Text(
+                            when (unit) {
+                                "month" -> "Μήνες"
+                                "year" -> "Χρόνια"
+                                else -> "Επιλογή μονάδας"
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
+                        listOf("month" to "Μήνες", "year" to "Χρόνια").forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                unit = value
+                                unitMenu = false
+                            })
+                        }
+                    }
                 }
                 OutlinedTextField(value = intervalText, onValueChange = { intervalText = it },
                     label = { Text("Κάθε (1–120)") }, singleLine = true,

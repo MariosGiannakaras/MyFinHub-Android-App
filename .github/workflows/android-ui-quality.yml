@@ -222,7 +222,7 @@ jobs:
           fi
           echo 'Both S24 shards succeeded; required instrumentation gate passed.'
 
-  reviewed-receipt-blob-transfer:
+  reviewed-cycle-blob-transfer:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.number == 639 &&
@@ -234,7 +234,7 @@ jobs:
       actions: read
       contents: write
     steps:
-      - name: Transfer four reviewed official receipt PNG blobs (no ref changes)
+      - name: Transfer two reviewed official cycle PNG blobs (no ref changes)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -243,9 +243,9 @@ jobs:
         run: |
           set -euo pipefail
           parent="$(gh api "repos/$GH_REPO/git/commits/$HEAD_SHA" --jq '.parents[0].sha')"
-          test "$parent" = 'eed55d1e49e8e33da08a7c5611bec893d7da697e'
-          gh run download 48624528826 -n android-ui-screenshots-48624528826 -D "$RUNNER_TEMP/reviewed-receipts"
-          source="$RUNNER_TEMP/reviewed-receipts/src/screenshotTestDebug/reference/app/myfinhub/android/feature"
+          test "$parent" = '427b5c88b16e6062cd4f173efa44faeebf47c5ad'
+          gh run download 48630207589 -n android-ui-screenshots-48630207589 -D "$RUNNER_TEMP/reviewed-cycles"
+          source="$RUNNER_TEMP/reviewed-cycles/src/screenshotTestDebug/reference/app/myfinhub/android/feature"
           transfer() {
             local name="$1" digest="$2" expected="$3" actual
             printf '%s  %s\n' "$digest" "$source/$name" | sha256sum --check --status
@@ -256,7 +256,5 @@ jobs:
             rm "$RUNNER_TEMP/reviewed-blob.json"
             printf 'Verified reviewed PNG Git blob %s\n' "$actual"
           }
-          transfer 'receipt/ReceiptImportChoicesScreenshotTestKt/ReceiptChooserDarkLargeFont_receipt_chooser_dark_large_font_2f75da06_0.png' '42d47bbd736537b6e9ce72ff31d8038d5c1f93e514adcf3ed851ddd552653d59' '844266fd553795a380c1af36f201f2778f795929'
-          transfer 'receipt/ReceiptImportChoicesScreenshotTestKt/ReceiptChooserDark_receipt_chooser_dark_5177f95d_0.png' 'fd1911084213409d282f3a2182fdc96ccc0cdada35c3444b017e6497efe0282f' 'b0ca3aad4dcc6b5cd60e976f53a14e60a057acc1'
-          transfer 'receipt/ReceiptImportChoicesScreenshotTestKt/ReceiptChooserLargeFont_receipt_chooser_large_font_ce1f5e79_0.png' '83221d2983d06007f16d30e5feea2dd6e36cd5fa12e716a1c68eadd8dbab66dc' '98f254416b3cb249a9a5b28f7df1c6de9c522464'
-          transfer 'receipt/ReceiptImportChoicesScreenshotTestKt/ReceiptChooserLight_receipt_chooser_light_50bd6448_0.png' 'c2c4cf0996cafa1aabdb23d9f996e847d405b827e33c00a6d0213803ef6bd05b' '5a03f8d3dd60e4e76d61413ff14bcdee7cc1e016'
+          transfer 'activity/RecurringCycleCorrectionScreenshotTestKt/RecurringCycleCorrectionDarkLargeScreenshot_recurring_cycle_correction_dark_large_f94ecb71_0.png' 'ff6fc50651ae483996ffe9ad0a456ccfb5c2057759e1f1d503cd1cdfa1a4a788' 'c05b244233d481592842fabc3f5bffffb8311319'
+          transfer 'activity/RecurringCycleCorrectionScreenshotTestKt/RecurringCycleCorrectionLightScreenshot_recurring_cycle_correction_light_b72a96b9_0.png' '2ca206d78ad63932f50564fd04e0719efc7901a718f4e4cdc2fd30ede2351415' '0fefa47199b6ca578b70c3fe736305cbb019d3c1'
