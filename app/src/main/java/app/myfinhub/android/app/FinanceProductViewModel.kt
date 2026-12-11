@@ -314,6 +314,9 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     private var mutationLaunchInFlight = false
     private var expenseCorrectionCompletion = 0L
     private var loadJob: Job? = null
+    private var initialReadJob: Job? = null
+    private val mutableInitialReadRetryAvailable = MutableStateFlow(false)
+    val initialReadRetryAvailable: StateFlow<Boolean> = mutableInitialReadRetryAvailable.asStateFlow()
     private var mutationJob: Job? = null
     private var providerCatalogJob: Job? = null
     private var recurringServiceAssetsJob: Job? = null
@@ -475,7 +478,19 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun retryLoad() {
-        if (currentSession == null || loadJob?.isActive == true) return
+        val session = currentSession ?: return
+        if (!productionNativeAppLockAuthority.canPresent(session) || mutationJob?.isActive == true) return
+        val active = loadJob
+        if (active?.isActive == true) {
+            // Only interrupt the initial read, never cache restoration, persistence,
+            // reconciliation or an in-flight replay/write. The epoch fences late GETs.
+            if (initialReadJob !== active || mutableState.value != FinanceProductState.Loading) return
+            initialReadJob = null
+            mutableInitialReadRetryAvailable.value = false
+            active.cancel()
+            repository.clear()
+            loadJob = null
+        }
         loadFresh(preserveUi = false)
     }
 
@@ -2098,7 +2113,20 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             } ?: FinanceProductState.Loading
         }
 
-        repository.load(session)
+        val readJob = currentCoroutineContext()[Job]
+        if (mutableState.value == FinanceProductState.Loading && readJob != null) {
+            initialReadJob = readJob
+            mutableInitialReadRetryAvailable.value = true
+        }
+        try {
+            repository.load(session)
+        } finally {
+            // A cancelled read must not clear the retry availability of its successor.
+            if (initialReadJob === readJob) {
+                initialReadJob = null
+                mutableInitialReadRetryAvailable.value = false
+            }
+        }
         if (!matchesSensitiveUiSession(currentSession, session)) return
         when (val loaded = repository.state.value) {
             is FinanceSyncState.Ready -> {
@@ -2890,6 +2918,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
 
     private fun cancelOperations() {
         invalidateServerScopedMetadata()
+        initialReadJob = null
+        mutableInitialReadRetryAvailable.value = false
         loadJob?.cancel()
         mutationJob?.cancel()
         loadJob = null

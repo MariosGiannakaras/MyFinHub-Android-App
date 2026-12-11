@@ -30,6 +30,28 @@ class FinanceRepositoryTest {
     )
 
     @Test
+    fun suspendedReadBudgetExpiresAndCanBeRetriedWithoutWriting() = runBlocking {
+        val never = CompletableDeferred<ApiResult<CanonicalFinanceEnvelope>>()
+        var shouldSuspend = true
+        val api = FakeFinanceApi(
+            load = { if (shouldSuspend) never.await() else ApiResult.Success(CanonicalFinanceEnvelope(document, "7", "saved")) },
+            save = { error("A read retry must never write") },
+        )
+        val repository = FinanceRepository(api, FinanceRetryPolicy(maxReadDurationMillis = 100))
+        repository.load(session)
+        val failure = repository.state.value as FinanceSyncState.Error
+        assertEquals(ApiFailureKind.NETWORK, failure.failure.kind)
+        assertTrue(failure.failure.retryable)
+        assertEquals(1, api.loadCalls)
+        assertEquals(0, api.saveCalls)
+        shouldSuspend = false
+        repository.load(session)
+        assertTrue(repository.state.value is FinanceSyncState.Ready)
+        assertEquals(2, api.loadCalls)
+        assertEquals(0, api.saveCalls)
+    }
+
+    @Test
     fun revisionConflict_preservesEditedDocumentInsteadOfOverwriting() = runBlocking {
         val api = FakeFinanceApi(
             load = { ApiResult.Success(CanonicalFinanceEnvelope(document, "7", "saved")) },
