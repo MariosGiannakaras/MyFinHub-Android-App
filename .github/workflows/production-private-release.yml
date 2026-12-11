@@ -471,8 +471,8 @@ jobs:
           )"
           test "$local_apk_sha" = "$published_apk_sha"
           notes="$release_dir/RELEASE_NOTES.md"
-          cat > "$notes" <<EOF
-          ## MyFinHub Android $VERSION_NAME
+          printf '## MyFinHub Android %s\n' "$VERSION_NAME" > "$notes"
+          cat >> "$notes" <<'EOF'
 
           Production-signed Android release candidate for `app.myfinhub.android`.
 
