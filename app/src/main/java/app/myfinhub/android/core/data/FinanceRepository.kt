@@ -6,6 +6,7 @@ import app.myfinhub.android.core.network.ApiResult
 import app.myfinhub.android.core.network.MyFinHubApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,10 +28,12 @@ sealed interface FinanceSyncState {
 data class FinanceRetryPolicy(
     val maxReadAttempts: Int = 2,
     val readRetryDelayMillis: Long = 150,
+    val maxReadDurationMillis: Long = 65_000,
 ) {
     init {
         require(maxReadAttempts >= 1)
         require(readRetryDelayMillis >= 0)
+        require(maxReadDurationMillis > 0)
     }
 }
 
@@ -59,7 +62,11 @@ class FinanceRepository(
             mutableState.value = FinanceSyncState.Loading
             stateEpoch
         }
-        val nextState = when (val result = loadWithRetry(session)) {
+        // Bound the complete read/retry budget. The HTTP client also has its own
+        // call timeout; no deadline is applied to an ambiguous money write here.
+        val result = withTimeoutOrNull(retryPolicy.maxReadDurationMillis) { loadWithRetry(session) }
+            ?: ApiResult.Failure(ApiFailureKind.NETWORK, retryable = true)
+        val nextState = when (result) {
             is ApiResult.Success -> {
                 if (CanonicalDataIntegrity.validateEnvelope(result.value) == null) {
                     FinanceSyncState.Ready(result.value)

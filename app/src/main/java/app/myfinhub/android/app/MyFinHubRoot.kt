@@ -8,6 +8,8 @@ import android.content.Context
 import androidx.compose.foundation.background
 import android.os.SystemClock
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.core.view.WindowCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -83,6 +86,7 @@ import app.myfinhub.android.feature.utilities.AppAppearancePreference
 import app.myfinhub.android.feature.utilities.AppDiagnosticsSnapshot
 import java.net.URI
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.merge
@@ -205,6 +209,7 @@ fun MyFinHubRoot(
     val productStateHolder = rememberOwnerProductStateHolder(continuationOwner)
     val networkStatus by financeViewModel.networkStatus.collectAsStateWithLifecycle()
     val observedFinanceState by financeViewModel.state.collectAsStateWithLifecycle()
+    val initialReadRetryAvailable by financeViewModel.initialReadRetryAvailable.collectAsStateWithLifecycle()
     val attachedFinanceOnlineAuthority by financeViewModel.presentationOnlineAuthority.collectAsStateWithLifecycle()
     val financialProviderCatalog by financeViewModel.financialProviderCatalog.collectAsStateWithLifecycle()
     val recurringServiceAssets by financeViewModel.recurringServiceAssets.collectAsStateWithLifecycle()
@@ -576,6 +581,7 @@ fun MyFinHubRoot(
                                 cardSecretAccessAllowed = vaultSessionAuthorized,
                                 cardSecretCleanupState = cardSecretCleanupState,
                                 onRetryLoad = financeViewModel::retryLoad,
+                                loadingRetryAvailable = financeSessionAuthorized && initialReadRetryAvailable,
                                 onRetryMutation = financeViewModel::retryPendingMutation,
                                 onUndoPendingChange = financeViewModel::undoLatestPendingMutation,
                                 onLogout = authViewModel::logout,
@@ -770,6 +776,7 @@ private fun FinanceProductSurface(
     cardSecretAccessAllowed: Boolean,
     cardSecretCleanupState: CardSecretCleanupUiState,
     onRetryLoad: () -> Unit,
+    loadingRetryAvailable: Boolean,
     onRetryMutation: () -> Unit,
     onUndoPendingChange: () -> Unit,
     onLogout: () -> Unit,
@@ -838,7 +845,10 @@ private fun FinanceProductSurface(
     when (state) {
         FinanceProductState.Idle,
         FinanceProductState.Loading,
-        FinanceProductState.AuthRejected -> FinanceLoadingScreen()
+        FinanceProductState.AuthRejected -> FinanceLoadingScreen(
+            retryAvailable = state == FinanceProductState.Loading && loadingRetryAvailable,
+            onRetry = onRetryLoad,
+        )
 
         is FinanceProductState.Failure -> FinanceFailureScreen(
             message = state.message,
@@ -1119,14 +1129,63 @@ private fun authDiagnosticStatus(state: AuthShellUiState): String = when (state)
 }
 
 @Composable
-private fun FinanceLoadingScreen() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
-        ) {
-            CircularProgressIndicator()
-            Text("Φόρτωση των οικονομικών δεδομένων…")
+internal fun FinanceLoadingScreen(
+    retryAvailable: Boolean,
+    onRetry: () -> Unit,
+    slowAfterMillis: Long = 8_000L,
+) {
+    var attempt by remember { mutableStateOf(0) }
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(attempt) {
+        slow = false
+        delay(slowAfterMillis)
+        slow = true
+    }
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(MyFinHubSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.md),
+            ) {
+                CircularProgressIndicator()
+                Text(
+                    "Φόρτωση των οικονομικών δεδομένων…",
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                )
+                if (slow) {
+                    Text(
+                        "Η φόρτωση αργεί περισσότερο από το αναμενόμενο.",
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (retryAvailable) {
+                        Text(
+                            "Μπορείς να επαναλάβεις την ανάγνωση χωρίς να διαγραφούν τα τοπικά δεδομένα.",
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                        )
+                        MyFinHubPrimaryAction(
+                            label = "Δοκιμή ξανά",
+                            onClick = {
+                                slow = false
+                                attempt += 1
+                                onRetry()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = null,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1144,8 +1203,9 @@ private fun FinanceFailureScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.md),
         ) {
-            Text("Δεν ήταν δυνατή η φόρτωση", style = MaterialTheme.typography.headlineSmall)
-            Text(message)
+            Text("Δεν ήταν δυνατή η φόρτωση", style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
+            Text(message, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
             if (retryable) {
                 MyFinHubPrimaryAction(
                     label = "Δοκιμή ξανά",
