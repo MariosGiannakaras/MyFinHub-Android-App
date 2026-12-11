@@ -10,8 +10,8 @@ import org.junit.Test
 class WebSavingsMonthlyTargetParityTest {
     private val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
         {"seed":{"transactions":[
-          {"id":"pay-save","type":"expense","date":"2026-10-04","amount":3,"note":"Pay & Save"},
-          {"id":"future","type":"expense","date":"2026-10-24","amount":300,"note":"Pay & Save"}
+          {"id":"pay-save","type":"expense","date":"2026-10-04","amount":3,"note":"Pay & Save","category":"Pay & Save"},
+          {"id":"future","type":"expense","date":"2026-10-24","amount":300,"note":"Pay & Save","category":"Pay & Save"}
         ]},"state":{"settings":{"savingsTargetRate":0.25},"events":[
           {"id":"salary","kind":"income","date":"2026-10-10","amount":200},
           {"id":"manual","kind":"saving_cash_offset","date":"2026-10-11","amount":8,

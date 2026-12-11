@@ -5,6 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -57,6 +61,12 @@ class CardCompanionJourneyNavigationTest {
 
         compose.onNodeWithText("Κάρτες").performClick()
         compose.onNodeWithTag("credit_card_dot_${credit.id}").performClick()
+        compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("card_companion_context_title"))
+        compose.onNodeWithTag("card_companion_context_title")
+            .assertIsDisplayed()
+            .assertTextEquals(credit.nickname)
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNodeWithText("Επιλεγμένη κάρτα").assertDoesNotExist()
         compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_generic_transaction"))
         compose.onNodeWithTag("cards_generic_transaction").assertIsDisplayed()
         compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_primary_action"))
@@ -92,6 +102,9 @@ class CardCompanionJourneyNavigationTest {
         }
 
         compose.onNodeWithText("Κάρτες").performClick()
+        compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("card_companion_context_title"))
+        compose.onNodeWithTag("card_companion_context_title")
+            .assertIsDisplayed().assertTextEquals(debit.nickname)
         compose.onNodeWithTag("wallet_list").performScrollToNode(hasTestTag("cards_primary_action"))
         compose.onNodeWithText("Έξοδο με χρεωστική").assertIsDisplayed().performClick()
         compose.onNodeWithText("Νέα κίνηση").assertIsDisplayed()

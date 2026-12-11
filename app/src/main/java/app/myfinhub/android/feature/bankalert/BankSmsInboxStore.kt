@@ -43,6 +43,8 @@ internal data class PendingBankSms(
             when (BankAlertParser.Kind.valueOf(kind)) {
                 BankAlertParser.Kind.CREDIT_PURCHASE -> lastFour.matches(Regex("[0-9]{4}"))
                 BankAlertParser.Kind.PURCHASE -> lastFour.isEmpty()
+                BankAlertParser.Kind.INCOMING_TRANSFER -> lastFour.isEmpty() && country.isEmpty() &&
+                    merchant == BankAlertParser.INCOMING_TRANSFER_DESCRIPTION
                 else -> false
             }
     }.getOrDefault(false)

@@ -20,6 +20,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.password
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
@@ -502,6 +505,11 @@ private fun CardCreatePickerSheet(
 ) {
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     val searchable = picker == "provider" && options.size > 8
+    // Keep searchable lists fully expanded when the IME is present; a partially
+    // expanded sheet can put the first result beneath the keyboard or drag handle.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = searchable)
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var query by rememberSaveable(picker) { mutableStateOf("") }
     val filteredOptions = if (searchable && query.isNotBlank()) {
         val normalized = query.trim()
@@ -510,7 +518,14 @@ private fun CardCreatePickerSheet(
                 option.value.contains(normalized, ignoreCase = true)
         }
     } else options
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+            onDismiss()
+        },
+        sheetState = sheetState,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -547,7 +562,11 @@ private fun CardCreatePickerSheet(
                 items(filteredOptions, key = { it.value }) { option ->
                     val isSelected = option.value == selectedValue
                     Surface(
-                        onClick = { onSelect(option.value) },
+                        onClick = {
+                            focusManager.clearFocus(force = true)
+                            keyboard?.hide()
+                            onSelect(option.value)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)

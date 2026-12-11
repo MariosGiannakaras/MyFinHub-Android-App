@@ -14,6 +14,11 @@
 
 
 
+## Owner direction — finish stable 1.0.0 (2026-12-11)
+
+- The owner explicitly directs completion of production deployment without blocking on the outstanding physical S24 observations. This is a release-specific risk acceptance for the first stable 1.0.0 after rc36, not a physical PASS or general removal of future device acceptance requirements. Keep unobserved Play Protect, installed-data continuity, biometric/SMS, live-owner data and device accessibility evidence explicitly unverified. Known actual security or finance-integrity failures still block release; never bypass Play Protect, technical CI, source, signing, environment, request, or immutable publication gates.
+- Preserve the 2026-12-06 main-only integration/release policy. Integrate the validated later Android history onto main with a history-preserving merge and exact-head checks. Keep the consumed main request unchanged during integration; issue a separate guarded stable release request only for a green, open main-targeted source PR. No new Web/backend changes or production financial mutations are authorized. Do not delete branch refs or rewrite history.
+
 ## Owner direction — autonomous continuation (2026-11-24)
 
 - The owner explicitly requests normal autonomous continuation without waiting for their confirmation. Do not repeatedly request routine approvals, screenshots, or previously requested physical observations; proceed with independently actionable in-scope source, tests, review, CI, integration and read-only investigation.

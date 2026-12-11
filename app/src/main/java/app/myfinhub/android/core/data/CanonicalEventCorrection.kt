@@ -217,7 +217,7 @@ private fun ordinaryEventCorrectionFields(raw: JsonObject): CanonicalEventCorrec
 
 internal fun CanonicalFinanceDocument.correctableEventSnapshots(): Map<String,JsonObject> {
     val events = state.array("events").filterIsInstance<JsonObject>()
-    val blockedIds = events.mapNotNull { it.string("feeForEventId") }.toSet() +
+    val blockedIds = sharedPurchaseProtectedEventIds() + events.mapNotNull { it.string("feeForEventId") }.toSet() +
         effectiveLegacyTransactions().map { it.id }
     val scheduledIds = state.array("scheduled").filterIsInstance<JsonObject>()
         .mapNotNull { it.string("completedEventId") }.toSet()

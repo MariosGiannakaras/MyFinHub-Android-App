@@ -42,6 +42,11 @@ data class EditCanonicalRecurring(
         require(expected.string("id") == recurringId && recurringId.isNotBlank()) {
             "Μη έγκυρη ταυτότητα επεξεργασίας παγίου."
         }
+        // A scalar edit may otherwise replace the mirrored latest future price
+        // with today's prefill while retaining the dated schedule. Fail closed.
+        require("priceHistory" !in expected) {
+            "Η χρονολογημένη τιμή παγίου χρειάζεται συμβατή επεξεργασία."
+        }
         // Reuse the SAME strict Web-derived validation as the creation editor.
         // Web recurringDraftError only requires a non-monthly anchor when
         // the source record is active. Editing paused/stopped history must not

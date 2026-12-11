@@ -14,6 +14,14 @@ import app.myfinhub.android.core.data.canonicalRecurringActualPayments
 import app.myfinhub.android.core.data.canonicalExpectedAmount
 import app.myfinhub.android.core.data.canonicalTypicalRecurringPaymentDay
 import app.myfinhub.android.core.data.nextCanonicalRecurringDate
+import app.myfinhub.android.core.data.hasExpandedRecurringProjection
+import app.myfinhub.android.core.data.expandedRecurringCycles
+import app.myfinhub.android.core.data.canonicalRecurringPriceAt
+import app.myfinhub.android.core.data.canonicalDatedPricePoints
+import app.myfinhub.android.core.data.canonicalRecurringEditSource
+import app.myfinhub.android.core.data.exactCanonicalMoneyCentsOrNull
+import app.myfinhub.android.feature.activity.ActivityUiState
+import app.myfinhub.android.core.data.recurringCycleRemaining
 import app.myfinhub.android.core.data.bool
 import app.myfinhub.android.core.data.canonicalAccounts
 import app.myfinhub.android.core.data.canonicalBudgetProjectedCommitments
@@ -48,6 +56,7 @@ import app.myfinhub.android.feature.plan.PlannedKind
 import app.myfinhub.android.feature.plan.PlannedUrgency
 import app.myfinhub.android.feature.plan.RecurringManageItem
 import app.myfinhub.android.feature.plan.RecurringActualPaymentRow
+import app.myfinhub.android.feature.plan.RecurringPricePointRow
 import app.myfinhub.android.feature.plan.ScheduledManageItem
 import app.myfinhub.android.feature.plan.ScheduledAccountOption
 import java.time.LocalDate
@@ -268,7 +277,7 @@ internal fun projectCanonicalPlanState(
 
     val recurringIdentityCounts = document.allCanonicalRecurringItems().groupingBy { it.id }.eachCount()
     val management = document.canonicalWebRecurringManagementOrder(today).map { recurring ->
-        val payments = document.canonicalRecurringPaymentHistory(recurring.id)
+        val payments = document.canonicalRecurringPaymentHistory(recurring.id, today)
         // Historical duplicate IDs remain viewable but cannot uniquely own payments.
         val unique = recurringIdentityCounts[recurring.id] == 1
         val actualToDate = if (unique) document.canonicalRecurringActualPayments(
@@ -277,12 +286,26 @@ internal fun projectCanonicalPlanState(
         val actualThisMonth = if (unique) document.canonicalRecurringActualPayments(
             recurring.id, month.atDay(1).toString(), today.toString(),
         ) else null
+        val expanded = document.hasExpandedRecurringProjection(recurring)
+        val cycles = document.expandedRecurringCycles(recurring, today)
+        val price = if (expanded) recurring.canonicalRecurringPriceAt(today) else null
         RecurringManageItem(
             id = recurring.id,
             title = recurring.name,
-            amount = recurring.amount,
+            amount = if (expanded) price?.amount ?: Double.NaN else recurring.amount,
+            explicitCyclePayment = expanded,
+            hasDatedPriceHistory = recurring.priceHistory != null,
+            priceEditSource = if (unique && (recurring.priceHistory == null || recurring.canonicalDatedPricePoints() != null))
+                document.canonicalRecurringEditSource(recurring.id) else null,
+            priceReviewAsOf = today.toString(),
+            datedPricePoints = recurring.canonicalDatedPricePoints().orEmpty().map { point ->
+                RecurringPricePointRow(point.date.toString(), point.price.amount,
+                    point.price.confidence == "estimated", point.price.min, point.price.max)
+            },
             status = recurring.effectiveStatus,
-            nextDueDateIso = document.nextCanonicalRecurringDate(recurring, today)?.toString().orEmpty(),
+            nextDueDateIso = (if (expanded) cycles.overdue.firstOrNull() ?: cycles.next
+                else cycles.next)?.toString().orEmpty(),
+            overdueDueDateIso = cycles.overdue.firstOrNull()?.toString(),
             category = recurring.category,
             subcategory = recurring.subcategory,
             accountId = recurring.accountId,
@@ -292,7 +315,7 @@ internal fun projectCanonicalPlanState(
             endDateIso = recurring.endDate,
             paymentCount = payments.paymentCount,
             lastPaymentDateIso = payments.lastPaymentDateIso,
-            typicalPaymentDay = document.canonicalTypicalRecurringPaymentDay(recurring),
+            typicalPaymentDay = document.canonicalTypicalRecurringPaymentDay(recurring, today),
             lastActualPaymentDateIso = actualToDate?.lastPaymentDateIso,
             lastActualPaymentAmount = actualToDate?.lastPaymentAmount,
             actualPaidThisMonth = actualThisMonth?.takeIf { it.count > 0 }?.totalAmount,
@@ -300,13 +323,20 @@ internal fun projectCanonicalPlanState(
             actualPaymentHistory = actualToDate?.records.orEmpty().map { record ->
                 RecurringActualPaymentRow(
                     eventId = record.eventId, dateIso = record.dateIso, amount = record.amount,
+                    legacyTransactionId = record.legacyTransactionId,
+                    cycleDueDateIso = record.cycleDueDateIso,
+                    cycleSettled = record.cycleSettled,
                 )
             },
-            amountMode = recurring.amountMode,
-            estimateMin = recurring.estimateMin,
-            estimateMax = recurring.estimateMax,
+            amountMode = if (expanded && price != null) {
+                if (price.confidence == "estimated") "variable" else "fixed"
+            } else recurring.amountMode,
+            estimateMin = if (expanded) price?.min else recurring.estimateMin,
+            estimateMax = if (expanded) price?.max else recurring.estimateMax,
             // Malformed imported ranges are not quietly presented as fixed bills.
-            amountValidationError = runCatching { recurring.canonicalExpectedAmount() }
+            amountValidationError = if (expanded) {
+                if (price == null) "Δεν υπάρχει έγκυρη τιμή παγίου για αυτή την ημερομηνία." else null
+            } else runCatching { recurring.canonicalExpectedAmount() }
                 .exceptionOrNull()?.let { error ->
                     (error as? IllegalArgumentException)?.message ?: "Μη έγκυρο ποσό παγίου."
                 },
@@ -547,14 +577,20 @@ internal fun canonicalPlannedItems(
             )
         }
 
-    val recurring = document.activeCanonicalRecurringItems().map { item ->
-        val dueDate = document.nextCanonicalRecurringDate(item, today)
+    val recurring = document.activeCanonicalRecurringItems().mapNotNull { item ->
+        val expanded = document.hasExpandedRecurringProjection(item)
+        val cycles = document.expandedRecurringCycles(item, today)
+        val dueDate = cycles.overdue.firstOrNull() ?: cycles.next
+        val amount = if (dueDate != null) {
+            document.recurringCycleRemaining(item, dueDate, today)?.takeIf { it > 0.0 }
+                ?: return@mapNotNull null
+        } else if (expanded) return@mapNotNull null else item.amount
         PlannedItem(
             id = item.id,
             title = item.name,
             dueLabel = dueDate?.let { formatPlanDueDate(it, today) } ?: "Επαναλαμβανόμενο",
             dueDateIso = dueDate?.toString().orEmpty(),
-            amount = item.amount,
+            amount = amount,
             kind = PlannedKind.RECURRING,
             flow = PlannedFlow.OBLIGATION,
             category = item.category,
@@ -614,4 +650,25 @@ private fun Double.toPlainPlanMoney(): String = if (this % 1.0 == 0.0) {
     toLong().toString()
 } else {
     String.format(Locale.US, "%.2f", this)
+}
+
+
+/** Read navigation only: exact current service, payment and physical event.
+ * Never route historical allocations, stale/ambiguous or pending rows. */
+internal fun recurringPaymentActivityTarget(
+    plan: PlanUiState,
+    activity: ActivityUiState,
+    serviceId: String,
+    payment: RecurringActualPaymentRow,
+): String? {
+    if (payment.legacyTransactionId != null || serviceId.isBlank()) return null
+    val service = plan.recurringManageItems.singleOrNull { it.id == serviceId } ?: return null
+    if (service.actualPaymentHistory.singleOrNull { it.eventId == payment.eventId } != payment) return null
+    val item = activity.uniqueItem(payment.eventId) ?: return null
+    if (item.isLegacyTransaction || item.canonicalSourceOrdinal < 0 || item.canonicalKind != "expense" ||
+        item.pendingSync || item.recurringPaymentServiceId != serviceId ||
+        item.rawDate != payment.dateIso || item.recurringCycleDueDate != payment.cycleDueDateIso ||
+        item.recurringCycleSettled != payment.cycleSettled) return null
+    val cents = exactCanonicalMoneyCentsOrNull(payment.amount)?.takeIf { it > 0 } ?: return null
+    return item.id.takeIf { exactCanonicalMoneyCentsOrNull(abs(item.amount)) == cents }
 }

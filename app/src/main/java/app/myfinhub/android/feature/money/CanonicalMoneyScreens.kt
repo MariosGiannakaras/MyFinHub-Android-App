@@ -1,5 +1,14 @@
 package app.myfinhub.android.feature.money
 
+import app.myfinhub.android.core.data.UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE
+import app.myfinhub.android.core.data.CanonicalLoanPrincipalProjection
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.string
+import app.myfinhub.android.app.LoanLiabilityEditorReview
+import app.myfinhub.android.app.LoanLiabilityEditorAction
+import app.myfinhub.android.app.captureLoanLiabilityEditorReview
+import app.myfinhub.android.feature.quickentry.QuickEntryCategoryOption
+import java.util.UUID
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -129,7 +138,10 @@ fun CanonicalMoneyScreen(
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
         ) {
             item {
-                MyFinHubHeroCard(modifier = Modifier.fillMaxWidth()) {
+                val position = state.financialPosition
+                if (position != null) {
+                    FinancialPositionCard(position, amountsVisible)
+                } else MyFinHubHeroCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
                         MyFinHubHeroHeading(
                             eyebrow = "Καθαρή θέση",
@@ -452,7 +464,8 @@ internal fun canonicalCreditOutstanding(state: MoneyUiState): Double = state.agg
     .sumOf { card -> card.currentBalance.coerceAtLeast(0.0) }
 
 internal fun canonicalNetPosition(state: MoneyUiState): Double =
-    state.accounts.sumOf(MoneyAccount::balance) +
+    if (state.financialPosition != null) state.financialPosition.amounts?.knownSubtotal ?: Double.NaN
+    else state.accounts.sumOf(MoneyAccount::balance) +
         state.lendingReceivable -
         state.loanOutstanding -
         canonicalCreditOutstanding(state)
@@ -1023,9 +1036,9 @@ fun CanonicalSavingsScreen(
 internal fun canonicalLoanRowKey(loan: LoanItem, index: Int): String = "${loan.id}#row#${index}"
 
 internal fun canonicalLoanPaymentIsUnambiguous(loan: LoanItem, rows: List<LoanItem>): Boolean =
-    loan.id.isNotBlank() && rows.count { it.id == loan.id } == 1 &&
+    loan.id.isNotBlank() && rows.count { it.id == loan.id } == 1 && !loan.hasProtectedLiabilityEvidence &&
         loan.remaining.isFinite() && loan.remaining > 0.005 &&
-        (loan.isSelfLoan || loan.remainingInstallments > 0)
+        (loan.isSelfLoan || (!loan.liabilityRepayment && loan.remainingInstallments > 0))
 
 @Composable
 private fun CanonicalLoanFinanceRow(
@@ -1038,6 +1051,11 @@ private fun CanonicalLoanFinanceRow(
     accounts: List<MoneyAccount>,
     onPay: () -> Unit,
     onEdit: (() -> Unit)? = null,
+    onExplicitPayment: (() -> Unit)? = null,
+    onExplicitCorrection: ((String) -> Unit)? = null,
+    // A completed schedule disables generic installment actions, not a
+    // separately reviewed actual liability payment or correction.
+    explicitMutationBlocked: Boolean = mutationBlocked,
 ) {
     var showHistory by rememberSaveable(loan.id) { mutableStateOf(false) }
     var historyLimit by rememberSaveable(loan.id) { mutableStateOf(10) }
@@ -1063,6 +1081,20 @@ private fun CanonicalLoanFinanceRow(
                     amountVisibilityText(formatCanonicalEuro(loan.remaining), amountsVisible),
                     FinanceTone.Expense,
                 )
+            }
+            if (loan.liabilityRepayment && !loan.isSelfLoan) {
+                Text("Υπόλοιπο συμβατικών πληρωμών", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val principal = loan.principal
+                val principalLabel = when (principal) {
+                    is CanonicalLoanPrincipalProjection.Known ->
+                        "Κεφάλαιο: ${amountVisibilityText(formatCanonicalEuro(principal.principal), amountsVisible)} · Βάση ${principal.baselineDate}"
+                    is CanonicalLoanPrincipalProjection.Invalid -> "Κεφάλαιο: μη έγκυρα τεκμήρια — χρειάζεται έλεγχος"
+                    else -> "Κεφάλαιο: άγνωστο — χρειάζεται επιβεβαιωμένη κατανομή"
+                }
+                Text(principalLabel, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("loan_principal_" + loan.id),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (loan.nextPaymentLabel.isNotBlank()) {
                 Text(loan.nextPaymentLabel, style = MaterialTheme.typography.bodySmall,
@@ -1103,7 +1135,23 @@ private fun CanonicalLoanFinanceRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (onEdit != null && !duplicateIdentity) {
+            if (onExplicitPayment != null) {
+                TextButton(
+                    enabled = !explicitMutationBlocked,
+                    onClick = onExplicitPayment,
+                    modifier = Modifier.fillMaxWidth().testTag("loan_explicit_payment_" + loan.id),
+                ) { Text("Καταχώριση πληρωμής δανείου") }
+            }
+            if (onExplicitPayment == null && !eligible && !duplicateIdentity && loan.liabilityRepayment && !loan.isSelfLoan &&
+                loan.remaining > 0.005 && loan.remainingInstallments > 0) {
+                Text(
+                    UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("loan_payment_unsupported_" + loan.id),
+                )
+            }
+            if (onEdit != null && !duplicateIdentity && !loan.hasProtectedLiabilityEvidence) {
                 TextButton(
                     onClick = onEdit,
                     enabled = !mutationBlocked,
@@ -1131,9 +1179,11 @@ private fun CanonicalLoanFinanceRow(
                             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
                         ) {
                             Text(
-                                entry.date +
-                                    if (entry.installmentCount > 1)
-                                        " · ${entry.installmentCount} δόσεις" else "",
+                                entry.date + when {
+                                    entry.eventKind == "loan_payment" && entry.installmentCount == 0 -> " · Χωρίς ολοκλήρωση δόσης"
+                                    entry.installmentCount > 1 -> " · ${entry.installmentCount} δόσεις"
+                                    else -> ""
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             if (entry.note.isNotBlank()) {
@@ -1149,6 +1199,26 @@ private fun CanonicalLoanFinanceRow(
                                 ),
                                 FinanceTone.Expense,
                             )
+                            if (entry.eventKind == "loan_payment") {
+                                val allocation = entry.loanAllocation
+                                if (allocation == null) {
+                                    Text("Κατανομή πληρωμής: άγνωστη", style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    listOf("Κεφάλαιο" to allocation.principal, "Τόκοι" to allocation.interest,
+                                        "Προμήθειες" to allocation.fee).forEach { (label, amount) ->
+                                        Text("$label: ${amountVisibilityText(formatCanonicalEuro(amount), amountsVisible)}",
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (allocation != null && onExplicitCorrection != null &&
+                                        entry.eventId.isNotBlank() && history.count { it.eventId == entry.eventId } == 1) {
+                                        TextButton(
+                                            enabled = !explicitMutationBlocked,
+                                            onClick = { onExplicitCorrection(entry.eventId) },
+                                            modifier = Modifier.fillMaxWidth().testTag("loan_explicit_edit_" + entry.eventId),
+                                        ) { Text("Διόρθωση / διαγραφή πληρωμής") }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (history.size > historyLimit) {
@@ -1168,15 +1238,51 @@ private fun CanonicalLoanFinanceRow(
 
 /** Mirrors Web LoansPage active/completed groups and client-only sorting. */
 @Composable
-fun CanonicalLoansScreen(
+internal fun CanonicalLoansScreen(
     state: MoneyUiState,
     onBack: () -> Unit,
     onRecordPayment: (String, String, String, Int, Double?, String?) -> Unit = { _, _, _, _, _, _ -> },
     onSaveLoanMetadata: ((LoanMetadataEditRequest) -> Unit)? = null,
     expenseCategories: List<String> = emptyList(),
     mutationBlocked: Boolean = false,
+    liabilityDocument: CanonicalFinanceDocument? = null,
+    liabilityCategories: List<QuickEntryCategoryOption> = emptyList(),
+    onManageLiability: ((LoanLiabilityEditorReview, LoanLiabilityEditorAction) -> Unit)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
+    // Opening captures the exact loan and all linked rows, not just their IDs.
+    var liabilityReview by remember { mutableStateOf<LoanLiabilityEditorReview?>(null) }
+    var liabilityUnavailable by remember { mutableStateOf(false) }
+    fun explicitEligible(loan: LoanItem): Boolean = liabilityDocument != null && onManageLiability != null &&
+        loan.liabilityRepayment && !loan.isSelfLoan && loan.id.isNotBlank() && loan.remaining.isFinite() &&
+        state.loans.count { it.id == loan.id } == 1
+    fun openExplicit(loan: LoanItem, eventId: String? = null) {
+        if (mutationBlocked || !explicitEligible(loan)) return
+        val opened = runCatching {
+            captureLoanLiabilityEditorReview(requireNotNull(liabilityDocument), loan.id,
+                eventId ?: "evt-android-${UUID.randomUUID()}").also {
+                require(if (eventId == null) it.previous == null else it.previous?.string("kind") == "loan_payment")
+            }
+        }.getOrNull()
+        if (opened == null) liabilityUnavailable = true else liabilityReview = opened
+    }
+    val opened = liabilityReview
+    if (opened != null) {
+        val loan = state.loans.singleOrNull { it.id == opened.loanId && explicitEligible(it) }
+        if (loan == null || liabilityDocument == null || onManageLiability == null) {
+            UnavailableEditorTargetDialog { liabilityReview = null }
+        } else {
+            ExplicitLoanLiabilityDialog(liabilityDocument, loan, opened, state.accounts, liabilityCategories,
+                amountsVisible, mutationBlocked, onDismiss = { liabilityReview = null },
+                onAction = { action ->
+                    if (!mutationBlocked) {
+                        onManageLiability(opened, action)
+                        liabilityReview = null
+                    }
+                })
+        }
+    }
+    if (liabilityUnavailable) UnavailableEditorTargetDialog { liabilityUnavailable = false }
     var selectedLoanId by rememberSaveable { mutableStateOf<String?>(null) }
     var creatingLoan by rememberSaveable { mutableStateOf(false) }
     var editingLoanId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1201,9 +1307,13 @@ fun CanonicalLoansScreen(
         } else a.index.compareTo(b.index)
     }
     val invalid = sorted.filter { !it.value.remaining.isFinite() }
-    val active = sorted.filter {
-        it.value.remaining.isFinite() && it.value.remaining > 0.005 &&
-            (it.value.isSelfLoan || it.value.remainingInstallments > 0)
+    val active = sorted.filter { indexed ->
+        val loan = indexed.value
+        val principal = loan.principal as? CanonicalLoanPrincipalProjection.Known
+        val evidencedOutstanding = loan.liabilityRepayment && !loan.isSelfLoan &&
+            principal != null && principal.principal.isFinite() && principal.principal > 0.005
+        loan.remaining.isFinite() && (evidencedOutstanding ||
+            (loan.remaining > 0.005 && (loan.isSelfLoan || loan.remainingInstallments > 0)))
     }
     val completed = sorted.filterNot { it in active || it in invalid }
     val editorLoan = editingLoanId?.let { targetId ->
@@ -1366,6 +1476,10 @@ fun CanonicalLoansScreen(
                             indexed.value.kind in setOf("loan", "installment") &&
                             state.loans.count { it.id == indexed.value.id } == 1
                         ) ({ editingLoanId = indexed.value.id }) else null,
+                        onExplicitPayment = if (explicitEligible(indexed.value))
+                            ({ openExplicit(indexed.value) }) else null,
+                        onExplicitCorrection = if (explicitEligible(indexed.value))
+                            ({ id -> openExplicit(indexed.value, id) }) else null,
                     )
                 }
                 if (active.size > activeLimit) item {
@@ -1397,9 +1511,11 @@ fun CanonicalLoansScreen(
                 }
                 if (completed.isNotEmpty()) {
                     item {
+                        val hasLiability = completed.any { it.value.liabilityRepayment && !it.value.isSelfLoan }
                         MyFinHubSectionHeading(
-                            title = "Ολοκληρωμένα δάνεια",
-                            subtitle = "Ιστορικά στοιχεία χωρίς ενεργή πληρωμή",
+                            title = if (hasLiability) "Ολοκληρωμένα προγράμματα δόσεων" else "Ολοκληρωμένα δάνεια",
+                            subtitle = if (hasLiability) "Η ολοκλήρωση δόσεων δεν επιβεβαιώνει την εξόφληση κεφαλαίου."
+                                else "Ιστορικά στοιχεία χωρίς ενεργή πληρωμή",
                             icon = MyFinHubIcons.Plan,
                             tone = FinanceTone.Neutral,
                         )
@@ -1413,6 +1529,7 @@ fun CanonicalLoansScreen(
                             loan = indexed.value,
                             amountsVisible = amountsVisible,
                             mutationBlocked = true,
+                            explicitMutationBlocked = mutationBlocked,
                             eligible = false,
                             duplicateIdentity = state.loans.count { it.id == indexed.value.id } > 1,
                             history = state.loanPaymentsById[indexed.value.id].orEmpty(),
@@ -1423,6 +1540,10 @@ fun CanonicalLoansScreen(
                                 indexed.value.kind in setOf("loan", "installment") &&
                                 state.loans.count { it.id == indexed.value.id } == 1
                             ) ({ editingLoanId = indexed.value.id }) else null,
+                            onExplicitPayment = if (explicitEligible(indexed.value))
+                                ({ openExplicit(indexed.value) }) else null,
+                            onExplicitCorrection = if (explicitEligible(indexed.value))
+                                ({ id -> openExplicit(indexed.value, id) }) else null,
                         )
                     }
                     if (completed.size > completedLimit) item {

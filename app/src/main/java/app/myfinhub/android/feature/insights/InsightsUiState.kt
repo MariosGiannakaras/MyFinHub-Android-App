@@ -1,6 +1,8 @@
 package app.myfinhub.android.feature.insights
 
 import androidx.lifecycle.ViewModel
+import app.myfinhub.android.core.data.CanonicalFinancialPosition
+import app.myfinhub.android.core.data.CanonicalExpenseAnalysis
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +58,7 @@ data class InsightMonthlyReportSignals(
     val topCategoryShare: Double?,
     val topCategoryChange: Double?,
     val sufficientExpenseHistory: Boolean,
+    val recurringUnknownDatedCount: Int = 0,
 )
 
 /** Web reports.ts operationalReportSnapshot: month-only read-only aggregates. */
@@ -71,6 +74,7 @@ data class InsightsOperationalReport(
     val savingsTotal: Double, val savingsBySource: Map<String, Double>,
     val budget: Double, val budgetRemaining: Double,
     val accountBalances: List<InsightsOperationalAccountBalance>,
+    val recurringUnknownDatedCount: Int = 0,
 )
 
 data class InsightCounterparty(
@@ -170,6 +174,8 @@ data class InsightPeriodScope(
     val operationalReport: InsightsOperationalReport? = null,
     /** Month-anchored Web reportFlowSeries, separate from current-month homepage trend. */
     val historicTrend: List<TrendPoint> = emptyList(),
+    val financialPosition: CanonicalFinancialPosition? = null,
+    val expenseAnalysis: CanonicalExpenseAnalysis? = null,
 )
 
 data class InsightsUiState(

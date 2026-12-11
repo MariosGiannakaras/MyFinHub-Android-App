@@ -7,6 +7,8 @@ import app.myfinhub.android.core.data.CanonicalLinkedFeeGroup
 import app.myfinhub.android.core.data.CanonicalLinkedFeeCorrection
 import app.myfinhub.android.core.data.CanonicalPurchaseFundingDraft
 import app.myfinhub.android.core.data.MAX_SAFE_CANONICAL_CENTS
+import app.myfinhub.android.core.data.webBudgetCategoryKey
+import app.myfinhub.android.core.data.isUnsupportedCanonicalEventKind
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
 import kotlinx.serialization.json.JsonObject
 import java.time.YearMonth
@@ -24,7 +26,12 @@ data class ActivitySplitPart(
     val category: String,
     val subcategory: String?,
     val amount: Double,
+    /** Explicit component classification of a reviewed import; null for modern expense splits. */
+    val reviewedKind: String? = null,
 ) {
+    val reviewedKindLabel: String? get() = reviewedKind?.let {
+        if (it == "saving") activityTypeLabel("saving_cash_offset") else activityTypeLabel(it)
+    }
     // Web categoryPath uses JS truthiness: an empty category is "Άλλο",
     // but whitespace-only imported categories remain exact historic keys.
     val categoryPath: String get() = when {
@@ -88,7 +95,73 @@ data class ActivityItem(
     val linkedLoanPayment: Boolean = false,
     val scheduledCorrectionSnapshot: JsonObject? = null,
     val linkedPlanPayment: Boolean = false,
-)
+    val sharedPurchaseReadOnly: Boolean = false,
+    val sharedPurchase: ActivitySharedPurchase? = null,
+    val sharedAdvanceRootId: String? = null,
+    val sharedPartyName: String? = null,
+    val sharedPurchaseReview: JsonObject? = null,
+    /** Explicit directory identity only; never inferred from note or amount. */
+    val counterpartyName: String? = null,
+    /** Read presentation only; raw legacy fields remain available to its editor. */
+    val legacyDescriptionKind: String? = null,
+    val legacyDescriptionCategory: String? = null,
+    val legacyDescriptionSubcategory: String? = null,
+    /** Only a uniquely verified active credit identity may open the card context. */
+    val creditContextCardId: String? = null,
+    val creditContextLabel: String? = null,
+    /** Exact canonical recurring owner for a unique physical expense. */
+    val recurringPaymentServiceId: String? = null,
+    val recurringCycleProtected: Boolean = false,
+    val recurringCycleReview: JsonObject? = null,
+    val recurringCycleDueDate: String? = null,
+    val recurringCycleSettled: Boolean? = null,
+    /** Includes the synthetic credit ledger only when an actual physical leg exists.
+     * Separate from legAccountIds, whose account-filter contract excludes it. */
+    val hasCreditLedgerLeg: Boolean = false,
+) {
+    val isCanonicalCreditHistory: Boolean get() = !isLegacyTransaction &&
+        canonicalSourceOrdinal >= 0 && canonicalKind in setOf("card_purchase", "card_payment")
+    val isUnsupportedCanonicalEvent: Boolean get() = !isLegacyTransaction &&
+        canonicalSourceOrdinal >= 0 && isUnsupportedCanonicalEventKind(canonicalKind)
+    /** Effective read classification does not alter the raw type/category/amount used by edits. */
+    val ledgerKind: String get() = legacyDescriptionKind ?: canonicalKind
+    val ledgerCategory: String? get() = if (legacyDescriptionKind != null) legacyDescriptionCategory else category
+    val ledgerSubcategory: String? get() = if (legacyDescriptionKind != null) legacyDescriptionSubcategory else subcategory
+    val ledgerTypeLabel: String get() = if (ledgerKind == canonicalKind) typeLabel else activityTypeLabel(ledgerKind)
+    val ledgerBroadKind: ActivityKind get() = if (legacyDescriptionKind == null || ledgerKind == canonicalKind) kind else when (ledgerKind) {
+        "income", "refund", "repayment" -> ActivityKind.INCOME
+        "transfer", "withdrawal", "saving_cash_offset", "reconciliation", "lending_writeoff" -> ActivityKind.TRANSFER
+        "card_payment" -> ActivityKind.CARD_PAYMENT
+        else -> ActivityKind.EXPENSE
+    }
+    val hasReviewedClassification: Boolean get() = isLegacyTransaction && legacyDescriptionKind != null &&
+        (ledgerKind != canonicalKind || ledgerCategory != (category?.takeIf(String::isNotEmpty) ?: "Άλλο") ||
+            ledgerSubcategory != subcategory)
+}
+
+/** Only physical posting identities; never infer a ledger account from a card label.
+ * For a multi-account row without a filter, the detail displays all legs rather
+ * than presenting an arbitrary surviving balance as the transaction's balance. */
+internal fun ActivityItem.runningBalanceAccountIds(): Set<String> = buildSet {
+    if (isLegacyTransaction) {
+        if (canonicalKind == "transfer") addAll(listOfNotNull(fromAccountId,toAccountId))
+        else addAll(listOfNotNull(accountId))
+    } else {
+        addAll(legAccountIds)
+        if (hasCreditLedgerLeg) add("credit-card")
+    }
+}.filter(String::isNotBlank).toSet()
+
+internal fun ActivityItem.ledgerRowRunningBalance(
+    balances: Map<String, Double>,
+    selectedAccountId: String?,
+): Pair<String, Double>? {
+    if (pendingSync) return null
+    val ids = runningBalanceAccountIds()
+    val account = selectedAccountId?.takeIf { it in ids }
+        ?: if (selectedAccountId == null) ids.singleOrNull() else null
+    return account?.let { id -> balances[id]?.takeIf(Double::isFinite)?.let { id to it } }
+}
 
 /** Web noteParts: first nonblank line is the description; following lines are comments. */
 data class ActivityNoteParts(val title: String, val comment: String)
@@ -113,13 +186,26 @@ internal fun ActivityItem.webLedgerDisplayTitle(): String {
         webNoteParts().comment.isNotEmpty()) noteTitle else title
 }
 
-/** Mobile-only title enhancement: never redefine Web's persisted-note contract. */
+/** Common transactionNoteParts: explicit first line wins, even if it equals a kind label.
+ * No generated fallback is ever written back into the raw note. */
 internal fun ActivityItem.nativeLedgerDisplayTitle(): String {
-    val originalTitle = webLedgerDisplayTitle()
-    if (!isLegacyTransaction && canonicalSourceOrdinal < 0) return originalTitle
-    return if ((originalTitle == "Χωρίς περιγραφή" || originalTitle == typeLabel) &&
-        !category.isNullOrBlank()
-    ) webLedgerCategoryLabel() else originalTitle
+    if (!isLegacyTransaction && canonicalSourceOrdinal < 0 && sharedPurchase == null) return webLedgerDisplayTitle()
+    if (note.isNotBlank()) return webNoteParts().title
+    sharedPurchase?.let { group ->
+        return group.counterpartyLabel?.trim()?.takeIf(String::isNotBlank)
+            ?: subcategory?.trim()?.takeIf(String::isNotBlank)
+            ?: category?.trim()?.takeIf { it.isNotBlank() && it != "Άλλο" }
+            ?: group.modeLabel
+    }
+    counterpartyName?.trim()?.takeIf(String::isNotBlank)?.let { return it }
+    val semantic = ledgerKind
+    val cat = ledgerCategory?.trim()
+    val sub = ledgerSubcategory?.trim()
+    if (semantic in setOf("expense", "income", "refund", "card_purchase")) {
+        sub?.takeIf(String::isNotBlank)?.let { return it }
+        cat?.takeIf { it.isNotBlank() && it != "Άλλο" && it != semantic }?.let { return it }
+    }
+    return activityTypeLabel(if (semantic == "adjustment") "reconciliation" else semantic)
 }
 
 /** Distinguish actual imported rows and their saved review overrides from events. */
@@ -210,17 +296,26 @@ internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
     // TransactionsPage searches a single space-separated string, allowing
     // phrases spanning fields. Locale case-folding must preserve accents.
     val webCategory = when {
-        !isLegacyTransaction && canonicalKind == "split" -> "Διαχωρισμός"
-        !category.isNullOrEmpty() -> category
+        !isLegacyTransaction && ledgerKind == "split" -> "Διαχωρισμός"
+        !ledgerCategory.isNullOrEmpty() -> ledgerCategory.orEmpty()
         isLegacyTransaction -> "Άλλο"
-        else -> canonicalKind
+        else -> ledgerKind
     }
     val parts = splitParts.joinToString(" ") { part ->
         part.label + " " + part.category + " " + part.subcategory.orEmpty()
     }
-    val webIndex = listOf(note, webCategory, subcategory.orEmpty(), canonicalKind, parts).joinToString(" ")
-    val sourceMatch = webIndex.lowercase(greekLedgerSearchLocale)
-        .contains(needle.lowercase(greekLedgerSearchLocale))
+    val webIndex = listOf(note, webCategory, ledgerSubcategory.orEmpty(), ledgerKind, parts).joinToString(" ")
+    val loweredQuery = needle.lowercase(greekLedgerSearchLocale)
+    // Keep the Web substring index byte-for-byte unchanged for ordinary rows.
+    // New provenance is an independent index, not empty suffix fields that
+    // manufacture whitespace matches or change existing query boundaries.
+    val groupIndex = listOfNotNull(sharedPurchase?.searchText(), sharedAdvanceRootId, sharedPartyName,
+        counterpartyId.takeIf { sharedPurchase != null }).filter(String::isNotBlank).joinToString(" ")
+    val identityMatch = listOfNotNull(counterpartyName, creditContextLabel, creditContextCardId,
+        ledgerTypeLabel.takeIf { hasReviewedClassification })
+        .filter(String::isNotBlank).any { it.lowercase(greekLedgerSearchLocale).contains(loweredQuery) }
+    val sourceMatch = identityMatch || webIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery) ||
+        (groupIndex.isNotEmpty() && groupIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery))
     // Synthetic screenshot fixtures intentionally retain their preview search.
     return sourceMatch || (canonicalSourceOrdinal < 0 && (
         title.contains(needle, ignoreCase = true) ||
@@ -232,6 +327,15 @@ internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
             rawDate.contains(needle, ignoreCase = true)
     ))
 }
+/** Analytics aliases use the same normalized keys as the shared expense totals.
+ * Historical ledger filters keep their existing exact display paths. */
+private fun Map<String, Double>.selectedExpenseContribution(categories: Set<String>): Double {
+    val keys = categories.map(::webBudgetCategoryKey).toSet()
+    return entries.sumOf { (category, amount) ->
+        if (webBudgetCategoryKey(category) in keys) amount else 0.0
+    }
+}
+
 enum class ActivityKind(val label: String) {
     EXPENSE("Έξοδα"),
     INCOME("Έσοδα"),
@@ -338,15 +442,21 @@ data class ActivityUiState(
     fun uniqueItem(id: String?): ActivityItem? = id?.takeIf(::isUniqueMutationTarget)
         ?.let { exact -> items.firstOrNull { it.id == exact } }
 
+    /** A pre-existing read route to a now-collapsed own member resolves to its
+     * verified root. Never use this alias resolution for any mutation. */
+    fun readItem(id: String?): ActivityItem? = id?.takeIf { it.isNotBlank() && it == it.trim() }?.let { selected ->
+        items.singleOrNull { it.id == selected || selected in it.sharedPurchase?.memberIds.orEmpty() }
+    }
+
     /** Every native edit/delete/counterparty callback must recheck the current source.
      * Compose buttons can outlive a changing pending-sync/duplicate/deleted row.
      */
     fun canMutateCurrentActivity(id: String, mutationBlocked: Boolean): Boolean =
-        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid } == true
+        !mutationBlocked && uniqueItem(id)?.let { !it.pendingSync && !it.linkedFeeInvalid && !it.sharedPurchaseReadOnly && !it.recurringCycleProtected && !it.isCanonicalCreditHistory && !it.isUnsupportedCanonicalEvent } == true
 
     /**
-     * Preserve the exact Web TransactionsPage source contract independently from
-     * the native all-activity companion. Web still excludes credit card events.
+     * Historical pre-#701 Web ledger comparator for existing regression vectors.
+     * The current all-source native ledger below, like accepted #701, includes credit events.
      */
     val webLedgerItems: List<ActivityItem> = items.filter { item ->
         item.isLegacyTransaction || item.canonicalSourceOrdinal < 0 ||
@@ -393,12 +503,13 @@ data class ActivityUiState(
                 add("${option.name} › $subcategory")
             }
         }
-        sourceRowsForFilterChoices.forEach { item -> add(item.webLedgerCategoryLabel()) }
+        sourceRowsForFilterChoices.forEach { item -> addAll(item.ledgerCategoryPaths()) }
     }.distinct().sortedWith(greekLabelOrder)
 
     val typeOptions: List<ActivityTypeOption> = buildList {
         sourceRowsForFilterChoices.forEach { item ->
-            add(ActivityTypeOption(item.canonicalKind, item.typeLabel))
+            add(ActivityTypeOption(item.ledgerKind, item.ledgerTypeLabel))
+            if ((item.sharedPurchase?.personalCents ?: 0L) > 0L) add(ActivityTypeOption("expense", activityTypeLabel("expense")))
         }
         typeFilterId?.takeIf(String::isNotBlank)?.let { selected ->
             if (selected !in setOf("card_purchase", "card_payment") &&
@@ -439,11 +550,12 @@ data class ActivityUiState(
         val effectiveDateFrom = if (isAnalyticsScope) dateFrom else ledgerDateFrom
         val effectiveDateTo = if (isAnalyticsScope) dateTo else ledgerDateTo
         val matching = scopeSourceItems.filter { item ->
-            val matchesFilter = typeFilterId?.let { item.canonicalKind == it } ?: when (filter) {
+            val personalExpense = (item.sharedPurchase?.personalCents ?: 0L) > 0L
+            val matchesFilter = typeFilterId?.let { item.ledgerKind == it || (it == "expense" && personalExpense) } ?: when (filter) {
                 ActivityFilter.ALL -> true
-                ActivityFilter.EXPENSE -> item.kind == ActivityKind.EXPENSE
-                ActivityFilter.INCOME -> item.kind == ActivityKind.INCOME
-                ActivityFilter.TRANSFER -> item.kind == ActivityKind.TRANSFER
+                ActivityFilter.EXPENSE -> if (item.sharedPurchase != null) personalExpense else item.ledgerBroadKind == ActivityKind.EXPENSE
+                ActivityFilter.INCOME -> item.ledgerBroadKind == ActivityKind.INCOME
+                ActivityFilter.TRANSFER -> item.ledgerBroadKind == ActivityKind.TRANSFER
             }
             // Web TransactionsPage: an imported row filters on its persisted
             // account endpoints; a canonical event filters EXCLUSIVELY on
@@ -470,14 +582,12 @@ data class ActivityUiState(
             val matchesQuery = item.matchesWebLedgerSearch(needle)
             val matchesCategory = when {
                 !isAnalyticsScope -> ledgerCategoryFilter == null ||
-                    item.webLedgerCategoryLabel() == ledgerCategoryFilter
-                // Exact analytics category IDs always use *signed* financial
+                    ledgerCategoryFilter in item.ledgerCategoryPaths()
+                // Normalized analytics category IDs always use *signed* financial
                 // contributions, never the presentation path from the ledger.
                 selectedAnalyticsCategories.isEmpty() -> false
                 item.categoryContributions != null ->
-                    kotlin.math.abs(selectedAnalyticsCategories.sumOf { category ->
-                        item.categoryContributions[category] ?: 0.0
-                    }) > 0.005
+                    kotlin.math.abs(item.categoryContributions.selectedExpenseContribution(selectedAnalyticsCategories)) > 0.005
                 // Only legacy synthetic preview rows without canonical contribution
                 // metadata may use their original category for this read-only view.
                 else -> (item.category?.takeIf(String::isNotBlank) ?: "Άλλο") in
@@ -576,9 +686,8 @@ data class ActivityUiState(
         forCategories(listOf(category), category, start, end)
 
     fun forCategories(categories: List<String>, label: String, start: String, end: String): ActivityUiState {
-        // A nonempty whitespace-only historical category is a real Web
-        // analytics identity. Reject only the genuinely empty key, otherwise
-        // its Insights row cannot drill into the contributing transactions.
+        // Reject empty selections. The shared allocation key normalizes aliases
+        // while the requested display labels remain available for the filter.
         val exact = categories.filter(String::isNotEmpty).toSet()
         return copy(
             query = "",
@@ -600,9 +709,9 @@ data class ActivityUiState(
                 if (contributions.isNullOrEmpty()) {
                     item
                 } else {
-                    val contribution = exact.sumOf { category -> contributions[category] ?: 0.0 }
+                    val contribution = contributions.selectedExpenseContribution(exact)
                     if (kotlin.math.abs(contribution) <= 0.005) item else item.copy(
-                        amount = -contribution,
+                        amount = if (item.sharedPurchase != null) item.amount else -contribution,
                         financeIncomeContribution = 0.0,
                         financeExpenseContribution = contribution,
                     )
@@ -692,6 +801,10 @@ sealed interface ActivityAction {
         val linkedFeeCorrection: CanonicalLinkedFeeCorrection? = null,
     ) : ActivityAction
     data class Delete(val id: String, val expectedLinkedFee: CanonicalLinkedFeeGroup? = null) : ActivityAction
+    data class ManageSharedPurchase(val targetId: String, val expectedReview: JsonObject,
+        val operation: SharedPurchaseActivityOperation) : ActivityAction
+    data class ManageRecurringCycle(val targetId: String, val expectedReview: JsonObject,
+        val correction: RecurringCycleActivityFields?) : ActivityAction
 }
 
 fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiState = when (action) {
@@ -773,7 +886,9 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
     is ActivityAction.Select -> state.copy(
         selectedId = action.id?.takeIf(state::isUniqueMutationTarget),
     )
-    is ActivityAction.SaveEdit -> if (!state.isUniqueMutationTarget(action.id)) state else state.copy(
+    is ActivityAction.ManageSharedPurchase, is ActivityAction.ManageRecurringCycle -> state // durable ViewModel only
+    is ActivityAction.SaveEdit -> if (!state.isUniqueMutationTarget(action.id) ||
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.recurringCycleProtected || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
         items = state.items.map { item ->
             if (item.id == action.id) {
                 item.copy(
@@ -793,7 +908,8 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
             }
         },
     )
-    is ActivityAction.Delete -> if (!state.isUniqueMutationTarget(action.id)) state else state.copy(
+    is ActivityAction.Delete -> if (!state.isUniqueMutationTarget(action.id) ||
+        state.uniqueItem(action.id)?.let { it.sharedPurchaseReadOnly || it.recurringCycleProtected || it.isCanonicalCreditHistory || it.isUnsupportedCanonicalEvent } == true) state else state.copy(
         selectedId = state.selectedId.takeUnless { it == action.id },
         items = state.items.filterNot { it.id == action.id },
     )
@@ -812,12 +928,24 @@ fun ActivityItem.supportsCategoryEdit(): Boolean = canonicalKind in setOf(
 /** A transfer route exists only for actual transfers, not withdrawals or corrections. */
 internal fun ActivityItem.isInternalTransfer(): Boolean = canonicalKind == "transfer"
 
+internal fun ActivityItem.ledgerCategoryPaths(): Set<String> = buildSet {
+    add(webLedgerCategoryLabel())
+    if (sharedPurchase != null && splitParts.isNotEmpty()) add("Επιμέρους κατηγορίες")
+    if (ledgerKind == "split" || sharedPurchase != null) splitParts.forEach { part ->
+        if (part.category.isNotBlank()) {
+            add(part.category)
+            part.subcategory?.takeIf(String::isNotBlank)?.let { add("${part.category} › $it") }
+        }
+    }
+    if (sharedPurchase != null) category?.takeIf(String::isNotBlank)?.let(::add)
+}
+
 internal fun ActivityItem.webLedgerCategoryLabel(): String {
-    if (canonicalKind == "split") return "Επιμέρους κατηγορίες"
+    if (ledgerKind == "split") return "Επιμέρους κατηγορίες"
     // Web row.category || fallback considers whitespace-only strings present.
-    val selectedCategory = category?.takeIf(String::isNotEmpty)
-        ?: if (isLegacyTransaction) "Άλλο" else canonicalKind
-    if (selectedCategory == canonicalKind) return when (canonicalKind) {
+    val selectedCategory = ledgerCategory?.takeIf(String::isNotEmpty)
+        ?: if (isLegacyTransaction) "Άλλο" else ledgerKind
+    if (selectedCategory == ledgerKind) return when (ledgerKind) {
         "refund" -> "Επιστροφή χρημάτων"
         "lending" -> "Δανεικά προς άλλον"
         "repayment" -> "Επιστροφή δανεικών"
@@ -826,10 +954,10 @@ internal fun ActivityItem.webLedgerCategoryLabel(): String {
         "card_payment" -> "Εξόφληση πιστωτικής"
         "reconciliation" -> "Διόρθωση υπολοίπου"
         "split" -> "Σύνθετη κίνηση"
-        else -> activityTypeLabel(canonicalKind)
+        else -> activityTypeLabel(ledgerKind)
     }
-    return if (subcategory.isNullOrEmpty()) selectedCategory
-    else "$selectedCategory › $subcategory"
+    return if (ledgerSubcategory.isNullOrEmpty()) selectedCategory
+    else "$selectedCategory › $ledgerSubcategory"
 }
 
 /** Web ui.ts eventKindLabel including its raw-kind fallback. */
@@ -845,6 +973,7 @@ internal fun activityTypeLabel(canonicalKind: String): String = when (canonicalK
     "lending_writeoff" -> "Διαγραφή απαίτησης"
     "card_purchase" -> "Αγορά με πιστωτική"
     "card_payment" -> "Εξόφληση πιστωτικής"
+    "loan_payment" -> "Πληρωμή δανείου"
     "reconciliation" -> "Διόρθωση υπολοίπου"
     "split" -> "Σύνθετη κίνηση"
     else -> canonicalKind

@@ -49,6 +49,7 @@ import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.designsystem.financeToneColors
 import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.feature.utilities.amountVisibilityText
+import app.myfinhub.android.feature.money.FinancialPositionCard
 import app.myfinhub.android.feature.insights.INSIGHTS_PERIOD_MONTH
 import app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference
 import kotlin.math.abs
@@ -64,6 +65,8 @@ fun InsightsScreen(
     initialDetailsExpanded: Boolean = false,
     categoryGlyphOverrides: Map<String, String> = emptyMap(),
     onOpenNetPosition: (() -> Unit)? = null,
+    onEditExpenseAnalysis: ((app.myfinhub.android.core.data.ExpenseAnalysisEditRequest) -> Unit)? = null,
+    expenseAnalysisMutationBlocked: Boolean = false,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     val largeFont = LocalDensity.current.fontScale >= 1.3f
@@ -162,7 +165,16 @@ fun InsightsScreen(
                     TextButton(
                         onClick = open,
                         modifier = Modifier.fillMaxWidth().testTag("insights_net_position"),
-                    ) { Text("Καθαρή οικονομική θέση") }
+                    ) { Text(if (scope.financialPosition == null) "Καθαρή οικονομική θέση" else "Τρέχουσα καθαρή οικονομική θέση") }
+                }
+            }
+            scope.financialPosition?.let { position ->
+                item("financial-position") { FinancialPositionCard(position, amountsVisible) }
+            }
+            if (scope.financialPosition != null) {
+                item("expense-analysis-${scope.id}") {
+                    ExpenseAnalysisCard(scope.expenseAnalysis, amountsVisible,
+                        onEditExpenseAnalysis, expenseAnalysisMutationBlocked)
                 }
             }
             if (scope.operationalReport != null) {
@@ -449,7 +461,14 @@ private fun OperationalReportCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OperationalReportAmountLine("Απαιτήσεις από τρίτους", report.receivables, amountsVisible)
-            OperationalReportAmountLine("Μηνιαία πάγια", report.recurring, amountsVisible)
+            OperationalReportAmountLine(
+                if (report.recurringUnknownDatedCount > 0) "Γνωστό μηνιαίο ισοδύναμο παγίων" else "Μηνιαία πάγια",
+                report.recurring, amountsVisible,
+            )
+            if (report.recurringUnknownDatedCount > 0) Text(
+                "Άγνωστη τιμή στην περίοδο για ${report.recurringUnknownDatedCount} ενεργά πάγια. Δεν έγινε ιστορική αναπλήρωση.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OperationalReportAmountLine("Αποταμίευση περιόδου", report.savingsTotal, amountsVisible)
             OperationalReportAmountLine("Μηνιαίος προϋπολογισμός", report.budget, amountsVisible)
             OperationalReportAmountLine("Υπόλοιπο προϋπολογισμού", report.budgetRemaining, amountsVisible)
@@ -662,10 +681,15 @@ private fun MonthlyReportSignalsCard(
                 Modifier.testTag("insights_report_trailing_expense"),
             )
             ComparisonFact(
-                "Μηνιαία ισοδύναμα πάγια · επιβάρυνση εσόδων",
+                if (signals.recurringUnknownDatedCount > 0) "Γνωστά μηνιαία ισοδύναμα παγίων · μερική εκτίμηση"
+                else "Μηνιαία ισοδύναμα πάγια · επιβάρυνση εσόδων",
                 amountVisibilityText(formatEuro(signals.recurringMonthlyTotal), amountsVisible) +
                     " · " + percentage(signals.recurringBurden),
                 Modifier.testTag("insights_report_recurring_burden"),
+            )
+            if (signals.recurringUnknownDatedCount > 0) Text(
+                "Δεν υπάρχει γνωστή τιμή για ${signals.recurringUnknownDatedCount} ενεργά πάγια στην περίοδο.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (signals.topCategoryName != null && signals.topCategoryAmount != null) {
                 ComparisonFact(

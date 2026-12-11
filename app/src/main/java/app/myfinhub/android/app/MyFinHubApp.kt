@@ -150,6 +150,7 @@ internal fun MyFinHubAppContent(
     accountMetadataSaving: Boolean = false,
     activityState: ActivityUiState = ActivityUiState(),
     activityHistoricalBalance: ((app.myfinhub.android.feature.activity.ActivityItem) -> Double?)? = null,
+    activityRunningBalances: ((app.myfinhub.android.feature.activity.ActivityItem) -> Map<String, Double>)? = null,
     onActivityAction: (ActivityAction) -> Unit = {},
     activityMutationInFlight: Boolean = false,
     activityMutationBlocked: Boolean = false,
@@ -224,10 +225,13 @@ internal fun MyFinHubAppContent(
     onSetRecurringStatus: (String, String) -> Unit = { _, _ -> },
     onCreateRecurring: (app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit = {},
     onEditRecurring: (String, app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit = { _, _ -> },
+    onEditRecurringPrice: ((app.myfinhub.android.feature.plan.RecurringPriceEditRequest) -> Unit)? = null,
+    onEditRecurringDefinition: ((app.myfinhub.android.feature.plan.RecurringDefinitionEditRequest) -> Unit)? = null,
     onCreateScheduled: (ScheduledCreateRequest) -> Unit = {},
     onCompleteScheduled: (app.myfinhub.android.feature.plan.ScheduledCompletionRequest) -> Unit = {},
     onCloseScheduled: (String, String) -> Unit = { _, _ -> },
     onRecordLoanPayment: (String, String, String, Int, Double?, String?) -> Unit = { _, _, _, _, _, _ -> },
+    onManageLoanLiability: ((LoanLiabilityEditorReview, LoanLiabilityEditorAction) -> Unit)? = null,
     onSaveLoanMetadata: ((app.myfinhub.android.feature.money.LoanMetadataEditRequest) -> Unit)? = null,
     onConfirmLendingPlan: ((app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit)? = null,
     onWriteOffLending: ((app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit)? = null,
@@ -236,6 +240,7 @@ internal fun MyFinHubAppContent(
     planMutationInFlight: Boolean = false,
     planMutationBlocked: Boolean = false,
     insightsState: InsightsUiState = InsightsUiState(),
+    onEditExpenseAnalysis: ((app.myfinhub.android.core.data.ExpenseAnalysisEditRequest) -> Unit)? = null,
     diagnostics: AppDiagnosticsSnapshot? = null,
     noticeHistory: List<PrivacySafeNoticeRecord> = emptyList(),
     onLogout: (() -> Unit)? = null,
@@ -540,6 +545,7 @@ internal fun MyFinHubAppContent(
                     ActivityLedgerScreen(
                             state = activityState,
                             listState = activityLedgerViewportState,
+                            runningBalances = activityRunningBalances,
                             financeCacheMode = backupOffline,
                             pendingFinanceChanges = backupPendingChangeCount,
                             categoryIconColors = planState.categoryIconColors,
@@ -557,13 +563,14 @@ internal fun MyFinHubAppContent(
                         )
                 }
                 entry<AppRoute.ActivityDetail> { route ->
-                    val item = activityState.uniqueItem(route.eventId)
+                    val item = activityState.readItem(route.eventId)
                     ActivityReadDetailScreen(
                         item = item,
                         accountOptions = activityState.accountOptions,
-                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.recurringCycleProtected == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         historicalBalance = item?.let { activityHistoricalBalance?.invoke(it) },
+                        runningBalances = item?.let { activityRunningBalances?.invoke(it) },
                         counterpartyRows = planState.counterpartyDirectory,
                         onChooseCounterparty = onLinkActivityCounterparty?.let { callback ->
                             { selectedId ->
@@ -584,6 +591,30 @@ internal fun MyFinHubAppContent(
                             }
                         },
                         onDeleted = { activeBackStack.removeLastOrNull() },
+                        onManageSharedPurchase = if (app.myfinhub.android.core.data.SHARED_PURCHASE_WRITES_ENABLED &&
+                            item?.sharedPurchaseReview != null && item.id == route.eventId &&
+                            activityState.isUniqueMutationTarget(route.eventId)) {
+                            { action -> onActivityAction(action) }
+                        } else null,
+                        onOpenCreditContext = item?.creditContextCardId?.takeIf { cardId ->
+                            moneyState.uniqueActiveCardForRoute(cardId)?.canonicalKind == "credit"
+                        }?.let { cardId ->
+                            {
+                                if (activityState.uniqueItem(route.eventId)?.creditContextCardId == cardId &&
+                                    moneyState.uniqueActiveCardForRoute(cardId)?.canonicalKind == "credit") {
+                                    currentDestination = TopLevelDestination.MONEY
+                                    moneyBackStack.pushIfNew(AppRoute.CardDetail(cardId))
+                                }
+                            }
+                        },
+                        sharedPurchaseActionsBlocked = activityMutationBlocked || item?.pendingSync != false,
+                        sharedPurchaseCategories = activityState.expenseCategories,
+                        onManageRecurringCycle = if (app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED &&
+                            item?.recurringCycleReview != null && item.id == route.eventId &&
+                            activityState.isUniqueMutationTarget(route.eventId)) {
+                            { action -> onActivityAction(action) }
+                        } else null,
+                        recurringCycleActionsBlocked = activityMutationBlocked || item?.pendingSync != false,
                         onDeleteLinkedFee = { group ->
                             if (activityState.canMutateCurrentActivity(route.eventId, activityMutationBlocked))
                                 onActivityAction(ActivityAction.Delete(route.eventId, group))
@@ -600,7 +631,7 @@ internal fun MyFinHubAppContent(
                         expenseCategoryOptions = activityState.expenseCategories,
                         categoryGlyphOverrides = planState.categoryGlyphOverrides,
                         mutationInFlight = activityMutationInFlight,
-                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true ||
+                        mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.recurringCycleProtected == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
                         onBack = { activeBackStack.removeLastOrNull() },
                         onSave = { date, note, category, subcategory, legacy ->
@@ -669,6 +700,7 @@ internal fun MyFinHubAppContent(
                 }
                 entry<AppRoute.CategoryActivity> { route ->
                     ActivityLedgerScreen(
+                        runningBalances = activityRunningBalances,
                         financeCacheMode = backupOffline,
                         pendingFinanceChanges = backupPendingChangeCount,
                         categoryIconColors = planState.categoryIconColors,
@@ -963,6 +995,15 @@ internal fun MyFinHubAppContent(
                         onBack = { activeBackStack.removeLastOrNull() },
                         onRecordPayment = onRecordLoanPayment,
                         onSaveLoanMetadata = onSaveLoanMetadata,
+                        liabilityDocument = if (app.myfinhub.android.core.data.LOAN_LIABILITY_WRITES_ENABLED) {
+                            remember(backupFinanceDocument) {
+                                backupFinanceDocument?.let { app.myfinhub.android.core.data.CanonicalFinanceDocument(it) }
+                            }
+                        } else null,
+                        liabilityCategories = quickEntryState.expenseCategories,
+                        onManageLiability = onManageLoanLiability.takeIf {
+                            app.myfinhub.android.core.data.LOAN_LIABILITY_WRITES_ENABLED
+                        },
                         expenseCategories = planState.budgetCategories,
                         mutationBlocked = planMutationInFlight || planMutationBlocked,
                     )
@@ -1024,6 +1065,14 @@ internal fun MyFinHubAppContent(
                         items = planState.recurringManageItems,
                         onBack = { planBackStack.removeLastOrNull() },
                         onOpenManagement = { planBackStack.pushIfNew(AppRoute.PlanRecurringManage) },
+                        canOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment) != null
+                        },
+                        onOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment)?.let {
+                                activeBackStack.pushIfNew(AppRoute.ActivityDetail(it))
+                            }
+                        },
                     )
                 }
                 entry<AppRoute.PlanRecurringManage> {
@@ -1039,6 +1088,8 @@ internal fun MyFinHubAppContent(
                         onStatusChanged = onSetRecurringStatus,
                         onCreate = onCreateRecurring,
                         onEdit = onEditRecurring,
+                        onEditPrice = onEditRecurringPrice,
+                        onEditDefinition = onEditRecurringDefinition,
                         onRecordPayment = { recurring ->
                             val current = planState.recurringManageItems
                                 .singleOrNull { it.id == recurring.id }
@@ -1057,6 +1108,14 @@ internal fun MyFinHubAppContent(
                         mutationBlocked = planMutationInFlight || planMutationBlocked,
                         paymentAccountAvailable = eligiblePayers.isNotEmpty(),
                         paymentAccountIds = eligiblePayers,
+                        canOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment) != null
+                        },
+                        onOpenPayment = { service, payment ->
+                            recurringPaymentActivityTarget(planState, activityState, service, payment)?.let {
+                                activeBackStack.pushIfNew(AppRoute.ActivityDetail(it))
+                            }
+                        },
                     )
                 }
                 entry<AppRoute.PlanScheduled> {
@@ -1133,6 +1192,8 @@ internal fun MyFinHubAppContent(
                             activityBackStack.popToRoot()
                         },
                         onOpenNetPosition = { insightsBackStack.pushIfNew(AppRoute.NetPosition) },
+                        onEditExpenseAnalysis = onEditExpenseAnalysis,
+                        expenseAnalysisMutationBlocked = planMutationInFlight || planMutationBlocked,
                         onOpenCategoryActivity = { category, start, end ->
                             insightsBackStack.pushIfNew(
                                 AppRoute.CategoryActivity(
@@ -1227,7 +1288,13 @@ internal fun recurringPaymentQuickEntryPrefillActions(
         add(QuickEntryAction.RecurringChanged(recurring.id, recurring.category))
         add(QuickEntryAction.AccountChanged(recurring.accountId))
         add(QuickEntryAction.NoteChanged(recurring.title.trim().ifEmpty { "Πάγια πληρωμή" }))
-        if (recurring.amountMode == "fixed" && recurring.amountValidationError == null &&
+        // A late legacy payment must never silently settle the posting month's
+        // cycle. Route the selected arrear through the explicit reviewed recipe,
+        // even before the definition itself has dated/cycle metadata.
+        val overdue = recurring.overdueDueDateIso
+        if (recurring.explicitCyclePayment || overdue != null) {
+            add(QuickEntryAction.StartRecurringCycle(overdue ?: recurring.nextDueDateIso))
+        } else if (recurring.amountMode == "fixed" && recurring.amountValidationError == null &&
             recurring.amount.isFinite() && recurring.amount > 0.0 &&
             recurring.amount.toString().toCurrencyCentsOrNull() != null
         ) {
@@ -1248,12 +1315,19 @@ internal fun forecastRecurringPaymentQuickEntryActions(
     quickEntryState: QuickEntryUiState,
 ): List<QuickEntryAction> {
     if (item.kind != PlannedKind.RECURRING || item.flow != PlannedFlow.OBLIGATION ||
-        item.id.isBlank() || state.items.count {
-            it.kind == PlannedKind.RECURRING && it.id == item.id
-        } != 1
+        item.id.isBlank()
     ) return emptyList()
+    val current = state.items.singleOrNull {
+        it.kind == PlannedKind.RECURRING && it.id == item.id
+    } ?: return emptyList()
+    // A changed due date is not the selected obligation. Do not silently
+    // retarget a stale forecast tap, even if the service ID still exists.
+    if (current.flow != PlannedFlow.OBLIGATION || current.dueDateIso != item.dueDateIso)
+        return emptyList()
     val owner = state.recurringManageItems.singleOrNull { it.id == item.id }
         ?: return emptyList()
+    val due = owner.overdueDueDateIso ?: owner.nextDueDateIso
+    if (due.isNotBlank() && due != item.dueDateIso) return emptyList()
     return recurringPaymentQuickEntryPrefillActions(owner, quickEntryState)
 }
 

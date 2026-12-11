@@ -163,6 +163,31 @@ class QuickEntryCanonicalProjectionTest {
     }
 
     @Test
+    fun incomingTransferRequiresExplicitIncomeCategoryAndPiraeusDestinationAcrossRefresh() {
+        val document = projectionFixture()
+        val date = LocalDate.parse("2026-09-02")
+        val initial = projectQuickEntryState(document, date, QuickEntryUiState())
+        val draft = reduceQuickEntry(initial, QuickEntryAction.ReceiptPrefilled(ReceiptPrefill(
+            "18.73", date.toString(), BankAlertParser.INCOMING_TRANSFER_DESCRIPTION,
+            bankAlertKind = BankAlertParser.Kind.INCOMING_TRANSFER,
+            bankSmsInboxId = "synthetic-credit-inbox",
+        )))
+        val refreshed = projectQuickEntryState(document, date, draft)
+        assertEquals(QuickEntryKind.INCOME, refreshed.kind)
+        assertEquals("", refreshed.accountId)
+        assertEquals("", refreshed.category)
+        assertEquals("synthetic-credit-inbox", refreshed.activeBankSmsDraftId)
+        assertFalse(refreshed.canSubmitDraft())
+        val bank = reduceQuickEntry(refreshed, QuickEntryAction.AccountChanged("bank-main"))
+        assertFalse(bank.canSubmitDraft())
+        val categorized = reduceQuickEntry(bank, QuickEntryAction.CategoryChanged("Μισθός"))
+        assertTrue(projectQuickEntryState(document, date, categorized).canSubmitDraft())
+        assertFalse(categorized.persisted)
+        val wrong = reduceQuickEntry(categorized, QuickEntryAction.AccountChanged("cash-main"))
+        assertFalse(projectQuickEntryState(document, date, wrong).canSubmitDraft())
+    }
+
+    @Test
     fun observedCreditAlertRequiresExplicitMatchingPiraeusCardAcrossRefresh() {
         val document = projectionFixture()
         val date = LocalDate.parse("2026-09-02")

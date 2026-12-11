@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
  */
 internal fun CanonicalFinanceDocument.canonicalAppendSatisfied(event: JsonObject): Boolean {
     val id = event.string("id").orEmpty()
+    if (event.hasSharedPurchaseMarker() || id in sharedPurchaseProtectedEventIds()) return false
     if (id.isBlank() || id != id.trim() || effectiveLegacyTransactions().any { it.id == id }) return false
     val current = state.array("events").filterIsInstance<JsonObject>()
         .singleOrNull { it.string("id") == id } ?: return false

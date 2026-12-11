@@ -4,9 +4,9 @@ import java.text.Collator
 import java.util.Locale
 import java.time.LocalDate
 import java.time.YearMonth
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
 
 /** Web recurring.ts/recurringCadence.ts identity and cadence, without a second finance store. */
 data class CanonicalRecurringItem(
@@ -33,6 +33,7 @@ data class CanonicalRecurringItem(
     /** Append-only projection metadata so existing positional constructors remain compatible. */
     val estimateMinPresent: Boolean = false,
     val estimateMaxPresent: Boolean = false,
+    val priceHistory: JsonElement? = null,
 ) {
     /** Web estimate is not an actual paid amount. Never treat it as a settled transaction. */
     val isVariableEstimate: Boolean get() = amountMode == "variable"
@@ -106,7 +107,7 @@ fun CanonicalRecurringItem.canonicalExpectedAmount(): CanonicalRecurringExpected
     )
 }
 
-private fun JsonObject.toCanonicalRecurring(): CanonicalRecurringItem? {
+internal fun JsonObject.toCanonicalRecurring(): CanonicalRecurringItem? {
     val id = string("id")?.takeIf(String::isNotBlank) ?: return null
     val rawInterval = number("recurrenceInterval")
     val interval = if (rawInterval != null && rawInterval in 1.0..120.0 &&
@@ -135,6 +136,7 @@ private fun JsonObject.toCanonicalRecurring(): CanonicalRecurringItem? {
         estimateMax = number("estimateMax"),
         estimateMinPresent = containsKey("estimateMin"),
         estimateMaxPresent = containsKey("estimateMax"),
+        priceHistory = this["priceHistory"],
     )
 }
 
@@ -156,15 +158,28 @@ fun CanonicalFinanceDocument.activeCanonicalRecurringItems(): List<CanonicalRecu
 fun CanonicalFinanceDocument.canonicalRecurringMonthlyTotal(): Double =
     activeCanonicalRecurringItems().sumOf(CanonicalRecurringItem::monthlyEquivalent)
 
-private fun LocalDate.addRecurringMonths(months: Int): LocalDate {
-    val destination = YearMonth.from(this).plusMonths(months.toLong())
-    return destination.atDay(min(dayOfMonth, destination.lengthOfMonth()))
+/** Expected monthly equivalent at a reporting cutoff, using the current
+ * active definitions. The ledger contains no historical lifecycle timeline;
+ * do not claim that this reconstructs which subscriptions were active then. */
+internal data class RecurringMonthlyEstimate(val knownTotal: Double, val unknownDatedCount: Int)
+
+internal fun CanonicalFinanceDocument.recurringMonthlyEstimateAt(cutoff: LocalDate): RecurringMonthlyEstimate {
+    var known = 0.0
+    var unknown = 0
+    for (item in activeCanonicalRecurringItems()) {
+        if (item.priceHistory == null) {
+            // Retain the established undated legacy estimate fallback.
+            known += item.monthlyEquivalent
+        } else {
+            val price = item.canonicalRecurringPriceAt(cutoff)
+            if (price == null) unknown++ else known += price.amount / item.recurrenceMonths
+        }
+    }
+    return RecurringMonthlyEstimate(known,unknown)
 }
 
-private fun dateOnly(raw: String?): LocalDate? =
-    raw?.takeIf(String::isNotBlank)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
-/** Web recurringPayments(data, item.id): all linked events, latest-first.
+/** Web recurringPayments: explicitly attributed expense payments, latest-first.
  * Invalid dates cannot enter canonical date calculations; retain all valid
  * payments and never rewrite or delete original historical event records.
  */
@@ -173,8 +188,10 @@ data class CanonicalRecurringPaymentHistory(
     val lastPaymentDateIso: String?,
 )
 
-fun CanonicalFinanceDocument.canonicalRecurringPaymentHistory(id: String): CanonicalRecurringPaymentHistory {
-    val dates = recurringPaymentDates(id)
+fun CanonicalFinanceDocument.canonicalRecurringPaymentHistory(
+    id: String, asOf: LocalDate? = null,
+): CanonicalRecurringPaymentHistory {
+    val dates = recurringPaymentDates(id, asOf)
     return CanonicalRecurringPaymentHistory(dates.size, dates.firstOrNull()?.toString())
 }
 
@@ -185,6 +202,10 @@ data class CanonicalRecurringActualPayment(
     val eventId: String,
     val dateIso: String,
     val amount: Double,
+    /** Historical attribution is read-only and never a mutable canonical event. */
+    val legacyTransactionId: String? = null,
+    val cycleDueDateIso: String? = null,
+    val cycleSettled: Boolean? = null,
 )
 
 data class CanonicalRecurringActualPayments(
@@ -202,24 +223,16 @@ fun CanonicalFinanceDocument.canonicalRecurringActualPayments(
     throughDateIso: String,
 ): CanonicalRecurringActualPayments {
     require(fromDateIso <= throughDateIso) { "Μη έγκυρο διάστημα πληρωμών." }
-    val payments = state.array("events")
-        .mapNotNull { it as? JsonObject }
-        .filter { event ->
-            event.string("kind") == "expense" &&
-                event.string("recurringId") == recurringId &&
-                event.string("date")?.let { it >= fromDateIso && it <= throughDateIso } == true
-        }
-        // Web recurringVariable.ts sorts by date.localeCompare || id.localeCompare.
-        // On equal dates, raw Kotlin Unicode order can pick a different last
-        // paid amount for imported mixed-case IDs.
+    val payments = canonicalAttributedRecurringPayments(recurringId)
+        .filter { it.date.toString() in fromDateIso..throughDateIso }
+        // Preserve Web recurringVariable date/locale-ID ordering for actual amounts.
         .sortedWith(Comparator { left, right ->
-            val byDate = left.string("date").orEmpty().compareTo(right.string("date").orEmpty())
-            if (byDate != 0) byDate else Collator.getInstance(Locale.US).compare(
-                left.string("id").orEmpty(), right.string("id").orEmpty())
+            val byDate = left.date.compareTo(right.date)
+            if (byDate != 0) byDate else Collator.getInstance(Locale.US).compare(left.id, right.id)
         })
     var totalCents = 0L
     payments.forEach { event ->
-        val amount = event.number("amount")
+        val amount = event.amount
             ?: throw IllegalArgumentException("Μη έγκυρο πραγματικό ποσό πληρωμής.")
         totalCents = Math.addExact(totalCents, moneyToCents(amount))
         require(totalCents in -9_007_199_254_740_991L..9_007_199_254_740_991L) {
@@ -230,13 +243,16 @@ fun CanonicalFinanceDocument.canonicalRecurringActualPayments(
     return CanonicalRecurringActualPayments(
         count = payments.size,
         totalAmount = centsToMoney(totalCents),
-        lastPaymentDateIso = last?.string("date"),
-        lastPaymentAmount = last?.number("amount"),
+        lastPaymentDateIso = last?.date?.toString(),
+        lastPaymentAmount = last?.amount,
         records = payments.asReversed().map { event ->
             CanonicalRecurringActualPayment(
-                eventId = event.string("id").orEmpty(),
-                dateIso = event.string("date").orEmpty(),
-                amount = centsToMoney(moneyToCents(event.number("amount")
+                eventId = event.id,
+                dateIso = event.date.toString(),
+                legacyTransactionId = event.legacyTransactionId,
+                cycleDueDateIso = event.cycleDueDate?.toString(),
+                cycleSettled = event.cycleSettled,
+                amount = centsToMoney(moneyToCents(event.amount
                     ?: throw IllegalArgumentException("Μη έγκυρο πραγματικό ποσό πληρωμής."))),
             )
         },
@@ -275,18 +291,16 @@ fun CanonicalFinanceDocument.canonicalWebRecurringManagementOrder(
     return active + inactive
 }
 
-private fun CanonicalFinanceDocument.recurringPaymentDates(id: String): List<LocalDate> =
-    state.array("events").mapNotNull { raw ->
-        val event = raw as? JsonObject ?: return@mapNotNull null
-        if (event.string("recurringId") != id) return@mapNotNull null
-        val date = dateOnly(event.string("date")) ?: return@mapNotNull null
-        Triple(date,event.string("createdAt").orEmpty(),event.string("id").orEmpty())
-    }.sortedWith(compareByDescending<Triple<LocalDate,String,String>> { it.first }
-        .thenByDescending { it.second }.thenByDescending { it.third }).map { it.first }
+internal fun CanonicalFinanceDocument.recurringPaymentDates(
+    id: String, asOf: LocalDate? = null,
+): List<LocalDate> = canonicalAttributedRecurringPayments(id, asOf).map { it.date }
 
 /** Web typicalPaymentDay uses recorded payment day(s) before first anchor/day. */
-fun CanonicalFinanceDocument.canonicalTypicalRecurringPaymentDay(item: CanonicalRecurringItem): Int? {
-    val payments = recurringPaymentDates(item.id)
+fun CanonicalFinanceDocument.canonicalTypicalRecurringPaymentDay(
+    item: CanonicalRecurringItem, asOf: LocalDate? = null,
+): Int? {
+    val payments = canonicalAttributedRecurringPayments(item.id, asOf)
+        .mapNotNull { it.effectiveCycleDate }
     if (payments.isNotEmpty()) {
         return (payments.sumOf { it.dayOfMonth }.toDouble() / payments.size)
             .roundToInt().coerceIn(1,31)
@@ -299,37 +313,9 @@ fun CanonicalFinanceDocument.canonicalTypicalRecurringPaymentDay(item: Canonical
     } else item.day
 }
 
-/** Current-month linked payment advances billing, and month/year intervals clamp short months. */
+/** The same read-only cycle engine handles old linked receipts and explicit
+ * due dates. Whether a definition needs a protected writer is a separate concern. */
 fun CanonicalFinanceDocument.nextCanonicalRecurringDate(
     item: CanonicalRecurringItem,
     asOf: LocalDate,
-): LocalDate? {
-    if (item.effectiveStatus != "active") return null
-    val first = dateOnly(item.firstExpectedDate)
-    val payments = recurringPaymentDates(item.id)
-    if (item.recurrenceMonths == 1) {
-        if (first != null && first.isAfter(asOf)) return first
-        val day = canonicalTypicalRecurringPaymentDay(item)
-        // Web recurring.ts uses buildDate(Math.min(day, lastDay)): imported
-        // days 32+ intentionally settle on month-end, not disappear from plans.
-        if (day == null || day < 1) return first
-        var month = YearMonth.from(asOf)
-        var next = month.atDay(min(day,month.lengthOfMonth()))
-        if (next.isBefore(asOf) || payments.any {
-                !it.isAfter(asOf) && YearMonth.from(it) == YearMonth.from(asOf)
-            }) {
-            month = month.plusMonths(1)
-            next = month.atDay(min(day,month.lengthOfMonth()))
-        }
-        return next
-    }
-    var next = first ?: payments.firstOrNull()?.addRecurringMonths(item.recurrenceMonths) ?: return null
-    var count = 0
-    while (next.isBefore(asOf) && count < 240) {
-        val later = next.addRecurringMonths(item.recurrenceMonths)
-        if (later == next) return null
-        next = later
-        count += 1
-    }
-    return next
-}
+): LocalDate? = expandedRecurringCycles(item, asOf).next

@@ -1,10 +1,21 @@
 package app.myfinhub.android.app
 
+import app.myfinhub.android.core.data.expandedRecurringProtectedIds
+import app.myfinhub.android.core.data.cyclePaymentReview
+import app.myfinhub.android.core.data.sameExpenseSnapshot
+import app.myfinhub.android.core.data.strictRecurringDate
+import app.myfinhub.android.core.data.requireKnownRecurringCycle
+import app.myfinhub.android.core.data.canonicalRecurringPriceAt
+import app.myfinhub.android.core.data.recurringCycleRemaining
+import app.myfinhub.android.core.data.recurringCycleDuplicateWarning
+import app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED
+
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.canonicalAccounts
 import app.myfinhub.android.core.data.manualReconciliationPreview
 import app.myfinhub.android.feature.quickentry.toCurrencyCentsOrNull
+import app.myfinhub.android.feature.quickentry.isGroupedExpense
 import app.myfinhub.android.core.data.canonicalCards
 import app.myfinhub.android.core.data.canonicalCounterpartyDirectory
 import app.myfinhub.android.core.data.canonicalCounterpartyKindForEvent
@@ -93,7 +104,7 @@ internal fun projectQuickEntryState(
     )
 
     val base = previous ?: QuickEntryUiState(dateText = today.toString())
-    val linkedRecurring = document.allCanonicalRecurringItems().firstOrNull {
+    val linkedRecurring = document.allCanonicalRecurringItems().singleOrNull {
         it.id == base.recurringId
     }
     // Linked imported subscriptions can legitimately use a category no longer
@@ -102,9 +113,9 @@ internal fun projectQuickEntryState(
         expenseCategories.none { it.name == linkedRecurring.category }
     ) expenseCategories + QuickEntryCategoryOption(linkedRecurring.category) else expenseCategories
     val activeCategories = if (base.kind == QuickEntryKind.INCOME) incomeCategories else scopedExpenseCategories
-    val category = base.category.takeIf { current -> activeCategories.any { it.name == current } }
+    val category = if (base.isGroupedExpense || base.recurringCycleMode) base.category else base.category.takeIf { current -> activeCategories.any { it.name == current } }
         ?: if (base.receiptDraft) "" else activeCategories.firstOrNull()?.name.orEmpty()
-    val subcategory = base.subcategory.takeIf { value ->
+    val subcategory = if (base.isGroupedExpense || base.recurringCycleMode) base.subcategory else base.subcategory.takeIf { value ->
         value.isBlank() || activeCategories.firstOrNull { it.name == category }?.subcategories?.contains(value) == true
     }.orEmpty()
     // A remote refresh must not silently move a dirty transaction to another
@@ -112,7 +123,7 @@ internal fun projectQuickEntryState(
     val preserveDirty = previous != null && (previous.dirty || previous.contextualStart) &&
         !previous.persisted && !previous.pendingSync
     val selectedAccount = base.accountId.takeIf(accountIds::contains)
-        ?: base.accountId.takeIf { base.debitExpenseRequiresAccountChoice || base.bankAlertDraft }
+        ?: base.accountId.takeIf { base.debitExpenseRequiresAccountChoice || base.bankAlertDraft || base.isGroupedExpense }
         ?: base.accountId.takeIf { preserveDirty && base.kind.needsPrimaryAccount && it.isNotBlank() }
         ?: if (base.kind == QuickEntryKind.INCOME) defaultIncomeId else defaultExpenseId
     val selectedCard = base.cardId.takeIf(cardIds::contains)
@@ -154,7 +165,9 @@ internal fun projectQuickEntryState(
         creditStatements.count { it.id == id && it.cardId == selectedCard } == 1
     }.orEmpty()
     val splitFallbackCategory = expenseCategories.firstOrNull()?.name ?: "Άλλο"
-    val splitParts = base.splitParts.mapIndexed { index, part ->
+    // Preserve explicit personal allocations through refresh. A removed taxonomy
+    // choice must fail validation rather than silently become another category.
+    val splitParts = if (base.isGroupedExpense && base.personalSplitEnabled) base.splitParts else base.splitParts.mapIndexed { index, part ->
         val categoryOption = expenseCategories.firstOrNull { it.name == part.category }
         val partCategory = categoryOption?.name ?: if (base.receiptDraft) "" else splitFallbackCategory
         val partSubcategory = part.subcategory.takeIf { value ->
@@ -175,11 +188,12 @@ internal fun projectQuickEntryState(
     }
 
     val counterparties = document.canonicalCounterpartyDirectory()
-    val matchingCounterpartyId = base.counterpartyId.takeIf { selected ->
+    val matchingCounterpartyId = if (base.isGroupedExpense) base.counterpartyId else base.counterpartyId.takeIf { selected ->
         val kind = canonicalCounterpartyKindForEvent(base.kind.canonicalKind)
         kind != null && counterparties.count { it.id == selected && it.kind == kind } == 1
     }.orEmpty()
     return base.copy(
+        sharedPurchaseAvailable = app.myfinhub.android.core.data.SHARED_PURCHASE_WRITES_ENABLED,
         dateText = base.dateText.ifBlank { today.toString() },
         counterpartyId = matchingCounterpartyId,
         counterparties = counterparties,
@@ -194,7 +208,7 @@ internal fun projectQuickEntryState(
         cardPaymentSourceAccountIds = cardPaymentSources,
         cardPaymentDebt = cardPaymentDebt,
         lendingOutstanding = lendingOutstanding,
-        recurringId = linkedRecurring?.id.orEmpty(),
+        recurringId = if (base.recurringCycleMode) base.recurringId else linkedRecurring?.id.orEmpty(),
         splitParts = splitParts,
         accounts = accountOptions,
         creditCards = cards,
@@ -202,7 +216,7 @@ internal fun projectQuickEntryState(
         incomeCategories = incomeCategories,
         defaultExpenseAccountId = defaultExpenseId,
         defaultIncomeAccountId = defaultIncomeId,
-    ).let { projectReconciliation(document, it) }
+    ).let { projectReconciliation(document, it) }.let { projectRecurringCycle(document, it, today) }
 }
 
 private fun projectReconciliation(document: CanonicalFinanceDocument, state: QuickEntryUiState): QuickEntryUiState {
@@ -255,7 +269,12 @@ internal fun reduceQuickEntryWithCanonicalStatements(
             )
         }
         else -> reduced
-    }.let { projectReconciliation(document, it) }
+    }.let { projectReconciliation(document, it) }.let {
+        projectRecurringCycle(document, it, today,
+            capture = action is app.myfinhub.android.feature.quickentry.QuickEntryAction.StartRecurringCycle,
+            prefill = action is app.myfinhub.android.feature.quickentry.QuickEntryAction.StartRecurringCycle ||
+                action is app.myfinhub.android.feature.quickentry.QuickEntryAction.RecurringDueDateChanged)
+    }
 }
 
 /**
@@ -362,4 +381,50 @@ private fun categoryOptions(
         .distinct()
         .map { QuickEntryCategoryOption(it) }
     return flat.ifEmpty { listOf(QuickEntryCategoryOption("Άλλο")) }
+}
+
+/** The review is captured when the user opens a cycle, not refreshed silently
+ * on a later save. Refresh can only invalidate it. Fixed known remainders
+ * may prefill on a deliberate cycle selection, never on a background refresh. */
+private fun projectRecurringCycle(
+    document: CanonicalFinanceDocument, state: QuickEntryUiState, today: LocalDate,
+    capture: Boolean = false, prefill: Boolean = false,
+): QuickEntryUiState {
+    if (!state.recurringCycleMode) {
+        if (state.recurringId in document.expandedRecurringProtectedIds()) {
+            return state.copy(recurringCycleMode = true, recurringCycleAvailable = false,
+                recurringCycleProblem = "Το πάγιο άλλαξε. Άνοιξέ το ξανά πριν από την πληρωμή.")
+        }
+        return state
+    }
+    val item = document.allCanonicalRecurringItems().singleOrNull { it.id == state.recurringId }
+    val current = runCatching { document.cyclePaymentReview(state.recurringId) }.getOrNull()
+    val review = if (capture) current else state.recurringCycleReview
+    val sourceValid = item != null && item.effectiveStatus == "active" && review != null &&
+        current != null && sameExpenseSnapshot(current, review)
+    val due = strictRecurringDate(state.recurringDueDate)
+    val posting = strictRecurringDate(state.dateText)
+    val targetValid = item != null && due != null && runCatching {
+        document.requireKnownRecurringCycle(item, due)
+    }.isSuccess
+    val amountText = if (prefill && sourceValid && targetValid && item != null && due != null) {
+        val fixed = item.canonicalRecurringPriceAt(due)?.confidence == "fixed"
+        val remaining = if (fixed) document.recurringCycleRemaining(item, due, today) else null
+        remaining?.takeIf { it > 0.0 }?.toString().orEmpty()
+    } else state.amountText
+    val cents = amountText.toCurrencyCentsOrNull()
+    val warning = item != null && due != null && posting != null && cents != null && cents > 0 &&
+        document.recurringCycleDuplicateWarning(item, due, posting, cents)
+    return state.copy(recurringCycleReview = review,
+        recurringCycleAvailable = RECURRING_CYCLE_WRITES_ENABLED,
+        recurringCycleProblem = when {
+            !sourceValid -> "Το πάγιο ή οι πληρωμές του άλλαξαν. Άνοιξέ το ξανά."
+            !targetValid -> "Διάλεξε έγκυρη ημερομηνία κύκλου."
+            else -> null
+        },
+        amountText = amountText,
+        category = if (capture && item != null) item.category else state.category,
+        subcategory = if (capture && item != null) item.subcategory.orEmpty() else state.subcategory,
+        recurringDuplicateWarning = warning,
+        recurringDuplicateConfirmed = sourceValid && targetValid && warning && !prefill && state.recurringDuplicateConfirmed)
 }

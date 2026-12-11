@@ -46,7 +46,7 @@ class WebReportExpenseCounterpartiesParityTest {
         assertEquals(before,doc.raw)
     }
 
-    @Test fun webSplitRowsPreserveExpensePartDisplayCategoryAndAllPartExpenseFlow() {
+    @Test fun splitRankingsExposeActualCategoriesAndCountEachAllocationOnce() {
         val splitDoc=CanonicalFinanceDocument(Json.parseToJsonElement("""
         {"seed":{},"state":{"settings":{},"events":[
           {"id":"s1","kind":"split","date":"2026-10-10",
@@ -63,15 +63,14 @@ class WebReportExpenseCounterpartiesParityTest {
         val rows=splitDoc.canonicalReportExpenseCounterparties("2026-10")
         assertEquals("Mixed receipt",rows[0].title)
         assertEquals("Τρόφιμα › Φρούτα",rows[0].category)
-        assertEquals("Διαχωρισμένη συναλλαγή",rows[1].category)
-        assertEquals(80.0,rows[1].amount,0.001)
-        // Web eventFlowImpact(split) sums the parts for counterparty ranking.
-        assertEquals(100.0,rows[0].amount,0.001)
+        assertEquals("Τρόφιμα",rows[1].category)
+        assertEquals(listOf(70.0,50.0,30.0,30.0), rows.map { it.amount })
+        assertEquals(180.0,rows.sumOf { it.amount },0.001)
+        assertTrue(rows.all { it.count == 1 })
     }
 
-    @Test fun historicalWhitespaceOnlyCategoryRetainsWebTruthyCounterpartyGroup() {
-        // Web categoryPath(" ") gives a nonempty string; fallback does
-        // not replace that historical category with a generic label.
+    @Test fun blankCategoryUsesOtherAndSemanticTitle() {
+        // #701 normalizes blank allocation labels without rewriting raw data.
         val imported=CanonicalFinanceDocument(Json.parseToJsonElement("""
           {"seed":{"transactions":[]},"state":{"events":[
             {"id":"whitespace","kind":"expense","date":"2026-10-05",
@@ -80,8 +79,8 @@ class WebReportExpenseCounterpartiesParityTest {
         """.trimIndent()).jsonObject)
         val original=imported.raw
         val row=imported.canonicalReportExpenseCounterparties("2026-10").single()
-        assertEquals(" ",row.title)
-        assertEquals(" ",row.category)
+        assertEquals("Έξοδο",row.title)
+        assertEquals("Άλλο",row.category)
         assertEquals(40.0,row.amount,0.00001)
         assertEquals(1,row.count)
         assertEquals(original,imported.raw)

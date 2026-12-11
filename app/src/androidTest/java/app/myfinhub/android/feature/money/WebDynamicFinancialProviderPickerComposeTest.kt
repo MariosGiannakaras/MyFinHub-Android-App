@@ -2,6 +2,7 @@ package app.myfinhub.android.feature.money
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -34,7 +35,8 @@ class WebDynamicFinancialProviderPickerComposeTest {
         } }
         compose.onNodeWithTag("card_create_provider").performClick()
         compose.onNodeWithTag("card_create_provider_search").performTextInput("Νέα Τράπεζα")
-        compose.onNodeWithTag("card_create_provider_owner-bank").performClick()
+        compose.onNodeWithTag("card_create_provider_owner-bank")
+            .assertIsDisplayed().performClick()
         // Verify the selected issuer field, not the search text or outgoing sheet row.
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithTag("card_create_provider_search").fetchSemanticsNodes().isEmpty()
@@ -42,6 +44,11 @@ class WebDynamicFinancialProviderPickerComposeTest {
         compose.onNodeWithTag("card_create_provider")
             .assert(hasText("Νέα Τράπεζα"))
             .assertIsDisplayed()
+        // Reopening must preserve the stable provider ID, not merely its label.
+        compose.onNodeWithTag("card_create_provider").performClick()
+        compose.onNodeWithTag("card_create_provider_search").performTextInput("Νέα Τράπεζα")
+        compose.onNodeWithTag("card_create_provider_owner-bank")
+            .assertIsSelected().assertIsDisplayed()
     }
 
     @Test fun dynamicProviderNamedCustomDoesNotCollideWithManualIssuerSentinel() {
@@ -58,7 +65,8 @@ class WebDynamicFinancialProviderPickerComposeTest {
         } }
         compose.onNodeWithTag("card_create_provider").performClick()
         compose.onNodeWithTag("card_create_provider_search").performTextInput("Custom Verified Bank")
-        compose.onNodeWithTag("card_create_provider_custom").performClick()
+        compose.onNodeWithTag("card_create_provider_custom")
+            .assertIsDisplayed().performClick()
         // Verify the selected issuer field, not the search text or outgoing sheet row.
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithTag("card_create_provider_search").fetchSemanticsNodes().isEmpty()

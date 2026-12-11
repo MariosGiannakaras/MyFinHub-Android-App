@@ -6,6 +6,8 @@ import app.myfinhub.android.core.data.canonicalRecurringMonthlyTotal
 import app.myfinhub.android.core.data.canonicalRecurringActualPayments
 import app.myfinhub.android.core.data.canonicalEvents
 import app.myfinhub.android.core.data.cashFlowForecast
+import app.myfinhub.android.core.data.recurringCycleRemaining
+import app.myfinhub.android.core.data.canonicalRecurringForecastPriceAt
 import app.myfinhub.android.core.data.array
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
@@ -142,6 +144,15 @@ class CanonicalVariableRecurringEstimateProjectionTest {
     }
 
     @Test fun onlyVariableForecastMovementsAreMarkedEstimatesWithoutChangingMoney() {
+        val before = document.raw
+        val legacy = document.allCanonicalRecurringItems().single { it.id == "custom" }
+        val due = LocalDate.parse("2026-10-25")
+        // Read-only nominal forecast compatibility must not authorize a strict cycle write.
+        assertNull(document.recurringCycleRemaining(legacy, due, today))
+        val legacyPrice = legacy.canonicalRecurringForecastPriceAt(due)!!
+        assertEquals(25.0, legacyPrice.amount, 0.001)
+        assertNull(legacyPrice.min)
+        assertNull(legacyPrice.max)
         val forecast = document.cashFlowForecast(today, 30)
         val items = forecast.movements.filter { it.source == "recurring" }
         assertEquals(4, items.size)
@@ -150,6 +161,8 @@ class CanonicalVariableRecurringEstimateProjectionTest {
         assertEquals("Εκτίμηση: Θέρμανση", items.first { "custom" in it.id }.label)
         assertEquals("Ενοίκιο", items.first { "fixed" in it.id }.label)
         assertEquals(289.0, forecast.projectedPortfolio, 0.001)
+        assertEquals(-25.0, items.single { "custom" in it.id }.portfolioDelta, 0.001)
+        assertEquals(before, document.raw)
         assertEquals(4, forecast.sourceCounts["recurring"])
         val windows = projectCanonicalPlanState(document, today, null).forecastWindows
         assertTrue(windows.all { it.knownMovements.any { movement ->

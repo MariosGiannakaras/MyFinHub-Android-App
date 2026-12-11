@@ -31,6 +31,11 @@ fun ReceiptChooserDark() = ReceiptChooserFixture(true)
 @Composable
 fun ReceiptChooserLargeFont() = ReceiptChooserFixture(false)
 
+@PreviewTest
+@Preview(name = "receipt_chooser_dark_large_font", widthDp = 412, heightDp = 915, fontScale = 1.5f)
+@Composable
+fun ReceiptChooserDarkLargeFont() = ReceiptChooserFixture(true)
+
 @Composable
 private fun ReceiptChooserFixture(dark: Boolean) {
     MyFinHubTheme(darkTheme = dark) {
@@ -47,7 +52,7 @@ private fun ReceiptChooserFixture(dark: Boolean) {
                             style = MaterialTheme.typography.headlineSmall,
                             modifier = Modifier.padding(bottom = 16.dp),
                         )
-                        ReceiptImportChoices({}, {}, {}, {}, {})
+                        ReceiptImportChoices({}, {}, {}, {}, {}, onReceiptInbox = {})
                     }
                 }
             }

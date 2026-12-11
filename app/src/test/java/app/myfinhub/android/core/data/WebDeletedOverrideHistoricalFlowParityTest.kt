@@ -80,7 +80,8 @@ class WebDeletedOverrideHistoricalFlowParityTest {
         assertFalse("Σπίτι" in totals)
         assertFalse("Τρόφιμα" in totals)
         assertEquals(listOf("Μεταφορές", "Υπηρεσίες"), totals.keys.toList())
-        assertEquals(15.0, doc.categoryBudgetSpending("2026-10","2026-10-16")["Μεταφορές"]!!, 0.001)
+        // #701 modern split parts are expense-only, matching monthlyFlow.
+        assertEquals(21.0, doc.categoryBudgetSpending("2026-10","2026-10-16")["Μεταφορές"]!!, 0.001)
         assertEquals(4.0, doc.categoryBudgetSpending("2026-10","2026-10-16")["Υπηρεσίες"]!!, 0.001)
     }
 

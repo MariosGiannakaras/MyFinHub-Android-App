@@ -115,7 +115,7 @@ fun ProductionSettingsScreen(
     val updateController = LocalUpdateController.current
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     var appearance by remember { mutableStateOf(AppAppearancePreference.read(context)) }
-    var amountsVisible by remember { mutableStateOf(AmountVisibilityPreference.read(context)) }
+    val amountsVisible = rememberAmountVisibilityPreference()
     var pendingDeviceRevokeId by remember { mutableStateOf<String?>(null) }
     var creatingRule by rememberSaveable { mutableStateOf(false) }
     var editingRuleId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -226,7 +226,6 @@ fun ProductionSettingsScreen(
                         Switch(
                             checked = amountsVisible,
                             onCheckedChange = { visible ->
-                                amountsVisible = visible
                                 AmountVisibilityPreference.write(context, visible)
                             },
                             modifier = Modifier.semantics { contentDescription = "Εμφάνιση ποσών" },

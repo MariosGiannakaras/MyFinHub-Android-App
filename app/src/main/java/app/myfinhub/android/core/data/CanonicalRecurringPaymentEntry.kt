@@ -16,6 +16,7 @@ fun createCanonicalRecurringPaymentMutation(
     note: String? = null,
 ): CanonicalFinanceMutation {
     require(recurringId.isNotBlank()) { "Διάλεξε υπαρκτό πάγιο." }
+    require(recurringId !in document.expandedRecurringProtectedIds()) { EXPANDED_FINANCE_METADATA_READ_ONLY }
     // Reusing a repeated historical ID would mark several distinct recurring
     // schedules paid. Keep those rows visible but reject a new linked payment.
     val item = document.allCanonicalRecurringItems()

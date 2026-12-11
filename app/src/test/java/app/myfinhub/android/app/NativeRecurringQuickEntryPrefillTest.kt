@@ -114,6 +114,24 @@ class NativeRecurringQuickEntryPrefillTest {
             forecastRecurringPaymentQuickEntryActions(mismatched,state,source))
     }
 
+    @Test fun overdueLegacyOwnerRoutesToExplicitCycleAndStaleForecastCannotRetarget() {
+        val owner = item().copy(nextDueDateIso = "2026-12-30", overdueDueDateIso = "2026-11-30")
+        val actions = recurringPaymentQuickEntryPrefillActions(owner, source)
+        assertTrue(actions.contains(QuickEntryAction.StartRecurringCycle("2026-11-30")))
+        assertFalse(actions.any { it is QuickEntryAction.AmountChanged })
+        val draft = actions.fold(source, ::reduceQuickEntry)
+        assertTrue(draft.recurringCycleMode)
+        assertEquals("2026-11-30", draft.recurringDueDate)
+        assertFalse(draft.persisted)
+        val state = PlanUiState(items = listOf(planned()), recurringManageItems = listOf(owner))
+        assertEquals(actions, forecastRecurringPaymentQuickEntryActions(planned(), state, source))
+        assertTrue(forecastRecurringPaymentQuickEntryActions(
+            planned().copy(dueDateIso = "2026-12-30"), state, source).isEmpty())
+        assertTrue(forecastRecurringPaymentQuickEntryActions(
+            planned(), state.copy(recurringManageItems = listOf(owner.copy(
+                overdueDueDateIso = "2026-10-30"))), source).isEmpty())
+    }
+
     @Test fun forecastFinancialActionFailsClosedForMissingDuplicateOrInactiveSource() {
         val base = PlanUiState(
             items = listOf(planned()), recurringManageItems = listOf(item()),
