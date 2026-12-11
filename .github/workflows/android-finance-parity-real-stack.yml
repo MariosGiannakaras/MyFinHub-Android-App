@@ -5,6 +5,8 @@ on:
   pull_request:
     branches: [develop]
     paths:
+      # Canonical release-source handoffs also require exact-head real-stack proof.
+      - 'tracking/android-project-state.json'
       - '.github/workflows/android-finance-parity-real-stack.yml'
       - 'settings.gradle.kts'
       - 'scripts/run_shared_pin_real_stack.py'
