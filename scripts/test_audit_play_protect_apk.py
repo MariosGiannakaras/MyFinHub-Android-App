@@ -391,8 +391,8 @@ class PublishedApkAuditTests(unittest.TestCase):
     def _assert_same_permissions_and_executable_delta(self, older, newer):
         signer = "a" * 64
         old = {"signer": signer, "perms": sorted(PRIVATE_SMS_RECOVERY_PERMISSIONS),
-               "version": f"1.0.0-{older}", "size": 1, "entries": 2, "dex": 1, "digest": "a" * 64}
-        new = {**old, "version": f"1.0.0-{newer}", "digest": "b" * 64}
+               "version": RELEASES[older][0], "size": 1, "entries": 2, "dex": 1, "digest": "a" * 64}
+        new = {**old, "version": RELEASES[newer][0], "digest": "b" * 64}
         diff = {"added": [], "removed": [], "changed": ["classes.dex"]}
         self.assertIn("Added permissions: none", report(old, new, diff))
         with self.assertRaisesRegex(AuditError, "permission set differs"):
@@ -490,6 +490,12 @@ class PublishedApkAuditTests(unittest.TestCase):
             with self.subTest(perms=perms), patch("audit_play_protect_apk.run", side_effect=[badging, dump(perms)]):
                 with self.assertRaises(AuditError):
                     apk_check(self.apk(), RELEASES["stable"], signer, "aapt", "apksigner")
+
+    def test_stable101_metadata_source_must_match_tested_tag(self):
+        self._assert_metadata_source_must_match_tested_tag("1.0.1", 10037, "e7632da0145b37d879f7e6a7721aa588e0a0b10a")
+
+    def test_stable101_same_permissions_and_executable_delta(self):
+        self._assert_same_permissions_and_executable_delta("stable", "stable101")
 
     def test_signer_continuity_required(self):
         a = {"signer": "a" * 64, "perms": [], "version": "rc16", "size": 1,
