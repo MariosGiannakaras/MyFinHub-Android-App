@@ -147,7 +147,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -315,6 +318,8 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     private var expenseCorrectionCompletion = 0L
     private var loadJob: Job? = null
     private var initialReadJob: Job? = null
+    private val mutableStartupPhase = MutableStateFlow(FinanceStartupPhase.ATTACH)
+    internal val startupPhase: StateFlow<FinanceStartupPhase> = mutableStartupPhase.asStateFlow()
     private val mutableInitialReadRetryAvailable = MutableStateFlow(false)
     val initialReadRetryAvailable: StateFlow<Boolean> = mutableInitialReadRetryAvailable.asStateFlow()
     private var mutationJob: Job? = null
@@ -2040,55 +2045,80 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         val previous = (mutableState.value as? FinanceProductState.Ready)?.projection.takeIf { preserveUi }
 
         loadJob = viewModelScope.launch {
-            val cached = try {
-                localStore.load(session.userId)
-            } catch (_: FinanceLocalRestoreException) {
-                // Do not continue to a fresh GET or persist a new snapshot over
-                // unreadable, potentially never-sent financial changes.
+            if (mutableState.value == FinanceProductState.AuthRejected) return@launch
+            if (mutableState.value !is FinanceProductState.Ready) mutableState.value = FinanceProductState.Loading
+            mutableStartupPhase.value = FinanceStartupPhase.RESTORE
+            try {
+                val cached = try {
+                    withContext(Dispatchers.IO) { localStore.load(session.userId) }
+                } catch (_: FinanceLocalRestoreException) {
+                    // Do not continue to a fresh GET or persist a new snapshot over
+                    // unreadable, potentially never-sent financial changes.
+                    serverReadBlocked = true
+                    reloadWhenOnline = false
+                    // Remove any previous in-memory owner snapshot as well: otherwise
+                    // an offline entry could skip localStore.load() and reach an
+                    // unsafe persist attempt despite the durable recovery hold.
+                    lastServerDocument = null
+                    pendingMutations = emptyList()
+                    mutableLastSuccessfulSync.value = null
+                    repository.clear()
+                    mutableState.value = FinanceProductState.Failure(
+                        "Η κρυπτογραφημένη τοπική αποθήκευση δεν διαβάστηκε με ασφάλεια. Η εφαρμογή δεν διέγραψε τα δεδομένα, αλλά δεν έχει επιβεβαιωθεί ότι ανακτώνται. Μην διαγράψεις τα δεδομένα της εφαρμογής· απαιτείται έλεγχος πριν από νέο συγχρονισμό.",
+                        retryable = false,
+                    )
+                    mutableNotices.emit(UserNotice(
+                        message = "Απαιτείται ασφαλής ανάκτηση των τοπικών οικονομικών αλλαγών.",
+                        details = "Ενέργεια: Ανάκτηση τοπικής αποθήκευσης\nΚατηγορία: OFFLINE_CACHE_RECOVERY_HOLD",
+                        diagnosticCode = "MFH-OFFLINE-RECOVERY-HOLD",
+                    ))
+                    return@launch
+                }
+                if (!matchesSensitiveUiSession(currentSession, session) ||
+                    !productionNativeAppLockAuthority.canPresent(session)) return@launch
+                if (cached != null) {
+                    lastServerDocument = cached.serverDocument
+                    pendingMutations = cached.pendingMutations
+                    mutableLastSuccessfulSync.value = cached.lastSuccessfulSync
+                }
+
+                if (!hasOnlineSession()) {
+                    reloadWhenOnline = true
+                    if (lastServerDocument != null) {
+                        renderLocalState(previous = previous, offline = true)
+                    } else {
+                        mutableState.value = FinanceProductState.Failure(
+                            message = "Δεν υπάρχει ακόμη αποθηκευμένο αντίγραφο οικονομικών δεδομένων για χρήση χωρίς σύνδεση.",
+                            retryable = true,
+                        )
+                    }
+                    return@launch
+                }
+
+                synchronizePendingFromServer(
+                    session = session,
+                    previousProjection = previous,
+                    includeNeedsReview = includeNeedsReview,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (!matchesSensitiveUiSession(currentSession, session) ||
+                    !productionNativeAppLockAuthority.canPresent(session)) return@launch
+                // Keep the durable queue intact. Never continue a write after an unexpected
+                // restore/persist/projection failure and never report a fake empty ledger.
                 serverReadBlocked = true
                 reloadWhenOnline = false
-                // Remove any previous in-memory owner snapshot as well: otherwise
-                // an offline entry could skip localStore.load() and reach an
-                // unsafe persist attempt despite the durable recovery hold.
-                lastServerDocument = null
-                pendingMutations = emptyList()
-                mutableLastSuccessfulSync.value = null
                 repository.clear()
-                mutableState.value = FinanceProductState.Failure(
-                    "Η κρυπτογραφημένη τοπική αποθήκευση δεν διαβάστηκε με ασφάλεια. Η εφαρμογή δεν διέγραψε τα δεδομένα, αλλά δεν έχει επιβεβαιωθεί ότι ανακτώνται. Μην διαγράψεις τα δεδομένα της εφαρμογής· απαιτείται έλεγχος πριν από νέο συγχρονισμό.",
-                    retryable = false,
-                )
-                mutableNotices.emit(UserNotice(
-                    message = "Απαιτείται ασφαλής ανάκτηση των τοπικών οικονομικών αλλαγών.",
-                    details = "Ενέργεια: Ανάκτηση τοπικής αποθήκευσης\nΚατηγορία: OFFLINE_CACHE_RECOVERY_HOLD",
-                    diagnosticCode = "MFH-OFFLINE-RECOVERY-HOLD",
+                val code = "MFH-FINANCE-STARTUP-" + mutableStartupPhase.value.name
+                val message = "Δεν ολοκληρώθηκε η φόρτωση. Κωδικός: $code"
+                mutableState.value = FinanceProductState.Failure(message, retryable = true)
+                mutableNotices.tryEmit(UserNotice(
+                    message = message,
+                    details = "Ενέργεια: Φόρτωση οικονομικών δεδομένων\nΚατηγορία: $code",
+                    diagnosticCode = code,
                 ))
-                return@launch
             }
-            if (cached != null) {
-                lastServerDocument = cached.serverDocument
-                pendingMutations = cached.pendingMutations
-                mutableLastSuccessfulSync.value = cached.lastSuccessfulSync
-            }
-
-            if (!hasOnlineSession()) {
-                reloadWhenOnline = true
-                if (lastServerDocument != null) {
-                    renderLocalState(previous = previous, offline = true)
-                } else {
-                    mutableState.value = FinanceProductState.Failure(
-                        message = "Δεν υπάρχει ακόμη αποθηκευμένο αντίγραφο οικονομικών δεδομένων για χρήση χωρίς σύνδεση.",
-                        retryable = true,
-                    )
-                }
-                return@launch
-            }
-
-            synchronizePendingFromServer(
-                session = session,
-                previousProjection = previous,
-                includeNeedsReview = includeNeedsReview,
-            )
         }
     }
 
@@ -2109,10 +2139,11 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                     offline = financeSnapshotRequiresRevalidation(
                         previousOffline, connectivityObserver.current(),
                     ),
-                )
+                ) ?: return
             } ?: FinanceProductState.Loading
         }
 
+        mutableStartupPhase.value = FinanceStartupPhase.READ
         val readJob = currentCoroutineContext()[Job]
         if (mutableState.value == FinanceProductState.Loading && readJob != null) {
             initialReadJob = readJob
@@ -2137,7 +2168,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                     !automaticSyncAllowed
                 if (disconnectedDuringRead) reloadWhenOnline = true
                 reconcileCommittedPending(loaded.envelope.document)
-                persistLocalSnapshot()
+                mutableStartupPhase.value = FinanceStartupPhase.PERSIST
+                persistLocalSnapshot(background = true)
+                if (!matchesSensitiveUiSession(currentSession, session) ||
+                    !productionNativeAppLockAuthority.canPresent(session)) return
 
                 // Drain consecutive acknowledged batches without exposing an editable
                 // frame between revisions. Each group has its own exact receipt; a stale
@@ -2224,7 +2258,11 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             previous = previousProjection,
             saving = true,
             offline = false,
-        )
+        ) ?: return false
+        if (!canUseServer()) {
+            renderLocalState(previousProjection, offline = true)
+            return false
+        }
         val saved = repository.save(session, candidateDocument, expectedBaseline = baseline,
             reviewedAtomicMutation = reviewedAtomicMutation)
         if (!matchesSensitiveUiSession(currentSession, session)) return false
@@ -2666,62 +2704,51 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             saving = false,
             offline = offline,
             issue = issue,
-        )
+        ) ?: return
         // Only consume the continuation once a fresh/revalidated local projection is published;
         // the interim sync presentation may also need it, and failed loads may be retried.
         lockedPresentation = null
     }
 
-    private fun readyForPendingDocument(
+    private suspend fun readyForPendingDocument(
         serverDocument: CanonicalFinanceDocument,
         previous: CanonicalProductProjection?,
         saving: Boolean,
         offline: Boolean,
         issue: FinanceSyncIssue? = null,
-    ): FinanceProductState.Ready {
-        val pendingProjection = projectPendingMutationPrefix(serverDocument, pendingMutations)
-        val effectiveIssue = if (pendingProjection.blockedIntentId != null) {
+    ): FinanceProductState.Ready? {
+        val session = currentSession ?: return null
+        val pending = pendingMutations
+        val continuation = lockedPresentation?.forOwner(session.userId)
+        val today = LocalDate.now()
+        // The large initial document (including every historical report) must not
+        // occupy the UI thread. Only immutable captured inputs cross the dispatcher.
+        // Existing Ready-state mutation/replay paths retain their synchronous semantics.
+        val initial = mutableState.value == FinanceProductState.Loading ||
+            mutableState.value == FinanceProductState.Idle
+        if (initial) mutableStartupPhase.value = FinanceStartupPhase.PROJECT
+        val prepared = if (initial) {
+            prepareFinanceStartupProjection(serverDocument, pending, today, previous, continuation)
+        } else {
+            buildFinanceStartupProjection(serverDocument, pending, today, previous, continuation)
+        }
+        // Cancellation/owner change while the worker was running cannot publish a
+        // stale document or restore a previously revoked native lock.
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session) ||
+            lastServerDocument !== serverDocument || pendingMutations !== pending) return null
+        val effectiveIssue = if (prepared.blockedIntentId != null) {
             FinanceSyncIssue(
                 FinanceSyncIssueKind.REVISION_CONFLICT,
                 "Μια εκκρεμής αλλαγή δεν ταιριάζει με τα τρέχοντα δεδομένα. Διατηρήθηκε για έλεγχο μαζί με τις επόμενες αλλαγές.",
             )
         } else issue
-        return readyForDocument(
-            pendingProjection.document, previous, saving, offline, effectiveIssue,
-            appliedPendingCount = pendingProjection.appliedCount,
-        )
-    }
-
-    private fun readyForDocument(
-        document: CanonicalFinanceDocument,
-        previous: CanonicalProductProjection?,
-        saving: Boolean,
-        offline: Boolean,
-        issue: FinanceSyncIssue?,
-        appliedPendingCount: Int,
-    ): FinanceProductState.Ready {
-        val projection = projectCanonicalProduct(
-            document, LocalDate.now(), previous,
-            lockedPresentation?.forOwner(currentSession?.userId),
-        )
-        val exposePending = offline || issue != null
-        val counts = financePendingCounts(
-            total = pendingMutations.size,
-            needsReview = pendingMutations.count { it.syncState == PendingMutationSyncState.NEEDS_REVIEW },
-            exposePending = exposePending,
-        )
-        return FinanceProductState.Ready(
-            projection = if (exposePending) markPendingTransactions(projection, appliedPendingCount) else projection,
+        return readyForProjection(
+            projection = prepared.projection,
             saving = saving,
-            issue = issue,
-            offline = offline,
-            pendingTransactionCount = if (exposePending) pendingTransactionIds().size else 0,
-            pendingChangeCount = counts.visibleChangeCount,
-            latestPendingChange = if (exposePending) latestPendingChangeUi() else null,
-            pendingReviewCount = counts.visibleReviewCount,
-            backupPendingChangeCount = counts.blockingBackupCount,
-            expenseCorrectionCompletion = expenseCorrectionCompletion,
-            appliedPendingCount = appliedPendingCount,
+            offline = offline || (initial && !canUseServer()),
+            issue = effectiveIssue,
+            appliedPendingCount = prepared.appliedCount,
         )
     }
 
@@ -2846,17 +2873,17 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             null
         }
 
-    private suspend fun persistLocalSnapshot() {
+    private suspend fun persistLocalSnapshot(background: Boolean = false) {
         val session = currentSession ?: return
         val serverDocument = lastServerDocument ?: return
-        localStore.save(
-            FinanceLocalSnapshot(
-                userId = session.userId,
-                serverDocument = serverDocument,
-                pendingMutations = pendingMutations,
-                lastSuccessfulSync = mutableLastSuccessfulSync.value,
-            ),
+        val snapshot = FinanceLocalSnapshot(
+            userId = session.userId,
+            serverDocument = serverDocument,
+            pendingMutations = pendingMutations,
+            lastSuccessfulSync = mutableLastSuccessfulSync.value,
         )
+        if (background) withContext(Dispatchers.IO) { localStore.save(snapshot) }
+        else localStore.save(snapshot)
     }
 
     private suspend fun handleLoadFailure(failure: ApiResult.Failure, operation: String) {
@@ -2920,6 +2947,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         invalidateServerScopedMetadata()
         initialReadJob = null
         mutableInitialReadRetryAvailable.value = false
+        mutableStartupPhase.value = FinanceStartupPhase.ATTACH
         loadJob?.cancel()
         mutationJob?.cancel()
         loadJob = null

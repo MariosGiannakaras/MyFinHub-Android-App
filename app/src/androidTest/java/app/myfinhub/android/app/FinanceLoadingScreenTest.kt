@@ -24,6 +24,7 @@ class FinanceLoadingScreenTest {
                     retryAvailable = retryAvailable.value,
                     onRetry = { retries += 1 },
                     slowAfterMillis = 1L,
+                    phase = FinanceStartupPhase.PROJECT,
                 )
             }
         }
@@ -32,6 +33,7 @@ class FinanceLoadingScreenTest {
             composeRule.onAllNodesWithText("Η φόρτωση αργεί περισσότερο από το αναμενόμενο.")
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText("Επεξεργασία οικονομικών δεδομένων").assertIsDisplayed()
         composeRule.onNodeWithText("Δοκιμή ξανά").assertDoesNotExist()
         composeRule.runOnIdle { retryAvailable.value = true }
         composeRule.onNodeWithText("Δοκιμή ξανά").assertIsDisplayed().performClick()

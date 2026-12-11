@@ -39,10 +39,26 @@ internal fun CanonicalFinanceDocument.expenseAllocationsBetween(
     if (end < start) return emptyList()
     val identities = settingsObject().obj("categoryIdentities").values
         .filterIsInstance<JsonObject>().filter { it.string("kind") == "expense" }
-    fun JsonObject.matches(label: String): Boolean =
-        (listOfNotNull(string("label")) + array("aliases").mapNotNull {
+    // Build the normalized alias lookup once per allocation pass, rather than
+    // normalizing every identity again for every historical transaction.
+    // Keep distinct physical records: ambiguity must still fail closed.
+    val parents = mutableMapOf<String, MutableList<JsonObject>>()
+    val children = mutableMapOf<Pair<String, String>, MutableList<JsonObject>>()
+    for (record in identities) {
+        val labels = (listOfNotNull(record.string("label")) + record.array("aliases").mapNotNull {
             (it as? JsonPrimitive)?.contentOrNull
-        }).any { webBudgetCategoryKey(it) == webBudgetCategoryKey(label) }
+        }).map(::webBudgetCategoryKey).distinct()
+        val parentId = record.string("parentId")
+        val historicalParents = (listOfNotNull(parentId) + record.array("parentAliases").mapNotNull {
+            (it as? JsonPrimitive)?.contentOrNull
+        }).distinct()
+        for (label in labels) {
+            if (parentId.isNullOrEmpty()) parents.getOrPut(label) { mutableListOf() }.add(record)
+            for (id in historicalParents) {
+                children.getOrPut(id to label) { mutableListOf() }.add(record)
+            }
+        }
+    }
 
     val rows = mutableListOf<CanonicalExpenseAllocation>()
     fun add(origin: String, ordinal: Int, id: String, date: String, note: String, counterpartyId: String?,
@@ -52,17 +68,13 @@ internal fun CanonicalFinanceDocument.expenseAllocationsBetween(
         var sub = subcategory?.trim()?.takeIf(String::isNotEmpty)
         // Resolve only durable unambiguous aliases; a moved child retains the historical
         // parent (through parentAliases), rather than moving the posting to its new parent.
-        val parent = identities.filter { it.string("parentId").isNullOrEmpty() && it.matches(cat) }.singleOrNull()
+        val parent = parents[webBudgetCategoryKey(cat)]?.singleOrNull()
         if (parent != null) {
             cat = parent.string("label") ?: cat
             val subLabel = sub
             val parentId = parent.string("id")
             if (subLabel != null && parentId != null) {
-                val child = identities.filter {
-                    (it.string("parentId") == parentId || it.array("parentAliases").any { alias ->
-                        (alias as? JsonPrimitive)?.contentOrNull == parentId
-                    }) && it.matches(subLabel)
-                }.singleOrNull()
+                val child = children[parentId to webBudgetCategoryKey(subLabel)]?.singleOrNull()
                 sub = child?.string("label") ?: sub
             }
         }

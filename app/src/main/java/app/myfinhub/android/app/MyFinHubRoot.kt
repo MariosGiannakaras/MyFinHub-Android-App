@@ -210,6 +210,7 @@ fun MyFinHubRoot(
     val networkStatus by financeViewModel.networkStatus.collectAsStateWithLifecycle()
     val observedFinanceState by financeViewModel.state.collectAsStateWithLifecycle()
     val initialReadRetryAvailable by financeViewModel.initialReadRetryAvailable.collectAsStateWithLifecycle()
+    val startupPhase by financeViewModel.startupPhase.collectAsStateWithLifecycle()
     val attachedFinanceOnlineAuthority by financeViewModel.presentationOnlineAuthority.collectAsStateWithLifecycle()
     val financialProviderCatalog by financeViewModel.financialProviderCatalog.collectAsStateWithLifecycle()
     val recurringServiceAssets by financeViewModel.recurringServiceAssets.collectAsStateWithLifecycle()
@@ -582,6 +583,7 @@ fun MyFinHubRoot(
                                 cardSecretCleanupState = cardSecretCleanupState,
                                 onRetryLoad = financeViewModel::retryLoad,
                                 loadingRetryAvailable = financeSessionAuthorized && initialReadRetryAvailable,
+                                loadingPhase = if (financeSessionAuthorized) startupPhase else FinanceStartupPhase.ATTACH,
                                 onRetryMutation = financeViewModel::retryPendingMutation,
                                 onUndoPendingChange = financeViewModel::undoLatestPendingMutation,
                                 onLogout = authViewModel::logout,
@@ -777,6 +779,7 @@ private fun FinanceProductSurface(
     cardSecretCleanupState: CardSecretCleanupUiState,
     onRetryLoad: () -> Unit,
     loadingRetryAvailable: Boolean,
+    loadingPhase: FinanceStartupPhase,
     onRetryMutation: () -> Unit,
     onUndoPendingChange: () -> Unit,
     onLogout: () -> Unit,
@@ -848,6 +851,8 @@ private fun FinanceProductSurface(
         FinanceProductState.AuthRejected -> FinanceLoadingScreen(
             retryAvailable = state == FinanceProductState.Loading && loadingRetryAvailable,
             onRetry = onRetryLoad,
+            phase = loadingPhase,
+            onLogout = onLogout,
         )
 
         is FinanceProductState.Failure -> FinanceFailureScreen(
@@ -1133,6 +1138,8 @@ internal fun FinanceLoadingScreen(
     retryAvailable: Boolean,
     onRetry: () -> Unit,
     slowAfterMillis: Long = 8_000L,
+    phase: FinanceStartupPhase = FinanceStartupPhase.ATTACH,
+    onLogout: (() -> Unit)? = null,
 ) {
     var attempt by remember { mutableStateOf(0) }
     var slow by remember { mutableStateOf(false) }
@@ -1167,6 +1174,7 @@ internal fun FinanceLoadingScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center,
                     )
+                    Text(phase.label, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
                     if (retryAvailable) {
                         Text(
                             "Μπορείς να επαναλάβεις την ανάγνωση χωρίς να διαγραφούν τα τοπικά δεδομένα.",
@@ -1184,6 +1192,7 @@ internal fun FinanceLoadingScreen(
                             icon = null,
                         )
                     }
+                    if (onLogout != null) TextButton(onClick = onLogout) { Text("Αποσύνδεση") }
                 }
             }
         }

@@ -12,6 +12,8 @@ import app.myfinhub.android.core.security.AndroidKeystoreCipher
 import app.myfinhub.android.core.security.EncryptedPayload
 import app.myfinhub.android.core.security.SecureValueCipher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -229,6 +231,9 @@ class EncryptedFinanceLocalStore(
         } finally {
             plaintext.fill(0)
         }
+        // A superseded startup can finish blocking encryption after cancellation.
+        // Do not enqueue its stale encrypted snapshot into DataStore.
+        currentCoroutineContext().ensureActive()
         val ownerSlot = ownerFinanceCacheSlot(snapshot.userId)
         preferencesStore.edit { preferences ->
             if (preferences[RECOVERY_HOLD_KEY] == true ||
