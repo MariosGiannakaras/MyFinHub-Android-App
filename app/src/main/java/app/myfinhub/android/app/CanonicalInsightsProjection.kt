@@ -2,6 +2,8 @@ package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.canonicalAccounts
+import app.myfinhub.android.core.data.canonicalFinancialPosition
+import app.myfinhub.android.core.data.canonicalExpenseAnalysis
 import app.myfinhub.android.core.data.categoryTotalsBetween
 import app.myfinhub.android.core.data.canonicalOperationalFlowBetween
 import app.myfinhub.android.core.data.canonicalReportExpenseCounterparties
@@ -186,6 +188,10 @@ private fun buildInsightsScope(
             previousExpense = previous.expense,
         ),
         categories = insightCategories(document, start, end),
+        financialPosition = if (id == INSIGHTS_PERIOD_MONTH || id.startsWith("report:"))
+            document.canonicalFinancialPosition(end.toString()) else null,
+        expenseAnalysis = if (id == INSIGHTS_PERIOD_MONTH || id.startsWith("report:"))
+            document.canonicalExpenseAnalysis(YearMonth.from(end).toString(), end.toString()) else null,
         operationalReport = if ((id == INSIGHTS_PERIOD_MONTH || id.startsWith("report:"))) {
             val snapshot = document.canonicalOperationalReportSnapshot(
                 month = YearMonth.from(end).toString(),
@@ -205,6 +211,7 @@ private fun buildInsightsScope(
                 activeCreditCards = snapshot.creditCards,
                 receivables = snapshot.receivables,
                 recurring = snapshot.recurring,
+                recurringUnknownDatedCount = snapshot.recurringUnknownDatedCount,
                 savingsTotal = snapshot.savings.total,
                 savingsBySource = snapshot.savings.bySource,
                 budget = snapshot.budget,
@@ -231,6 +238,7 @@ private fun buildInsightsScope(
                 expenseVsTrailingAverage = row.expenseVsTrailingAverage,
                 recurringMonthlyTotal = row.recurringMonthlyTotal,
                 recurringBurden = row.recurringBurden,
+                recurringUnknownDatedCount = row.recurringUnknownDatedCount,
                 topCategoryName = row.topCategory?.name,
                 topCategoryAmount = row.topCategory?.amount,
                 topCategoryShare = row.topCategory?.share,

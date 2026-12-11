@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -114,6 +117,41 @@ class ProductionPublisherTests(unittest.TestCase):
             spec = publisher.build_spec(apk, 10000, "1.0.0", "123460")
         self.assertEqual(hashlib.sha256(b"apk-bytes").hexdigest(), spec.sha256)
         self.assertEqual(len(b"apk-bytes"), spec.size_bytes)
+
+    def test_github_release_notes_render_package_as_literal_markdown(self) -> None:
+        workflow = (
+            Path(__file__).resolve().parents[1]
+            / ".github/workflows/production-private-release.yml"
+        ).read_text(encoding="utf-8")
+        start = '          notes="$release_dir/RELEASE_NOTES.md"\n'
+        end = '          echo "dir=$release_dir" >> "$GITHUB_OUTPUT"'
+        self.assertEqual(1, workflow.count(start))
+        body = textwrap.dedent(start + workflow.split(start, 1)[1].split(end, 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            release_dir = Path(directory)
+            executable = release_dir / "app.myfinhub.android"
+            executable.write_text(
+                '#!/bin/bash\ntouch "$release_dir/command-executed"\n',
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", body],
+                env={
+                    **os.environ,
+                    "release_dir": directory,
+                    "VERSION_NAME": "1.0.0-rc36",
+                    "PATH": directory + os.pathsep + os.environ["PATH"],
+                },
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            notes = (release_dir / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+            self.assertTrue(notes.startswith("## MyFinHub Android 1.0.0-rc36\n\n"))
+            self.assertIn("for `app.myfinhub.android`.", notes)
+            self.assertFalse((release_dir / "command-executed").exists())
+            self.assertEqual("", result.stderr)
 
 
 if __name__ == "__main__":

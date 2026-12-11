@@ -119,6 +119,23 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun incomingTransferDuplicateAdviceIncludesOwnAccountTransfersButNotPurchases() {
+        fun row(id: String, kind: String, amount: Double, date: String = "2025-10-14") = ActivityItem(
+            id = id, dateLabel = date, kind = ActivityKind.INCOME,
+            title = "Synthetic", subtitle = "", amount = amount, accountLabel = "Bank",
+            category = null, rawDate = date, note = "Synthetic", canonicalKind = kind,
+        )
+        val rows = listOf(
+            row("income", "income", 18.73), row("own-transfer", "transfer", 18.73),
+            row("purchase", "expense", -18.73), row("different", "income", 18.74),
+            row("old", "income", 18.73, "2025-10-01"),
+        )
+        assertEquals(listOf("income", "own-transfer"),
+            bankIncomingTransferMatches(rows, 1873, LocalDate.of(2025, 10, 14)).map { it.id })
+        assertTrue(bankIncomingTransferMatches(rows, null, LocalDate.of(2025, 10, 14)).isEmpty())
+    }
+
+    @Test
     fun reviewedReceiptOnlyPrefillsDraftAndRequiresExplicitCategorySelection() {
         val initial = QuickEntryUiState()
         val reviewed = ReceiptPrefill("4.00", "2026-11-26", "Store")

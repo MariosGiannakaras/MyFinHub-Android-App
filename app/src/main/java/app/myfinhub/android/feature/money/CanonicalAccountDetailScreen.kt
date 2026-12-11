@@ -1,6 +1,5 @@
 package app.myfinhub.android.feature.money
 
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,8 +51,6 @@ import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.ActivityKind
 import app.myfinhub.android.feature.activity.matchesWebLedgerSearch
-import app.myfinhub.android.feature.utilities.AmountVisibilityPreference
-import app.myfinhub.android.feature.utilities.AppAppearancePreference
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -99,10 +95,7 @@ fun CanonicalAccountDetailScreen(
     accountMetadataSaving: Boolean = false,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val preferences = remember(context) {
-        context.applicationContext.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
-    }
-    var storedAmountsVisible by remember(context) { mutableStateOf(AmountVisibilityPreference.read(context)) }
+    val storedAmountsVisible = app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference()
     val amountsVisible = amountsVisibleOverride ?: storedAmountsVisible
     val reviewedRevision = reviewableAccountIbanRevision(
         account?.id, account?.canonicalKind, ibanRecord, accountMetadataLoaded,
@@ -182,13 +175,6 @@ fun CanonicalAccountDetailScreen(
                 }
             },
         )
-    }
-    DisposableEffect(preferences) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == AmountVisibilityPreference.KEY) storedAmountsVisible = AmountVisibilityPreference.read(context)
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     Scaffold(

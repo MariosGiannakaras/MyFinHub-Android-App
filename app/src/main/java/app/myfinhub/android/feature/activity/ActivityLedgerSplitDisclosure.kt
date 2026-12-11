@@ -32,7 +32,7 @@ internal fun ActivityLedgerSplitDisclosure(
     item: ActivityItem,
     amountsVisible: Boolean,
 ) {
-    if (item.canonicalKind != "split" || item.splitParts.size < 2) return
+    if (item.ledgerKind != "split" || item.splitParts.size < 2) return
     // Web closes the disclosure on a new parts array; this keyed state resets
     // when the original category/amount/label contents change.
     var open by remember(item.id, item.canonicalSourceOrdinal, item.splitParts) {
@@ -73,6 +73,10 @@ internal fun ActivityLedgerSplitDisclosure(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(part.displayLabel,
                                 style = MaterialTheme.typography.bodyMedium)
+                            part.reviewedKindLabel?.let { label ->
+                                Text(label, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             // Web shows both user label and the taxonomy path.
                             Text(part.categoryPath,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -1,6 +1,7 @@
 package app.myfinhub.android.feature.bankalert
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
@@ -112,6 +114,36 @@ internal fun bankSmsNotificationSettingsIntents(packageName: String, channelBloc
         // OEMs may not expose the requested settings activity.
         add(bankSmsAppPermissionsIntent(packageName))
     }
+
+/** These public Android APIs cannot inspect Samsung's proprietary sleeping-app list. */
+internal fun observeBankSmsBackground(context: Context): BankSmsBackgroundStatus = BankSmsBackgroundStatus(
+    restricted = if (Build.VERSION.SDK_INT >= 28) runCatching {
+        context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted
+    }.getOrNull() else null,
+    powerSave = runCatching {
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode
+    }.getOrNull(),
+    powerAllowlisted = runCatching {
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
+    }.getOrNull(),
+)
+
+/** Samsung publishes a user-facing deeplink to its Never sleeping apps list.
+ * Fall back to the public Android screens if One UI does not resolve it.
+ * https://developer.samsung.com/mobile/app-management.html
+ * No automatic exemption or access to the OEM list. */
+internal fun bankSmsBatteryOptimizationIntents(
+    packageName: String,
+    samsung: Boolean,
+): List<Intent> = buildList {
+    if (samsung) add(
+        Intent("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY")
+            .setPackage("com.samsung.android.lool")
+            .putExtra("activity_type", 2),
+    )
+    add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    add(bankSmsAppPermissionsIntent(packageName))
+}
 
 /** Only a user action starts Settings; try a broader public destination if an OEM rejects one. */
 internal fun startBankSmsSettings(

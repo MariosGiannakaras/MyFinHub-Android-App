@@ -1,5 +1,8 @@
 package app.myfinhub.android.feature.plan
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import app.myfinhub.android.designsystem.MyFinHubTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -74,25 +78,28 @@ class S7PlanSurfaceTest {
 
     @Test
     fun budget_saveIsChangeDriven_andBlocksDuplicateSubmitWhileInFlight() {
-        var saveCalls = 0
+        val submitted = mutableListOf<Pair<String, String>>()
         composeRule.setContent {
             MyFinHubTheme {
                 CanonicalBudget2026Screen(
                     state = state,
-                    onSaveBudget = { _, _ -> saveCalls += 1 },
+                    onSaveBudget = { limit, threshold -> submitted += limit to threshold },
                     onBack = {},
                 )
             }
         }
         composeRule.onNodeWithTag("s7_budget_save").assertIsNotEnabled()
-        composeRule.onNodeWithTag("s7_budget_limit").performTextReplacement("850")
-        // Use the Compose semantics action for the fixed bottom Save button.
-        // Espresso.closeSoftKeyboard() requires a focused activity window and
-        // can fail before testing Save on hosted emulator window transitions.
-        // Keep the enabled, exactly-once, and subsequent disabled assertions.
-        composeRule.onNodeWithTag("s7_budget_save").assertIsEnabled().performClick()
-        composeRule.runOnIdle { assertEquals(1, saveCalls) }
+        composeRule.onNodeWithTag("s7_budget_limit").performScrollTo()
+            .performTextReplacement("850")
+        composeRule.onNodeWithTag("s7_budget_limit").assertTextContains("850")
+        // Exercise the real semantic action, not a coordinate tap on the
+        // bottom bar while the IME is resizing the hosted emulator window.
+        composeRule.onNodeWithTag("s7_budget_save").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        composeRule.runOnIdle { assertEquals(listOf("850" to "80"), submitted) }
         composeRule.onNodeWithTag("s7_budget_save").assertIsNotEnabled()
+        composeRule.onNodeWithText("Αναμονή επιβεβαίωσης…").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, submitted.size) }
     }
 
     @Test

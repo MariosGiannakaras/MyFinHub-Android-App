@@ -75,21 +75,71 @@ class FinanceRepository(
         }
     }
 
-    suspend fun save(session: AuthSession, document: CanonicalFinanceDocument) {
-        // No two write requests may reuse the same optimistic server revision.
-        // An overlapping save returns without sending, rather than blind replay.
+    /** Return this attempt's published outcome, never a Ready value from another operation.
+     * A stale expected baseline, overlapping write, or superseded generation returns null.
+     * A caller must keep its durable intent until an exact, acknowledged receipt arrives. */
+    suspend fun save(
+        session: AuthSession,
+        document: CanonicalFinanceDocument,
+        expectedBaseline: CanonicalFinanceEnvelope? = null,
+        reviewedAtomicMutation: CanonicalFinanceMutation? = null,
+    ): FinanceSyncState? {
+        // Compare the reviewed baseline under the same gate that reserves the write.
+        // No overlapping write may reuse an optimistic revision.
         val started = synchronized(stateGate) {
             val ready = mutableState.value as? FinanceSyncState.Ready
-            if (ready == null || activeWriteEpoch != null) null else {
+            if (ready == null || activeWriteEpoch != null ||
+                (expectedBaseline != null && ready.envelope != expectedBaseline)) null else {
                 stateEpoch += 1
                 activeWriteEpoch = stateEpoch
                 stateEpoch to ready.envelope
             }
-        } ?: return
+        } ?: return null
         val (epoch, baseline) = started
         try {
             val nextState: FinanceSyncState =
-                if (CanonicalDataIntegrity.validateDocument(document) != null) {
+                if (CanonicalDataIntegrity.validateDocument(document) != null ||
+                    !runCatching {
+                        // The mutable API sends only state + updatedAt. Recheck against the
+                        // actual authoritative baseline, including candidates that bypassed
+                        // an ordinary mutation helper or were rebuilt during reconnect.
+                        require(document.seed == baseline.document.seed)
+                        when (reviewedAtomicMutation) {
+                            null -> {
+                                document.requireValidChangedLegacyAllocations(baseline.document)
+                                // Ordinary writes must preserve protected groups even after activation.
+                                requireUnchangedSharedPurchaseRows(
+                                    baseline.document.state.array("events"), document.state.array("events"),
+                                )
+                            }
+                            is AtomicSharedPurchaseMutation -> {
+                                require(expectedBaseline != null && SHARED_PURCHASE_WRITES_ENABLED) {
+                                    SHARED_PURCHASE_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
+                            is AtomicLoanLiabilityMutation -> {
+                                require(expectedBaseline != null && LOAN_LIABILITY_WRITES_ENABLED) {
+                                    LOAN_LIABILITY_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
+                            is ReviewedRecurringCyclePayment, is ReviewedRecurringPriceEdit,
+                            is ReviewedRecurringDefinitionEdit -> {
+                                require(expectedBaseline != null && RECURRING_CYCLE_WRITES_ENABLED) {
+                                    RECURRING_CYCLE_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
+                            is ReviewedExpenseAnalysisEdit -> {
+                                require(expectedBaseline != null && EXPENSE_ANALYSIS_WRITES_ENABLED) {
+                                    EXPENSE_ANALYSIS_DEPLOYMENT_PENDING
+                                }
+                                requireExactReviewedAtomicSave(baseline.document, document, reviewedAtomicMutation)
+                            }
+                            else -> error("Only a dedicated atomic finance recipe can authorize protected changes.")
+                        }
+                    }.isSuccess) {
                     FinanceSyncState.Error(
                         failure = ApiResult.Failure(ApiFailureKind.INVALID_DATA),
                         recoverableEnvelope = baseline,
@@ -106,7 +156,8 @@ class FinanceRepository(
                                 revision = result.value.revision,
                                 lastSavedAt = result.value.lastSavedAt,
                             )
-                            if (CanonicalDataIntegrity.validateEnvelope(envelope) == null) {
+                            if (CanonicalDataIntegrity.validateEnvelope(envelope) == null &&
+                                pendingBatchReceiptMatches(baseline, document, envelope)) {
                                 FinanceSyncState.Ready(envelope)
                             } else {
                                 FinanceSyncState.Error(
@@ -127,11 +178,12 @@ class FinanceRepository(
                         }
                     }
                 }
-            synchronized(stateGate) {
+            return synchronized(stateGate) {
                 // Ignore an old account's or old generation's response after clear/reload.
                 if (stateEpoch == epoch && activeWriteEpoch == epoch) {
                     mutableState.value = nextState
-                }
+                    nextState
+                } else null
             }
         } finally {
             synchronized(stateGate) {

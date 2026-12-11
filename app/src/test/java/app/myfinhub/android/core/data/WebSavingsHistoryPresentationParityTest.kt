@@ -12,11 +12,11 @@ class WebSavingsHistoryPresentationParityTest {
     private val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
       {"seed":{"transactions":[
         {"id":"old-a","date":"2026-10-02","type":"expense","amount":12,
-         "note":"Pay & Save","fromAccountId":"cash","toAccountId":"savings"},
+         "note":"Pay & Save","category":"Pay & Save","fromAccountId":"cash","toAccountId":"savings"},
         {"id":"dup","date":"2026-10-04","type":"expense","amount":7,
          "category":"Pay Save","note":"","fromAccountId":"cash"},
         {"id":"future","date":"2026-10-29","type":"expense","amount":99,
-         "note":"Pay & Save"}
+         "note":"Pay & Save","category":"Pay & Save"}
       ]},"state":{"events":[
         {"id":"dup","date":"2026-10-05","kind":"saving_cash_offset","amount":20,
          "savingAmount":0,"savingSource":"pay_and_save","note":"Pay & Save"},

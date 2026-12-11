@@ -79,10 +79,21 @@ class WebLinkedLoanPaymentMutationParityTest {
         assertEquals("regular",paid.canonicalEvents().single().loanId)
     }
 
-    @Test fun liabilityModeIsCardPaymentLinkedToLoanButNotToUnrelatedCard() {
-        val mutation = createCanonicalLoanPaymentMutation(document,"liability","2026-10-17",
-            "salary","loan-liability",now,actualAmount=71.25)
-        val paid = mutation.apply(document)
+    /** Already deployed legacy generic liability postings are read-only source facts. */
+    private fun historicalLiability(): CanonicalFinanceDocument {
+        val event = Json.parseToJsonElement("""
+            {"id":"loan-liability","kind":"card_payment","date":"2026-10-17","amount":71.25,
+             "note":"Δόση: Υποχρέωση","loanId":"liability","installmentCount":1,
+             "fromAccountId":"salary","legs":[{"accountId":"salary","amount":-71.25},
+              {"accountId":"credit-card","amount":71.25}],"creditDelta":71.25,
+             "source":"user","createdAt":"2026-10-17T10:00:00Z","updatedAt":"2026-10-17T10:00:00Z"}
+        """.trimIndent()).jsonObject
+        return CanonicalFinanceDocument(document.raw.updated("state",
+            document.state.updated("events", JsonArray(listOf(event)))))
+    }
+
+    @Test fun historicalLiabilityRemainsReadableButNewAndEditedPostingRejected() {
+        val paid = historicalLiability()
         val event = paid.canonicalEvents().single()
         assertEquals("card_payment",event.kind)
         assertEquals("liability",event.loanId)
@@ -94,7 +105,43 @@ class WebLinkedLoanPaymentMutationParityTest {
         assertEquals(168.75,paid.canonicalLoanBalanceRows("2026-10-17")
             .first { it.id=="liability" }.remaining,0.001)
         assertEquals(0.0,paid.monthlyFlow("2026-10").expense,0.001)
-        assertEquals(paid.raw,mutation.apply(paid).raw)
+        assertEquals(828.75,paid.accountBalances("2026-10-17").getValue("salary"),0.001)
+        assertEquals(1,paid.canonicalLoanPaymentHistory().getValue("liability").size)
+        assertNull(loanPaymentCorrectionFields(raw(paid)))
+        assertTrue("loan-liability" !in paid.correctableEventSnapshots())
+        assertThrows(IllegalArgumentException::class.java) {
+            createCanonicalLoanPaymentMutation(document,"liability","2026-10-17",
+                "salary","new-liability",now,actualAmount=71.25)
+        }
+        val replay = AppendCanonicalEvent(raw(paid),now)
+        assertEquals(paid.raw,replay.apply(paid).raw) // exact previously accepted receipt
+        val pending = PendingCanonicalMutationIntent.fromMutation(replay, "historical-receipt")
+        assertTrue(pending.isSatisfiedBy(paid))
+        assertThrows(IllegalArgumentException::class.java) { replay.apply(document) }
+        val different = AppendCanonicalEvent(raw(paid).updated("note", JsonPrimitive("conflict")), now)
+        assertThrows(IllegalArgumentException::class.java) { different.apply(paid) }
+        val duplicate = paid.copy(raw = paid.raw.updated("state", paid.state.updated("events",
+            JsonArray(paid.state.array("events") + raw(paid)))))
+        assertTrue(!pending.isSatisfiedBy(duplicate))
+        assertThrows(IllegalArgumentException::class.java) { replay.apply(duplicate) }
+        val referenced = JsonObject(mapOf("id" to JsonPrimitive("ref"),
+            "repaymentForEventId" to JsonPrimitive("loan-liability")))
+        val grouped = paid.copy(raw = paid.raw.updated("state", paid.state.updated("events",
+            JsonArray(paid.state.array("events") + referenced))))
+        assertTrue(!pending.isSatisfiedBy(grouped))
+        assertThrows(IllegalArgumentException::class.java) { replay.apply(grouped) }
+        assertThrows(IllegalArgumentException::class.java) {
+            paid.withMutableState(paid.state.updated("events",JsonArray(listOf(
+                raw(paid).updated("note",JsonPrimitive("Changed"))))),now)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            EditCanonicalActivity("loan-liability","Changed","",now).apply(paid)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DeleteCanonicalActivity("loan-liability",now).apply(paid)
+        }
+        val unrelated = paid.state.updated("settings",JsonObject(mapOf("newSetting" to JsonPrimitive(true))))
+        assertEquals(raw(paid),raw(paid.withMutableState(unrelated,now)))
     }
 
     @Test fun selfLoanReturnsMoneyToSavingsAndCountsOnlyRecognizableTransfer() {
@@ -179,20 +226,7 @@ class WebLinkedLoanPaymentMutationParityTest {
         assertEquals(2, fixed.canonicalLoanPaymentHistory().getValue("regular").size)
     }
 
-    @Test fun liabilityAndSelfLoanCorrectionRetainKindAndLedgerSemantics() {
-        val paid = createCanonicalLoanPaymentMutation(document, "liability", "2026-10-17", "salary",
-            "liability-event", now, actualAmount = 71.25).apply(document)
-        val edit = correction(paid, "liability-event") { it.copy(amount = 115.10, installmentCount = 2) }
-        val fixed = edit.apply(paid)
-        assertEquals("card_payment", raw(fixed).string("kind"))
-        assertNull(raw(fixed).string("cardId"))
-        assertNull(raw(fixed).string("statementId"))
-        assertEquals(115.10, raw(fixed).number("creditDelta")!!, 0.001)
-        assertEquals(124.90, fixed.canonicalLoanBalanceRows().single { it.id == "liability" }.remaining, 0.001)
-        assertEquals(0.0, fixed.monthlyFlow("2026-10").expense, 0.001)
-        assertTrue(runCatching { correction(paid, "liability-event") {
-            it.copy(cardId = "unrelated-card")
-        }.apply(paid) }.isFailure)
+    @Test fun selfLoanCorrectionRetainsKindAndLedgerSemantics() {
         val returned = createCanonicalLoanPaymentMutation(document, "help", "2026-10-17", "salary",
             "return-event", now, actualAmount = 60.0).apply(document)
         val returnEdit = correction(returned, "return-event") { it.copy(amount = 73.47) }

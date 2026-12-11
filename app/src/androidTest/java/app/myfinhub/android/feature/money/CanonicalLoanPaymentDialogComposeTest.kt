@@ -52,6 +52,19 @@ class CanonicalLoanPaymentDialogComposeTest {
     }
 
 
+    @Test fun unsupportedLiabilityPaymentShowsReasonAndNoPaymentAction() {
+        var posts = 0
+        val state = MoneyUiState(accounts = accounts, loanOutstanding = 180.0,
+            loans = listOf(LoanItem("liability", "Υποχρέωση", "", 180.0, 60.0, "", 240.0,
+                remainingInstallments = 3, totalInstallments = 4, liabilityRepayment = true)))
+        rule.setContent { MyFinHubTheme {
+            CanonicalLoansScreen(state, onBack = {}, onRecordPayment = { _, _, _, _, _, _ -> posts++ })
+        } }
+        rule.onNodeWithTag("loan_payment_unsupported_liability").assertExists()
+        rule.onNodeWithTag("loan_record_payment_liability").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(0, posts) }
+    }
+
     @Test fun loanSegmentsPresentHonestPaidCountWithNoExtraMoneyMutation() {
         val state=MoneyUiState(accounts=accounts,loanOutstanding=200.0,
             loans=listOf(LoanItem("progress","Laptop","",200.0,50.0,"",300.0,

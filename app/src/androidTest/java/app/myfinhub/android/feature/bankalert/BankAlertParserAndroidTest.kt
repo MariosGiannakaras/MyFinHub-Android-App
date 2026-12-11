@@ -47,6 +47,23 @@ class BankAlertParserAndroidTest {
         }
     }
 
+    @Test fun incomingTransferWorksWithAndroidIcuButCollapsedTextRemainsManualOnly() {
+        val text = """
+            ALERT-ΕΙΣΕΡΧΟΜΕΝΟ ΕΜΒΑΣΜΑ
+            14/10/25 09:42
+            ΛΟΓ/ΜΟΣ:TEST ACCOUNT
+            ΠΟΣΟ=18.73 EUR (ΠΙ)
+            ΛΟΓ.ΥΠΟΛ=650.25
+            ΔΙΑΘ.ΥΠΟΛ=612.40
+        """.trimIndent()
+        assertEquals(BankAlertParser.Kind.INCOMING_TRANSFER, BankAlertParser.parseIncomingPiraeus(text)?.kind)
+        val copied = text.replace("\n", "\u202f")
+        assertEquals(1873L, requireNotNull(BankAlertParser.parse(copied)).cents)
+        assertNull(BankAlertParser.parseIncomingPiraeus(copied))
+        assertNull(BankAlertParser.parse(text.replace("(ΠΙ)", "(ΧΡ)")))
+        assertNull(BankAlertParser.parse(text + "\nOTP 123456"))
+    }
+
     @Test fun genericPurchaseAndWithdrawalStillReachManualParser() {
         val purchase = requireNotNull(BankAlertParser.parse(
             "Πειραιώς; Αγορά; κάρτα ****1234; 26/11/2026 14:35; 4,50 EUR; Έμπορος: TEST COFFEE; Χώρα: GR",

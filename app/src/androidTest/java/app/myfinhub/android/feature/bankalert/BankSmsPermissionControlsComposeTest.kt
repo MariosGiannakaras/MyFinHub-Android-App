@@ -3,13 +3,17 @@ package app.myfinhub.android.feature.bankalert
 import android.content.ActivityNotFoundException
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.myfinhub.android.AuthTestActivity
 import app.myfinhub.android.designsystem.MyFinHubTheme
@@ -100,6 +104,35 @@ class BankSmsPermissionControlsComposeTest {
     }
 
     @Test
+    fun backgroundDiagnosticsAreReadOnlyAndSettingsRequireCurrentAuthority() {
+        val status = mutableStateOf(BankSmsBackgroundStatus(true, true, false))
+        val authorized = mutableStateOf(true)
+        val actions = mutableListOf<String>()
+        composeRule.setContent {
+            MyFinHubTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    BankSmsBackgroundControls(status.value, authorized.value,
+                        { actions.add("app") }, { actions.add("optimization") })
+                }
+            }
+        }
+        composeRule.onNodeWithTag("bank_sms_background_restricted").assertTextContains("ενεργός περιορισμός", substring = true)
+        composeRule.onNodeWithTag("bank_sms_power_save").assertTextContains(": ενεργή", substring = true)
+        composeRule.onNodeWithTag("bank_sms_power_optimization").assertTextContains("δεν σημαίνει αποκλεισμό SMS", substring = true)
+        composeRule.onNodeWithTag("bank_sms_background_app_settings").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bank_sms_background_optimization_settings").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("app", "optimization"), actions)
+            status.value = BankSmsBackgroundStatus(false, false, true)
+            authorized.value = false
+        }
+        composeRule.onNodeWithTag("bank_sms_background_restricted").assertTextContains("δεν αναφέρθηκε", substring = true)
+        composeRule.onNodeWithTag("bank_sms_power_optimization").assertTextContains("εξαίρεση ενεργή", substring = true)
+        composeRule.onNodeWithTag("bank_sms_background_app_settings").assertIsNotEnabled()
+        composeRule.onNodeWithTag("bank_sms_background_optimization_settings").assertIsNotEnabled()
+    }
+
+    @Test
     fun settingsIntentsAreAppScopedAndFallbackStopsAtFirstSuccess() {
         val pkg = "app.myfinhub.android"
         val sms = bankSmsAppPermissionsIntent(pkg)
@@ -115,6 +148,15 @@ class BankSmsPermissionControlsComposeTest {
         assertEquals("bank_sms_review_v1", channel[0].getStringExtra(Settings.EXTRA_CHANNEL_ID))
         assertEquals(pkg, channel[1].getStringExtra(Settings.EXTRA_APP_PACKAGE))
         assertEquals("package:$pkg", channel[2].dataString)
+        val battery = bankSmsBatteryOptimizationIntents(pkg, samsung = false)
+        assertEquals(listOf(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS), battery.map { it.action })
+        assertEquals("package:$pkg", battery[1].dataString)
+        val samsung = bankSmsBatteryOptimizationIntents(pkg, samsung = true)
+        assertEquals("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY", samsung.first().action)
+        assertEquals("com.samsung.android.lool", samsung.first().`package`)
+        assertEquals(2, samsung.first().getIntExtra("activity_type", -1))
+        assertEquals(battery.map { it.action }, samsung.drop(1).map { it.action })
         val attempted = mutableListOf<String?>()
         assertTrue(startBankSmsSettings(channel, { true }) {
             attempted.add(it.action)
@@ -138,6 +180,12 @@ class BankSmsPermissionControlsComposeTest {
             throw ActivityNotFoundException()
         })
         assertEquals(listOf(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS), attempted)
+        attempted.clear()
+        assertTrue(startBankSmsSettings(samsung, { true }) {
+            attempted.add(it.action)
+            if (it.action == samsung.first().action) throw ActivityNotFoundException()
+        })
+        assertEquals(samsung.take(2).map { it.action }, attempted)
     }
 
 }

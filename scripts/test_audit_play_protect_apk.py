@@ -79,10 +79,10 @@ class PublishedApkAuditTests(unittest.TestCase):
         self.assertEqual([], difference["removed"])
 
     def test_hardened_release_rejects_unattended_install_permission(self):
-        for label in ("rc18", "rc20", "rc21", "rc22", "rc23", "rc24", "rc25", "rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34"):
+        for label in ("rc18", "rc20", "rc21", "rc22", "rc23", "rc24", "rc25", "rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35", "rc36"):
             name, code, _ = RELEASES[label]
             badging = f"package: name='app.myfinhub.android' versionCode='{code}' versionName='{name}'"
-            if label in ("rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34"):
+            if label in ("rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35", "rc36"):
                 badging += "\nsdkVersion:'26'\ntargetSdkVersion:'37'\n"
             permissions = f"uses-permission: name='{UNATTENDED_INSTALL_PERMISSION}'"
             with self.subTest(label=label), patch("audit_play_protect_apk.run", side_effect=[badging, permissions]):
@@ -388,103 +388,78 @@ class PublishedApkAuditTests(unittest.TestCase):
                 with self.assertRaises(AuditError):
                     apk_check(self.apk(), RELEASES["rc32"], signer, "aapt", "apksigner")
 
-    def test_rc33_same_permissions_and_executable_delta(self):
+    def _assert_same_permissions_and_executable_delta(self, older, newer):
         signer = "a" * 64
         old = {"signer": signer, "perms": sorted(PRIVATE_SMS_RECOVERY_PERMISSIONS),
-               "version": "1.0.0-rc32", "size": 1, "entries": 2, "dex": 1, "digest": "a" * 64}
-        new = {**old, "version": "1.0.0-rc33", "digest": "b" * 64}
+               "version": f"1.0.0-{older}", "size": 1, "entries": 2, "dex": 1, "digest": "a" * 64}
+        new = {**old, "version": f"1.0.0-{newer}", "digest": "b" * 64}
         diff = {"added": [], "removed": [], "changed": ["classes.dex"]}
         self.assertIn("Added permissions: none", report(old, new, diff))
         with self.assertRaisesRegex(AuditError, "permission set differs"):
             report(old, {**new, "perms": sorted(PRIVATE_SMS_PERMISSIONS)}, diff)
         with self.assertRaisesRegex(AuditError, "executable DEX delta"):
             report(old, new, {**diff, "changed": ["AndroidManifest.xml"]})
-        name, code, _ = RELEASES["rc33"]
+        name, code, _ = RELEASES[newer]
         badging = f"package: name='app.myfinhub.android' versionCode='{code}' versionName='{name}'\nsdkVersion:'26'\ntargetSdkVersion:'37'\n"
         with patch("audit_play_protect_apk.run", return_value=badging.replace("targetSdkVersion:'37'", "targetSdkVersion:'36'")):
             with self.assertRaisesRegex(AuditError, "SDK declaration mismatch"):
-                apk_check(self.apk(), RELEASES["rc33"], signer, "aapt", "apksigner")
+                apk_check(self.apk(), RELEASES[newer], signer, "aapt", "apksigner")
         dump = lambda perms: "\n".join(f"uses-permission: name='{permission}'" for permission in sorted(perms))
         with patch("audit_play_protect_apk.run", side_effect=[
             badging, dump(PRIVATE_SMS_RECOVERY_PERMISSIONS), "manifest",
             "Signer #1 certificate SHA-256 digest: " + signer,
         ]), patch("audit_play_protect_apk.receipt_provider_check") as provider, patch("audit_play_protect_apk.bank_sms_receiver_check") as receiver:
             self.assertEqual((signer, sorted(PRIVATE_SMS_RECOVERY_PERMISSIONS)),
-                             apk_check(self.apk(), RELEASES["rc33"], signer, "aapt", "apksigner"))
+                             apk_check(self.apk(), RELEASES[newer], signer, "aapt", "apksigner"))
             provider.assert_called_once_with("manifest")
             receiver.assert_called_once_with("manifest")
         for perms in (PRIVATE_SMS_PERMISSIONS, PRIVATE_SMS_RECOVERY_PERMISSIONS | {"android.permission.SEND_SMS"}):
             with self.subTest(perms=perms), patch("audit_play_protect_apk.run", side_effect=[badging, dump(perms)]):
                 with self.assertRaises(AuditError):
-                    apk_check(self.apk(), RELEASES["rc33"], signer, "aapt", "apksigner")
+                    apk_check(self.apk(), RELEASES[newer], signer, "aapt", "apksigner")
+
+    def _assert_metadata_source_must_match_tested_tag(self, version, code, source):
+        file = self.apk()
+        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+        metadata = self.root / "metadata.json"
+        data = {
+            "version_name": version, "version_code": code,
+            "direct_apk_size_bytes": file.stat().st_size, "direct_apk_sha256": digest,
+            "signer_certificate_sha256": "a" * 64,
+            "source_sha": source,
+        }
+        release = (version, code, digest)
+        metadata.write_text(json.dumps(data))
+        self.assertEqual((digest, "a" * 64), metadata_check(file, metadata, release))
+        for bad in (None, "0" * 40):
+            with self.subTest(source_sha=bad):
+                metadata.write_text(json.dumps({**data, "source_sha": bad}))
+                with self.assertRaisesRegex(AuditError, "source SHA mismatch"):
+                    metadata_check(file, metadata, release)
+
+    def test_rc33_same_permissions_and_executable_delta(self):
+        self._assert_same_permissions_and_executable_delta("rc32", "rc33")
 
     def test_rc33_metadata_source_must_match_tested_tag(self):
-        file = self.apk()
-        digest = hashlib.sha256(file.read_bytes()).hexdigest()
-        metadata = self.root / "metadata.json"
-        data = {
-            "version_name": "1.0.0-rc33", "version_code": 10032,
-            "direct_apk_size_bytes": file.stat().st_size, "direct_apk_sha256": digest,
-            "signer_certificate_sha256": "a" * 64,
-            "source_sha": "599099184e14d2782d72c3ebd5e0bd25abe480c4",
-        }
-        release = ("1.0.0-rc33", 10032, digest)
-        metadata.write_text(json.dumps(data))
-        self.assertEqual((digest, "a" * 64), metadata_check(file, metadata, release))
-        for bad in (None, "0" * 40):
-            with self.subTest(source_sha=bad):
-                metadata.write_text(json.dumps({**data, "source_sha": bad}))
-                with self.assertRaisesRegex(AuditError, "source SHA mismatch"):
-                    metadata_check(file, metadata, release)
+        self._assert_metadata_source_must_match_tested_tag("1.0.0-rc33", 10032, "599099184e14d2782d72c3ebd5e0bd25abe480c4")
 
     def test_rc34_same_permissions_and_executable_delta(self):
-        signer = "a" * 64
-        old = {"signer": signer, "perms": sorted(PRIVATE_SMS_RECOVERY_PERMISSIONS),
-               "version": "1.0.0-rc33", "size": 1, "entries": 2, "dex": 1, "digest": "a" * 64}
-        new = {**old, "version": "1.0.0-rc34", "digest": "b" * 64}
-        diff = {"added": [], "removed": [], "changed": ["classes.dex"]}
-        self.assertIn("Added permissions: none", report(old, new, diff))
-        with self.assertRaisesRegex(AuditError, "permission set differs"):
-            report(old, {**new, "perms": sorted(PRIVATE_SMS_PERMISSIONS)}, diff)
-        with self.assertRaisesRegex(AuditError, "executable DEX delta"):
-            report(old, new, {**diff, "changed": ["AndroidManifest.xml"]})
-        name, code, _ = RELEASES["rc34"]
-        badging = f"package: name='app.myfinhub.android' versionCode='{code}' versionName='{name}'\nsdkVersion:'26'\ntargetSdkVersion:'37'\n"
-        with patch("audit_play_protect_apk.run", return_value=badging.replace("targetSdkVersion:'37'", "targetSdkVersion:'36'")):
-            with self.assertRaisesRegex(AuditError, "SDK declaration mismatch"):
-                apk_check(self.apk(), RELEASES["rc34"], signer, "aapt", "apksigner")
-        dump = lambda perms: "\n".join(f"uses-permission: name='{permission}'" for permission in sorted(perms))
-        with patch("audit_play_protect_apk.run", side_effect=[
-            badging, dump(PRIVATE_SMS_RECOVERY_PERMISSIONS), "manifest",
-            "Signer #1 certificate SHA-256 digest: " + signer,
-        ]), patch("audit_play_protect_apk.receipt_provider_check") as provider, patch("audit_play_protect_apk.bank_sms_receiver_check") as receiver:
-            self.assertEqual((signer, sorted(PRIVATE_SMS_RECOVERY_PERMISSIONS)),
-                             apk_check(self.apk(), RELEASES["rc34"], signer, "aapt", "apksigner"))
-            provider.assert_called_once_with("manifest")
-            receiver.assert_called_once_with("manifest")
-        for perms in (PRIVATE_SMS_PERMISSIONS, PRIVATE_SMS_RECOVERY_PERMISSIONS | {"android.permission.SEND_SMS"}):
-            with self.subTest(perms=perms), patch("audit_play_protect_apk.run", side_effect=[badging, dump(perms)]):
-                with self.assertRaises(AuditError):
-                    apk_check(self.apk(), RELEASES["rc34"], signer, "aapt", "apksigner")
+        self._assert_same_permissions_and_executable_delta("rc33", "rc34")
 
     def test_rc34_metadata_source_must_match_tested_tag(self):
-        file = self.apk()
-        digest = hashlib.sha256(file.read_bytes()).hexdigest()
-        metadata = self.root / "metadata.json"
-        data = {
-            "version_name": "1.0.0-rc34", "version_code": 10033,
-            "direct_apk_size_bytes": file.stat().st_size, "direct_apk_sha256": digest,
-            "signer_certificate_sha256": "a" * 64,
-            "source_sha": "88b7b4384aeeb352aabafe3ceaabf1f493643f60",
-        }
-        release = ("1.0.0-rc34", 10033, digest)
-        metadata.write_text(json.dumps(data))
-        self.assertEqual((digest, "a" * 64), metadata_check(file, metadata, release))
-        for bad in (None, "0" * 40):
-            with self.subTest(source_sha=bad):
-                metadata.write_text(json.dumps({**data, "source_sha": bad}))
-                with self.assertRaisesRegex(AuditError, "source SHA mismatch"):
-                    metadata_check(file, metadata, release)
+        self._assert_metadata_source_must_match_tested_tag("1.0.0-rc34", 10033, "88b7b4384aeeb352aabafe3ceaabf1f493643f60")
+
+    def test_rc35_same_permissions_and_executable_delta(self):
+        self._assert_same_permissions_and_executable_delta("rc34", "rc35")
+
+    def test_rc35_metadata_source_must_match_tested_tag(self):
+        self._assert_metadata_source_must_match_tested_tag("1.0.0-rc35", 10034, "014574b09c19ddf384f8bf99d91f0b5d02acf4c3")
+
+    def test_rc36_same_permissions_and_executable_delta(self):
+        self._assert_same_permissions_and_executable_delta("rc35", "rc36")
+
+    def test_rc36_metadata_source_must_match_tested_tag(self):
+        self._assert_metadata_source_must_match_tested_tag("1.0.0-rc36", 10035, "56630b6b102776392851511f6abd39f72796ef75")
 
     def test_signer_continuity_required(self):
         a = {"signer": "a" * 64, "perms": [], "version": "rc16", "size": 1,

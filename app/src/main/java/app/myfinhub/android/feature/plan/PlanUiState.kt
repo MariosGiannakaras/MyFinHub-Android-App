@@ -3,6 +3,9 @@ package app.myfinhub.android.feature.plan
 import androidx.lifecycle.ViewModel
 import kotlinx.serialization.json.JsonObject
 import app.myfinhub.android.core.data.CanonicalCashFlowForecast
+import app.myfinhub.android.core.data.CanonicalRecurringEditSource
+import app.myfinhub.android.core.data.RecurringPriceChangeDraft
+import app.myfinhub.android.core.data.RecurringDefinitionChange
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +65,33 @@ data class RecurringManageItem(
     val subcategory: String? = null,
     /** Append-only to preserve older positional screen/demo constructors. */
     val amountValidationError: String? = null,
+    val explicitCyclePayment: Boolean = false,
+    val hasDatedPriceHistory: Boolean = false,
+    val datedPricePoints: List<RecurringPricePointRow> = emptyList(),
+    val priceEditSource: CanonicalRecurringEditSource? = null,
+    val priceReviewAsOf: String = "",
+    /** Advisory overdue cycle, separate from the next scheduled date. */
+    val overdueDueDateIso: String? = null,
+)
+
+data class RecurringDefinitionEditRequest(
+    val recurringId: String,
+    val source: CanonicalRecurringEditSource,
+    val change: RecurringDefinitionChange,
+)
+
+data class RecurringPriceEditRequest(
+    val recurringId: String,
+    val source: CanonicalRecurringEditSource,
+    val draft: RecurringPriceChangeDraft,
+)
+
+data class RecurringPricePointRow(
+    val effectiveDateIso: String,
+    val amount: Double,
+    val estimated: Boolean,
+    val estimateMin: Double? = null,
+    val estimateMax: Double? = null,
 )
 
 /** Web actual payments: no additional persisted finance data. */
@@ -69,6 +99,9 @@ data class RecurringActualPaymentRow(
     val eventId: String,
     val dateIso: String,
     val amount: Double,
+    val legacyTransactionId: String? = null,
+    val cycleDueDateIso: String? = null,
+    val cycleSettled: Boolean? = null,
 )
 
 data class ScheduledManageItem(

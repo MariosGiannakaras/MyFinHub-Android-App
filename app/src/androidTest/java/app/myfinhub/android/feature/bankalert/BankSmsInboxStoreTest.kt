@@ -36,6 +36,41 @@ class BankSmsInboxStoreTest {
     """.trimIndent()
 
 
+    @Test fun incomingTransferUsesExistingOwnerQueueAndDeduplicationWithoutAccountHint() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owner = "synthetic-transfer-${UUID.randomUUID()}"
+        val directory = File(context.noBackupFilesDir, "inbox-transfer-test-${UUID.randomUUID()}")
+        val store = BankSmsInboxStore(context, directory, notificationGateway = RecordingBankNotification())
+        val transfer = """
+            ALERT-ΕΙΣΕΡΧΟΜΕΝΟ ΕΜΒΑΣΜΑ
+            14/10/25 09:42
+            ΛΟΓ/ΜΟΣ:TEST ACCOUNT
+            ΠΟΣΟ=18.73 EUR (ΠΙ)
+            ΛΟΓ.ΥΠΟΛ=650.25
+            ΔΙΑΘ.ΥΠΟΛ=612.40
+        """.trimIndent()
+        try {
+            store.disable()
+            assertTrue(store.enable(owner))
+            val consent = requireNotNull(store.captureConsent())
+            assertEquals(BankSmsAdmission.UNSUPPORTED, store.admit(consent, "Other", 100, transfer))
+            assertEquals(BankSmsAdmission.ADDED, store.admit(consent, "Piraeus", 100, transfer))
+            assertEquals(BankSmsAdmission.DUPLICATE, store.admit(consent, "Piraeus", 100, transfer))
+            val row = store.list(owner).single()
+            assertEquals(BankAlertParser.Kind.INCOMING_TRANSFER, row.alert().kind)
+            assertEquals(1873L, row.cents)
+            assertEquals("", row.alert().accountHint)
+            assertEquals(BankAlertParser.INCOMING_TRANSFER_DESCRIPTION, row.merchant)
+            assertTrue(store.list("different-owner").isEmpty())
+            assertTrue(store.enableRecovery(owner))
+            val recovery = requireNotNull(store.recoveryConsent(owner))
+            assertEquals(BankSmsAdmission.DUPLICATE, store.receiveRecovered(owner, recovery, "Piraeus", 100, transfer))
+            store.reconcileConfirmed(owner, setOf(row.eventId))
+            assertTrue(store.list(owner).isEmpty())
+            assertEquals(BankSmsAdmission.DUPLICATE, store.receiveRecovered(owner, recovery, "Piraeus", 100, transfer))
+        } finally { store.disable(); directory.deleteRecursively() }
+    }
+
     @Test fun genericNotificationTracksCurrentConsentAndDurablePendingQueue() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val owner = "synthetic-notice-${UUID.randomUUID()}"

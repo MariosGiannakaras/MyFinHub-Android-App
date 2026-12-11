@@ -10,8 +10,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.provider.MediaStore
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,6 +31,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -69,21 +75,74 @@ class ReceiptLaunchComposeTest {
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
-    private fun showHost() {
+    private fun showHost(copyBeforeOpening: (() -> Unit)? = null) {
         val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE, "test-owner", AssuranceLevel.AAL2)
+        val showReceiptHost = mutableStateOf(copyBeforeOpening == null)
+        val copied = mutableStateOf(false)
         composeRule.setContent {
             MyFinHubTheme {
-                ReceiptImportHost(
-                    auth = AuthShellUiState.Ready(owner),
-                    authorized = true,
-                    activityItems = emptyList(),
-                    currentOwnerMayEdit = { it == owner.userId },
-                ) {
-                    ProductionQuickEntryScreen(QuickEntryUiState(), {}, {})
+                if (!showReceiptHost.value) {
+                    // Simulate the user's visible copy action before opening
+                    // the app's autofocus/IME. No clipboard access override.
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (!copied.value) Button(
+                            onClick = {
+                                requireNotNull(copyBeforeOpening).invoke()
+                                copied.value = true
+                            },
+                            modifier = Modifier.testTag("test_copy_before_receipt"),
+                        ) { Text("Αντιγραφή SMS") }
+                        else Button(
+                            onClick = { showReceiptHost.value = true },
+                            modifier = Modifier.testTag("test_open_after_copy"),
+                        ) { Text("Άνοιγμα εφαρμογής") }
+                    }
+                } else {
+                    ReceiptImportHost(
+                        auth = AuthShellUiState.Ready(owner),
+                        authorized = true,
+                        activityItems = emptyList(),
+                        currentOwnerMayEdit = { it == owner.userId },
+                    ) {
+                        ProductionQuickEntryScreen(QuickEntryUiState(), {}, {})
+                    }
                 }
             }
         }
         composeRule.waitForIdle()
+        if (copyBeforeOpening != null) {
+            composeRule.onNodeWithTag("test_copy_before_receipt").assertIsDisplayed()
+                .performTouchInput { click() }
+            // The clipboard overlay may temporarily own focus. This button is
+            // test-only navigation within the same activity, not the production
+            // paste action. Advance that visible harness callback directly;
+            // the real SMS dialog still must acquire app-window focus, read the
+            // exact Android clipboard content and accept a genuine touch paste.
+            // Never fabricate focus, grant clipboard access, or fake the read.
+            composeRule.onNodeWithTag("test_open_after_copy").assertIsDisplayed()
+                .performClick()
+            composeRule.onNodeWithTag("quick_entry_receipt").assertExists()
+        }
+    }
+
+    @Test
+    fun receiptChooserKeepsAllImportAndManagementActionsReachable() {
+        showHost()
+        composeRule.onNodeWithTag("quick_entry_receipt").performScrollTo().performClick()
+        composeRule.onNodeWithText("Εισαγωγή απόδειξης ή SMS").assertIsDisplayed()
+        listOf(
+            "receipt_scan_qr",
+            "receipt_camera",
+            "receipt_gallery",
+            "receipt_open_inbox",
+            "bank_sms_inbox",
+            "bank_alert_aliases",
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        }
+        composeRule.onNodeWithText("Ακύρωση").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Εισαγωγή απόδειξης ή SMS").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_entry_receipt").assertExists()
     }
 
     private fun startReceipt(tag: String) {
@@ -93,6 +152,74 @@ class ReceiptLaunchComposeTest {
             // The redesigned inbox keeps the manual fallback fixed, outside the scrolling list.
             composeRule.onNodeWithTag(tag).assertIsDisplayed().performClick()
         } else composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+    }
+
+    /**
+     * Follow the matching semantics node to its backing Android View and enclosing
+     * Compose dialog. Other attached windows (including a departing inbox) must not
+     * prevent selecting this exact SMS window. Clipboard permission is checked
+     * by Android for the foreground application, not for one particular decor
+     * view. Require real focus in an attached app-owned window and subsequently
+     * require an actual system clipboard read; never grant access or fake a paste.
+     */
+    @androidx.annotation.RequiresApi(29)
+    private fun awaitSmsDialogWindow(tag: String, requireFocus: Boolean): android.view.Window {
+        var matched: android.view.Window? = null
+        var observation = "no matching semantics node"
+        try {
+            composeRule.waitUntil(timeoutMillis = if (requireFocus) 20_000 else 10_000) {
+                val nodes = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes()
+                val node = nodes.singleOrNull()
+                if (node == null) {
+                    observation = "matching nodes: ${nodes.size}"
+                    return@waitUntil false
+                }
+                matched = composeRule.runOnIdle {
+                    val rootView = (node.root as? androidx.compose.ui.platform.ViewRootForTest)?.view
+                    if (rootView == null || !rootView.isAttachedToWindow || !rootView.isShown) {
+                        observation = "matching Compose root not attached/shown"
+                        return@runOnIdle null
+                    }
+                    var parent: android.view.View? = rootView
+                    while (parent != null && parent !is androidx.compose.ui.window.DialogWindowProvider) {
+                        parent = parent.parent as? android.view.View
+                    }
+                    val window = (parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                    if (window == null || !window.decorView.isAttachedToWindow || !window.decorView.isShown) {
+                        observation = "matching dialog not attached/shown"
+                        return@runOnIdle null
+                    }
+                    val hostDecor = composeRule.activity.window.decorView
+                    val dialogFocused = window.decorView.hasWindowFocus() || rootView.hasWindowFocus()
+                    val hostFocused = hostDecor.isAttachedToWindow && hostDecor.isShown && hostDecor.hasWindowFocus()
+                    if (requireFocus && !dialogFocused && !hostFocused) {
+                        observation = "matching dialog and activity attached but neither focused; " +
+                            "dialogFlags=${window.attributes.flags}, hostShown=${hostDecor.isShown}"
+                        return@runOnIdle null
+                    }
+                    window
+                }
+                matched != null
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            // The synthetic hosted test has failed intermittently while both
+            // windows are attached. Capture only OS focus owners and lock/power
+            // state; never log clipboard text, view hierarchy or financial data.
+            val focusOwners = runCatching {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    instrumentation.uiAutomation.executeShellCommand("dumpsys window displays")
+                ).bufferedReader().useLines { lines ->
+                    lines.map(String::trim).filter {
+                        it.startsWith("mCurrentFocus=") || it.startsWith("mFocusedApp=")
+                    }.take(8).joinToString(" | ")
+                }
+            }.getOrDefault("focus-owner diagnostics unavailable")
+            val power = composeRule.activity.getSystemService(android.os.PowerManager::class.java)
+            val keyguard = composeRule.activity.getSystemService(android.app.KeyguardManager::class.java)
+            throw AssertionError("SMS dialog $tag did not become ready: $observation; " +
+                "interactive=${power?.isInteractive}, keyguardLocked=${keyguard?.isKeyguardLocked}; $focusOwners", timeout)
+        }
+        return requireNotNull(matched)
     }
 
     @Test
@@ -109,14 +236,34 @@ class ReceiptLaunchComposeTest {
 
     @Test
     fun userClipboardPasteAcceptsFlattenedBankTextAndAllowsNonSecretScreenshots() {
-        showHost()
-        startReceipt("bank_alert_import")
         val message = "ALERT-ΑΓΟΡΑ ΜΕ ΚΑΡΤΑ 18/10/26 08:17 ΛΟΓ/ΜΟΣ:TEST ACCOUNT " +
             "ΠΟΣΟ=-13 EUR (ΧΡ) ΛΟΓ.ΥΠΟΛ=111.22 ΔΙΑΘ.ΥΠΟΛ=100.50 SAMPLE OWNER SHOP CITY"
         val clipboard = requireNotNull(composeRule.activity.getSystemService(android.content.ClipboardManager::class.java))
         try {
-            composeRule.runOnIdle { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message)) }
-            composeRule.onNodeWithTag("bank_alert_paste").performClick()
+            // Stage a real system copy on a separate, visible test surface
+            // before the Quick Entry Amount field can acquire IME focus.
+            showHost(copyBeforeOpening = {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", message))
+            })
+            startReceipt("bank_alert_import")
+            // The matching Compose root can be attached before Android finishes
+            // the inbox-to-manual window handoff. Activate the visible dialog
+            // with a real touch on its title, without typing or opening the IME.
+            composeRule.onNodeWithText("Τραπεζικό SMS").assertIsDisplayed().performTouchInput { click() }
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                awaitSmsDialogWindow("bank_alert_text", requireFocus = true)
+            }
+            // Verify actual Android clipboard readability AFTER the handoff.
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.runOnIdle {
+                    clipboard.primaryClip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString() == message
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                awaitSmsDialogWindow("bank_alert_text", requireFocus = true)
+            }
+            composeRule.onNodeWithTag("bank_alert_paste").assertIsEnabled().performTouchInput { click() }
+            composeRule.onNodeWithTag("bank_alert_text").assertTextContains(message)
             composeRule.onNodeWithTag("bank_alert_parse").assertIsEnabled().performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
@@ -134,7 +281,16 @@ class ReceiptLaunchComposeTest {
     @Test
     fun manualSmsDialogInheritsHostScreenshotProtection() {
         showHost()
-        fun assertDialogSecure(expected: Boolean) {
+        fun assertDialogSecure(tag: String, expected: Boolean) {
+            composeRule.onNodeWithTag(tag).assertExists()
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val window = awaitSmsDialogWindow(tag, requireFocus = false)
+                composeRule.runOnIdle {
+                    val flags = (window.decorView.layoutParams as android.view.WindowManager.LayoutParams).flags
+                    assertEquals(expected, flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                }
+                return
+            }
             composeRule.waitForIdle()
             androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.isRoot())
                 .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
@@ -145,15 +301,16 @@ class ReceiptLaunchComposeTest {
                 }
         }
         startReceipt("bank_alert_import")
-        assertDialogSecure(false)
+        assertDialogSecure("bank_alert_text", false)
         composeRule.onNodeWithText("Ακύρωση").performClick()
-        assertDialogSecure(false) // bank inbox
+        composeRule.onNodeWithTag("bank_alert_text").assertDoesNotExist()
+        assertDialogSecure("bank_alert_import", false) // bank inbox
         composeRule.runOnIdle {
             composeRule.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
         try {
             composeRule.onNodeWithTag("bank_alert_import").performClick()
-            assertDialogSecure(true)
+            assertDialogSecure("bank_alert_text", true)
         } finally {
             composeRule.runOnIdle {
                 composeRule.activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -188,6 +345,39 @@ class ReceiptLaunchComposeTest {
         composeRule.onNodeWithText(label).performClick()
         composeRule.onNodeWithTag("bank_alert_confirmation").assertIsOff()
         composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
+    }
+
+    @Test
+    fun incomingTransferPasteKeepsCorrectableTextAndRequiresExternalIncomeConfirmation() {
+        showHost()
+        startReceipt("bank_alert_import")
+        val message = """
+            ALERT-ΕΙΣΕΡΧΟΜΕΝΟ ΕΜΒΑΣΜΑ
+            14/10/25 09:42
+            ΛΟΓ/ΜΟΣ:TEST ACCOUNT
+            ΠΟΣΟ=18.73 EUR (ΠΙ)
+            ΛΟΓ.ΥΠΟΛ=650.25
+            ΔΙΑΘ.ΥΠΟΛ=612.40
+        """.trimIndent()
+        val malformed = message.replace("18.73", "invalid")
+        composeRule.onNodeWithTag("bank_alert_text").performTextReplacement(malformed)
+        composeRule.onNodeWithTag("bank_alert_parse").performClick()
+        composeRule.onNodeWithTag("bank_alert_rejected").assertExists()
+        composeRule.onNodeWithTag("bank_alert_text").assertTextContains(malformed)
+        composeRule.onNodeWithTag("bank_alert_text").performTextReplacement(message)
+        composeRule.onNodeWithTag("bank_alert_parse").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("bank_alert_summary").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bank_alert_summary").performScrollTo().assertIsDisplayed()
+            .assertTextContains("Εισερχόμενο έμβασμα", substring = true)
+        composeRule.onNodeWithTag("receipt_review_amount").performScrollTo().assertTextContains("18.73")
+        composeRule.onNodeWithTag("receipt_review_apply").assertIsNotEnabled()
+        composeRule.onNodeWithTag("bank_alert_confirmation").performScrollTo()
+            .assertTextContains("Επιβεβαιώνω ότι πρόκειται για εξωτερικό έσοδο, όχι μεταφορά μεταξύ δικών μου λογαριασμών")
+            .assertIsOff().performClick()
+        composeRule.onNodeWithTag("receipt_review_apply").assertIsEnabled()
+        composeRule.onNodeWithTag("bank_alert_save_alias").assertDoesNotExist()
     }
 
     @Test
@@ -299,6 +489,8 @@ class ReceiptLaunchComposeTest {
             composeRule.onNodeWithTag("bank_sms_enable_recovery").assertDoesNotExist()
             composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
             composeRule.onNodeWithTag(tag).assertDoesNotExist()
+            composeRule.onNodeWithTag("bank_sms_background_restricted").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("bank_sms_background_app_settings").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("bank_sms_configuration_toggle").performScrollTo().performClick()
             composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("•••• €", substring = true).assertExists()

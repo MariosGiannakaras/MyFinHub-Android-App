@@ -14,7 +14,7 @@ data class QuickEntryFundingRow(
 
 internal val QuickEntryUiState.multiFunding get() = fundingRows.isNotEmpty()
 internal val QuickEntryUiState.canUseMultiFunding get() =
-    kind == QuickEntryKind.EXPENSE && recurringId.isBlank() && !receiptDraft &&
+    kind == QuickEntryKind.EXPENSE && !isGroupedExpense && recurringId.isBlank() && !receiptDraft &&
         !bankAlertDraft && !debitExpenseRequiresAccountChoice
 
 /** Namespaced keys preserve distinct card/account IDs without changing their canonical identity. */

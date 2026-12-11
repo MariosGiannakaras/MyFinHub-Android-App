@@ -141,14 +141,6 @@ class CurrentAgentHandoffTests(unittest.TestCase):
         self.assertIn("avoid idle polling", handoff)
         self.assertNotIn("recent merged PRs and relevant workflow results", handoff)
 
-    def test_main_only_branch_model_keeps_stable_acceptance_independent(self):
-        self.state["authoritative_branch"] = "main"
-        self.state["release_branch"] = "main"
-        handoff = tracking.rendered(self.state)[tracking.ROOT / "docs/CURRENT_HANDOFF.md"]
-        self.assertIn("Verify live `main`", handoff)
-        self.assertIn("`main` is the sole permanent implementation/release branch", handoff)
-        self.assertIn("stable acceptance remains a separate explicit release gate", handoff)
-
     def test_native_software_acceptance_leaves_physical_gates_open(self):
         # Native integration is synthetic here; actual owner acceptance may advance
         # independently in canonical state without requiring stale test constants.
@@ -244,6 +236,30 @@ class WorkflowGateConsistencyTests(unittest.TestCase):
             setup = job.index("      - name: Set up JDK 17")
             self.assertLess(check, setup)
             self.assertIn("python3 scripts/render_project_tracking.py --check", job)
+
+
+    def test_main_only_branch_model_keeps_stable_acceptance_independent(self):
+        self.state["authoritative_branch"] = "main"
+        self.state["release_branch"] = "main"
+        handoff = tracking.rendered(self.state)[tracking.ROOT / "docs/CURRENT_HANDOFF.md"]
+        self.assertIn("Verify live `main`", handoff)
+        self.assertIn("`main` is the sole permanent implementation/release branch", handoff)
+        self.assertIn("stable acceptance remains a separate explicit release gate", handoff)
+
+    def test_canonical_release_source_pr_triggers_all_exact_head_gates(self):
+        root = tracking.ROOT / ".github" / "workflows"
+        ci = (root / "android-ci.yml").read_text(encoding="utf-8")
+        pr_trigger, push_trigger = ci.split("  push:\n", 1)
+        self.assertIn("  pull_request:\n", pr_trigger)
+        self.assertNotIn("paths-ignore:", pr_trigger)
+        self.assertIn("paths-ignore:", push_trigger)
+        for workflow in ("android-shared-pin-real-stack.yml", "android-finance-parity-real-stack.yml"):
+            source = (root / workflow).read_text(encoding="utf-8")
+            trigger = source.split("  workflow_dispatch:", 1)[0]
+            self.assertIn("  pull_request:\n", trigger)
+            self.assertIn("      - 'tracking/android-project-state.json'", trigger)
+        ui = (root / "android-ui-quality.yml").read_text(encoding="utf-8")
+        self.assertIn("      - 'tracking/**'", ui.split("  workflow_dispatch:", 1)[0])
 
     def test_gate_jobs_remain_present(self):
         root = tracking.ROOT / ".github" / "workflows"

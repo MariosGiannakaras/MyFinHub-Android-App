@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -35,15 +37,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import app.myfinhub.android.designsystem.UnavailableEditorTargetDialog
+import app.myfinhub.android.core.data.RecurringDefinitionChange
 import app.myfinhub.android.designsystem.MyFinHubBackButton
 import app.myfinhub.android.designsystem.LocalRecurringServiceAssets
 import app.myfinhub.android.designsystem.MyFinHubCertifiedRecurringServiceMark
 import app.myfinhub.android.designsystem.MyFinHubDesignMetrics
 import app.myfinhub.android.designsystem.MyFinHubScreenHeader
+import app.myfinhub.android.designsystem.MyFinHubSelectorButton
+import app.myfinhub.android.designsystem.MyFinHubIcons
 import app.myfinhub.android.designsystem.MyFinHubSectionCard
 import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference
@@ -72,6 +79,10 @@ fun CanonicalRecurringManagementScreen(
     paymentAccountAvailable: Boolean = true,
     /** Null preserves older previews. Production supplies current eligible payer IDs. */
     paymentAccountIds: Set<String>? = null,
+    canOpenPayment: (String, RecurringActualPaymentRow) -> Boolean = { _, _ -> false },
+    onOpenPayment: (String, RecurringActualPaymentRow) -> Unit = { _, _ -> },
+    onEditPrice: ((RecurringPriceEditRequest) -> Unit)? = null,
+    onEditDefinition: ((RecurringDefinitionEditRequest) -> Unit)? = null,
 ) {
     val showAmounts = rememberAmountVisibilityPreference()
     val selectableAccounts = remember(state.scheduledAccounts) {
@@ -81,6 +92,19 @@ fun CanonicalRecurringManagementScreen(
     var creating by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var stopCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
+    var priceCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
+    var definitionCandidate by remember { mutableStateOf<RecurringManageItem?>(null) }
+    var reviewedEditorInvalidated by remember { mutableStateOf(false) }
+    fun protected(item: RecurringManageItem) = item.explicitCyclePayment || item.hasDatedPriceHistory
+    fun canEdit(item: RecurringManageItem) = !protected(item) ||
+        (onEditDefinition != null && item.priceEditSource != null)
+    fun statusAction(item: RecurringManageItem, status: String) {
+        if (protected(item)) {
+            item.priceEditSource?.let { source ->
+                onEditDefinition?.invoke(RecurringDefinitionEditRequest(item.id,source,RecurringDefinitionChange.Status(status)))
+            }
+        } else onStatusChanged(item.id,status)
+    }
     Scaffold(topBar = {
         MyFinHubScreenHeader(
             title = "Πάγια & συνδρομές",
@@ -152,7 +176,10 @@ fun CanonicalRecurringManagementScreen(
                                 else -> "Διακομμένο"
                             } + item.cadenceLabel.takeIf(String::isNotBlank)
                                 ?.let { " · " + it }.orEmpty() +
-                                (if (item.status == "active" && item.nextDueDateIso.isNotBlank())
+                                (item.overdueDueDateIso?.takeIf { item.status == "active" }
+                                    ?.let { " · Ληξιπρόθεσμο: " + it }.orEmpty()) +
+                                (if (item.status == "active" && item.nextDueDateIso.isNotBlank() &&
+                                    item.nextDueDateIso != item.overdueDueDateIso)
                                     " · Επόμενο: " + item.nextDueDateIso else ""),
 
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -199,6 +226,26 @@ fun CanonicalRecurringManagementScreen(
                                 modifier = Modifier.testTag("recurring_estimate_range_" + item.id),
                             )
                         }
+                        if (item.hasDatedPriceHistory) {
+                            RecurringDatedPriceHistory(item, showAmounts)
+                            if (onEditPrice == null) Text("Η επεξεργασία χρονολογημένων τιμών δεν είναι ακόμη διαθέσιμη στο Android.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (protected(item) && !canEdit(item)) {
+                            Text("Οι αλλαγές κατάστασης και βασικών στοιχείων απαιτούν συμβατή επεξεργασία.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (onEditPrice != null && item.priceEditSource != null && uniqueId) {
+                            TextButton(
+                                enabled = !mutationBlocked,
+                                modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                    .testTag("recurring_price_edit_" + item.id),
+                                onClick = { priceCandidate = item },
+                            ) { Text("Αλλαγή τιμής από ημερομηνία") }
+                        }
                         // Read-only Web actual linked expense amounts, never the estimate.
                         if (uniqueId && item.lastActualPaymentAmount != null) {
                             Text(
@@ -230,13 +277,18 @@ fun CanonicalRecurringManagementScreen(
                             )
                             item.actualPaymentHistory.take(visibleActualRows.intValue)
                                 .forEachIndexed { paymentIndex, payment ->
-                                    Row(
+                                    val canOpen = canOpenPayment(item.id, payment)
+                                    if (canOpen || payment.cycleDueDateIso != null) {
+                                        RecurringLinkedPaymentRow(payment, showAmounts,
+                                            "recurring_actual_history_" + item.id + "_" + paymentIndex,
+                                            onOpen = if (canOpen) ({ onOpenPayment(item.id, payment) }) else null)
+                                    } else Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            payment.dateIso,
+                                            payment.dateIso + if (payment.legacyTransactionId != null) " · Ιστορική κατανομή" else "",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -307,8 +359,10 @@ fun CanonicalRecurringManagementScreen(
                         }
                         val editAction: @Composable (Modifier) -> Unit = { modifier ->
                             TextButton(
-                                enabled = !mutationBlocked && uniqueId,
-                                onClick = { editingId = item.id },
+                                enabled = !mutationBlocked && uniqueId && canEdit(item),
+                                onClick = {
+                                    if (protected(item)) definitionCandidate = item else editingId = item.id
+                                },
                                 modifier = modifier
                                     .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                                     .testTag("recurring_edit_" + item.id),
@@ -336,12 +390,12 @@ fun CanonicalRecurringManagementScreen(
                             Box {
                                 TextButton(
                                     onClick = { moreActionsOpen = true },
-                                    enabled = !mutationBlocked,
+                                    enabled = !mutationBlocked && canEdit(item),
                                     modifier = Modifier.heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
                                         .testTag("recurring_more_actions_" + item.id),
                                 ) { Text("Περισσότερες ενέργειες") }
                                 DropdownMenu(
-                                    expanded = moreActionsOpen && !mutationBlocked,
+                                    expanded = moreActionsOpen && !mutationBlocked && canEdit(item),
                                     onDismissRequest = { moreActionsOpen = false },
                                 ) {
                                     DropdownMenuItem(
@@ -349,10 +403,7 @@ fun CanonicalRecurringManagementScreen(
                                         enabled = !mutationBlocked,
                                         onClick = {
                                             moreActionsOpen = false
-                                            onStatusChanged(
-                                                item.id,
-                                                if (item.status == "active") "paused" else "active",
-                                            )
+                                            statusAction(item, if (item.status == "active") "paused" else "active")
                                         },
                                         modifier = Modifier.testTag("recurring_toggle_" + item.id),
                                     )
@@ -379,7 +430,11 @@ fun CanonicalRecurringManagementScreen(
         }
     }
     stopCandidate?.let { candidate ->
-        val current = state.recurringManageItems.singleOrNull { it.id == candidate.id }
+        val current = state.recurringManageItems.singleOrNull {
+            it.id == candidate.id && canEdit(it) &&
+                it.status == candidate.status &&
+                (!protected(it) || (protected(candidate) && it.priceEditSource == candidate.priceEditSource))
+        }
         AlertDialog(
             onDismissRequest = { if (!mutationBlocked) stopCandidate = null },
             title = { Text("Διακοπή παγίου;") },
@@ -393,7 +448,7 @@ fun CanonicalRecurringManagementScreen(
                     enabled = !mutationBlocked && current != null && current.status != "stopped",
                     modifier = Modifier.testTag("recurring_stop_confirm"),
                     onClick = {
-                        current?.let { onStatusChanged(it.id, "stopped") }
+                        current?.let { statusAction(it, "stopped") }
                         stopCandidate = null
                     },
                 ) { Text("Διακοπή παγίου") }
@@ -405,8 +460,50 @@ fun CanonicalRecurringManagementScreen(
             },
         )
     }
+    priceCandidate?.let { candidate ->
+        val current = state.recurringManageItems.singleOrNull { it.id == candidate.id }
+        val callback = onEditPrice
+        if (callback == null || mutationBlocked || current == null ||
+            current.priceEditSource != candidate.priceEditSource || current.priceReviewAsOf != candidate.priceReviewAsOf) {
+            LaunchedEffect(candidate) {
+                priceCandidate = null
+                reviewedEditorInvalidated = true
+            }
+        } else {
+            RecurringPriceEditorDialog(candidate, showAmounts,
+                onDismiss = { priceCandidate = null },
+                onSave = { request -> callback(request); priceCandidate = null })
+        }
+    }
+    definitionCandidate?.let { candidate ->
+        val current = state.recurringManageItems.singleOrNull { it.id == candidate.id }
+        val callback = onEditDefinition
+        val source = candidate.priceEditSource
+        if (callback == null || source == null || current == null || !protected(current) ||
+            current.priceEditSource != source || mutationBlocked) {
+            LaunchedEffect(candidate) {
+                definitionCandidate = null
+                reviewedEditorInvalidated = true
+            }
+        } else {
+            CanonicalRecurringCreateDialog(
+                accounts = selectableAccounts, initial = candidate, mutationBlocked = mutationBlocked,
+                metadataOnly = true,
+                onDismiss = { definitionCandidate = null },
+                onSave = { request ->
+                    callback(RecurringDefinitionEditRequest(candidate.id,source,RecurringDefinitionChange.Metadata(
+                        request.name,request.accountId,request.category,request.subcategory,
+                        request.recurrenceUnit,request.recurrenceInterval,request.day,
+                        request.firstExpectedDate,request.endDate,
+                    )))
+                    definitionCandidate = null
+                },
+            )
+        }
+    }
+    if (reviewedEditorInvalidated) UnavailableEditorTargetDialog { reviewedEditorInvalidated = false }
     val activeEdit = editingId?.let { id ->
-        state.recurringManageItems.singleOrNull { it.id == id }
+        state.recurringManageItems.singleOrNull { it.id == id && !it.explicitCyclePayment && !it.hasDatedPriceHistory }
     }
     if (editingId != null && activeEdit == null && !mutationBlocked) {
         UnavailableEditorTargetDialog { editingId = null; creating = false }
@@ -429,12 +526,13 @@ fun CanonicalRecurringManagementScreen(
  * The optional Web logo upload intentionally remains a separate service workflow.
  */
 @Composable
-private fun CanonicalRecurringCreateDialog(
+internal fun CanonicalRecurringCreateDialog(
     accounts: List<ScheduledAccountOption>,
     initial: RecurringManageItem? = null,
     mutationBlocked: Boolean,
     onDismiss: () -> Unit,
     onSave: (RecurringCreateRequest) -> Unit,
+    metadataOnly: Boolean = false,
 ) {
     var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
     var amountText by rememberSaveable(initial?.id) {
@@ -447,6 +545,8 @@ private fun CanonicalRecurringCreateDialog(
         mutableStateOf(initial?.accountId.orEmpty())
     }
     var accountMenu by remember { mutableStateOf(false) }
+    var modeMenu by remember { mutableStateOf(false) }
+    var unitMenu by remember { mutableStateOf(false) }
     var mode by rememberSaveable(initial?.id) {
         // The record stays lossless on read, but repair starts from a valid choice.
         mutableStateOf(initial?.amountMode?.takeIf { it in setOf("fixed", "variable") } ?: "fixed")
@@ -470,44 +570,71 @@ private fun CanonicalRecurringCreateDialog(
     fun validDate(raw: String) = raw.isBlank() || runCatching {
         LocalDate.parse(raw).toString() == raw
     }.getOrDefault(false)
-    val amount = parseMoney(amountText)
+    val amount = if (metadataOnly) 1.0 else parseMoney(amountText)
     val lower = parseMoney(estimateMin)
     val upper = parseMoney(estimateMax)
     val interval = intervalText.toIntOrNull()
     val day = dayText.toIntOrNull()
-    val variable = mode == "variable"
+    val variable = !metadataOnly && mode == "variable"
+    val modeLabel = if (variable) "Μεταβλητή εκτίμηση" else "Σταθερό ποσό"
+    val payerLabel = accounts.firstOrNull { it.id == accountId }?.label
+        ?: if (initial == null) "Επιλογή λογαριασμού" else "Μη διαθέσιμος — επίλεξε λογαριασμό"
+    val unitLabel = when (unit) {
+        "month" -> "Μήνες"
+        "year" -> "Χρόνια"
+        else -> "Επιλογή μονάδας"
+    }
     val boundsValid = if (!variable) true
         else if (estimateMin.isBlank() && estimateMax.isBlank()) true
         else validMoney(lower) && validMoney(upper) && lower!! <= amount.orZero() &&
             amount.orZero() <= upper!!
     val valid = name.trim().isNotEmpty() && name.trim().length <= 500 &&
         validMoney(amount) && boundsValid && accountId in accounts.map { it.id } &&
-        interval != null && interval in 1..120 &&
+        unit in setOf("month", "year") && interval != null && interval in 1..120 &&
         (dayText.isBlank() || day in 1..31) && validDate(firstDate) &&
-        validDate(endDate) && (firstDate.isNotBlank() || (unit == "month" && interval == 1))
+        validDate(endDate) && (initial?.status?.let { it != "active" } == true ||
+            firstDate.isNotBlank() || (unit == "month" && interval == 1))
     AlertDialog(
         onDismissRequest = { if (!mutationBlocked) onDismiss() },
         title = { Text(if (initial == null) "Νέο πάγιο / συνδρομή" else "Επεξεργασία παγίου") },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
             ) {
-                Text("Η εκτίμηση δεν καταχωρίζει πραγματική πληρωμή.",
+                Text(if (metadataOnly) "Οι τιμές και οι πληρωμές διατηρούνται. Η τιμή αλλάζει ξεχωριστά."
+                    else "Η εκτίμηση δεν καταχωρίζει πραγματική πληρωμή.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value = name, onValueChange = { name = it },
                     label = { Text("Όνομα") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_name"))
+                if (!metadataOnly) {
+                Box {
+                    MyFinHubSelectorButton(
+                        label = "Τύπος ποσού",
+                        onClick = { modeMenu = true },
+                        modifier = Modifier.testTag("recurring_create_mode")
+                            .semantics { contentDescription = "Τύπος ποσού: $modeLabel" },
+                    ) {
+                        Text(modeLabel, Modifier.weight(1f))
+                        Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                        listOf("fixed" to "Σταθερό ποσό", "variable" to "Μεταβλητή εκτίμηση").forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                if (mode != value) {
+                                    mode = value
+                                    estimateMin = ""; estimateMax = ""
+                                }
+                                modeMenu = false
+                            })
+                        }
+                    }
+                }
                 OutlinedTextField(value = amountText, onValueChange = { amountText = it },
-                    label = { Text(if (variable) "Εκτιμώμενο ποσό" else "Σταθερό ποσό") },
+                    label = { Text(if (variable) "Εκτιμώμενο ποσό" else "Ποσό") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_amount"))
-                TextButton(onClick = {
-                    mode = if (variable) "fixed" else "variable"
-                    estimateMin = ""; estimateMax = ""
-                }, modifier = Modifier.fillMaxWidth().testTag("recurring_create_mode")) {
-                    Text(if (variable) "Μεταβλητό · εκτίμηση" else "Σταθερό ποσό · αλλαγή τύπου")
-                }
                 if (variable) {
                     OutlinedTextField(value = estimateMin, onValueChange = { estimateMin = it },
                         label = { Text("Κατώτερη εκτίμηση (€)") },
@@ -520,6 +647,7 @@ private fun CanonicalRecurringCreateDialog(
                         singleLine = true, modifier = Modifier.fillMaxWidth()
                             .testTag("recurring_create_max"))
                 }
+                }
                 OutlinedTextField(value = category, onValueChange = { category = it },
                     label = { Text("Κατηγορία") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_category"))
@@ -527,12 +655,14 @@ private fun CanonicalRecurringCreateDialog(
                     label = { Text("Υποκατηγορία (προαιρετικά)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("recurring_create_subcategory"))
                 Box {
-                    TextButton(onClick = { accountMenu = true },
-                        modifier = Modifier.fillMaxWidth().testTag("recurring_create_account")) {
-                        Text("Λογαριασμός: " +
-                            (accounts.firstOrNull { it.id == accountId }?.label
-                                ?: if (initial == null) "Επιλογή"
-                                else "Μη διαθέσιμος — επίλεξε λογαριασμό"))
+                    MyFinHubSelectorButton(
+                        label = "Λογαριασμός πληρωμής",
+                        onClick = { accountMenu = true },
+                        modifier = Modifier.testTag("recurring_create_account")
+                            .semantics { contentDescription = "Λογαριασμός πληρωμής: $payerLabel" },
+                    ) {
+                        Text(payerLabel, modifier = Modifier.weight(1f))
+                        Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
                     }
                     DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
                         accounts.forEach { account ->
@@ -542,9 +672,24 @@ private fun CanonicalRecurringCreateDialog(
                         }
                     }
                 }
-                TextButton(onClick = { unit = if (unit == "month") "year" else "month" },
-                    modifier = Modifier.fillMaxWidth().testTag("recurring_create_unit")) {
-                    Text(if (unit == "month") "Επανάληψη: μήνες" else "Επανάληψη: χρόνια")
+                Box {
+                    MyFinHubSelectorButton(
+                        label = "Μονάδα επανάληψης",
+                        onClick = { unitMenu = true },
+                        modifier = Modifier.testTag("recurring_create_unit")
+                            .semantics { contentDescription = "Μονάδα επανάληψης: $unitLabel" },
+                    ) {
+                        Text(unitLabel, modifier = Modifier.weight(1f))
+                        Icon(MyFinHubIcons.ChevronDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
+                        listOf("month" to "Μήνες", "year" to "Χρόνια").forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                unit = value
+                                unitMenu = false
+                            })
+                        }
+                    }
                 }
                 OutlinedTextField(value = intervalText, onValueChange = { intervalText = it },
                     label = { Text("Κάθε (1–120)") }, singleLine = true,
@@ -570,7 +715,7 @@ private fun CanonicalRecurringCreateDialog(
                         RecurringCreateRequest(
                             name = name.trim(), amount = amount, accountId = accountId,
                             category = category.trim(),
-                            subcategory = subcategory.trim().ifBlank { null }, amountMode = mode,
+                            subcategory = subcategory.trim().ifBlank { null }, amountMode = if (metadataOnly) "fixed" else mode,
                             estimateMin = if (variable) lower else null,
                             estimateMax = if (variable) upper else null,
                             recurrenceUnit = unit, recurrenceInterval = interval,

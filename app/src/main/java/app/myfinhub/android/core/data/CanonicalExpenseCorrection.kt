@@ -96,7 +96,7 @@ internal fun sameExpenseSnapshot(left: JsonElement, right: JsonElement): Boolean
 /** Projection and mutation use the same eligibility, including reverse group links. */
 internal fun CanonicalFinanceDocument.correctableExpenseSnapshots(): Map<String, JsonObject> {
     val events = state.array("events").filterIsInstance<JsonObject>()
-    val blockedIds = events.mapNotNull { it.string("feeForEventId") }.toSet() +
+    val blockedIds = sharedPurchaseProtectedEventIds() + events.mapNotNull { it.string("feeForEventId") }.toSet() +
         state.array("scheduled").filterIsInstance<JsonObject>().mapNotNull { it.string("completedEventId") } +
         effectiveLegacyTransactions().map { it.id }
     val statements = state.array("creditStatements").filterIsInstance<JsonObject>()

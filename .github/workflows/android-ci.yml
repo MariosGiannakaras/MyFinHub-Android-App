@@ -4,11 +4,8 @@ on:
   pull_request:
     branches:
       - main
-    paths-ignore:
-      - 'tracking/**'
-      - 'STATUS.md'
-      - 'TODO.md'
-      - 'docs/CURRENT_HANDOFF.md'
+    # Protected release-source PRs may contain only canonical tracking changes.
+    # Their exact head still requires android-verify.
   push:
     branches:
       - main
