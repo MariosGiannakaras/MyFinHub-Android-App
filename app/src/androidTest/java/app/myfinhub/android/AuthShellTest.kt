@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTextReplacement
@@ -128,26 +130,30 @@ class AuthShellTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
                 MyFinHubTheme {
-                    Box(Modifier.fillMaxWidth().height(412.dp)) {
-                        AuthShellScreen(
-                            state = AuthShellUiState.Login(),
-                            onSignIn = { email, password ->
-                                calls++
-                                submittedEmail = email
-                                assertEquals("synthetic-secret", password.concatToString())
-                                password.fill('\u0000')
-                            },
-                            onSubmitTotp = { it.fill('\u0000') },
-                            onEnrollPin = { pin, confirmation ->
-                                pin.fill('\u0000')
-                                confirmation.fill('\u0000')
-                            },
-                            onVerifyPin = { it.fill('\u0000') },
-                            onBiometricSuccess = {},
-                            onPinFallbackRequested = {},
-                            readyContent = { error("Login must not expose ready content") },
-                            biometricGateway = FakeBiometricGateway(BiometricCapability.UNAVAILABLE),
-                        )
+                    // A fixed child viewport is not the Android window: do not
+                    // apply a real full-window IME inset to this synthetic box.
+                    InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                        Box(Modifier.fillMaxWidth().height(412.dp)) {
+                            AuthShellScreen(
+                                state = AuthShellUiState.Login(),
+                                onSignIn = { email, password ->
+                                    calls++
+                                    submittedEmail = email
+                                    assertEquals("synthetic-secret", password.concatToString())
+                                    password.fill('\u0000')
+                                },
+                                onSubmitTotp = { it.fill('\u0000') },
+                                onEnrollPin = { pin, confirmation ->
+                                    pin.fill('\u0000')
+                                    confirmation.fill('\u0000')
+                                },
+                                onVerifyPin = { it.fill('\u0000') },
+                                onBiometricSuccess = {},
+                                onPinFallbackRequested = {},
+                                readyContent = { error("Login must not expose ready content") },
+                                biometricGateway = FakeBiometricGateway(BiometricCapability.UNAVAILABLE),
+                            )
+                        }
                     }
                 }
             }

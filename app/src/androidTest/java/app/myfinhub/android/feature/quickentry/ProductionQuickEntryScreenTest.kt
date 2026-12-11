@@ -12,6 +12,8 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.runtime.getValue
@@ -609,15 +611,19 @@ class ProductionQuickEntryScreenTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
                 MyFinHubTheme(darkTheme = true) {
                     // Constrained content height only; this does not emulate actual IME insets.
-                    Box(Modifier.fillMaxWidth().height(360.dp)) {
-                        ProductionQuickEntryScreen(
-                            state = state,
-                            onAction = {
-                                if (it == QuickEntryAction.Save) saves++
-                                else state = reduceQuickEntry(state, it)
-                            },
-                            onBack = {},
-                        )
+                    // A fixed child viewport is not the Android window: do not
+                    // apply a real full-window IME inset to this synthetic box.
+                    InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                        Box(Modifier.fillMaxWidth().height(360.dp)) {
+                            ProductionQuickEntryScreen(
+                                state = state,
+                                onAction = {
+                                    if (it == QuickEntryAction.Save) saves++
+                                    else state = reduceQuickEntry(state, it)
+                                },
+                                onBack = {},
+                            )
+                        }
                     }
                 }
             }

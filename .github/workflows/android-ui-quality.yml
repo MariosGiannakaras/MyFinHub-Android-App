@@ -222,7 +222,7 @@ jobs:
           fi
           echo 'Both S24 shards succeeded; required instrumentation gate passed.'
 
-  reviewed-viewport-blob-transfer:
+  reviewed-auth-blob-transfer:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.number == 639 &&
@@ -234,7 +234,7 @@ jobs:
       actions: read
       contents: write
     steps:
-      - name: Transfer three reviewed official viewport PNG blobs (no ref changes)
+      - name: Transfer one reviewed official auth PNG blob (no ref changes)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -243,9 +243,9 @@ jobs:
         run: |
           set -euo pipefail
           parent="$(gh api "repos/$GH_REPO/git/commits/$HEAD_SHA" --jq '.parents[0].sha')"
-          test "$parent" = '4ea9d045cb7b3d1f64118f76dc940584cbc511f5'
-          gh run download 48672611691 -n android-ui-screenshots-48672611691 -D "$RUNNER_TEMP/reviewed-viewports"
-          source="$RUNNER_TEMP/reviewed-viewports/src/screenshotTestDebug/reference/app/myfinhub/android/feature"
+          test "$parent" = 'f762bc4496f70fb6e1291832665c946b314ab8f1'
+          gh run download 48676312238 -n android-ui-screenshots-48676312238 -D "$RUNNER_TEMP/reviewed-auth"
+          source="$RUNNER_TEMP/reviewed-auth/src/screenshotTestDebug/reference/app/myfinhub/android/feature"
           transfer() {
             local name="$1" digest="$2" expected="$3" actual
             printf '%s  %s\n' "$digest" "$source/$name" | sha256sum --check --status
@@ -256,6 +256,4 @@ jobs:
             rm "$RUNNER_TEMP/reviewed-blob.json"
             printf 'Verified reviewed PNG Git blob %s\n' "$actual"
           }
-          transfer 'plan/RecurringDefinitionScreenshotTestKt/RecurringDefinitionLandscapeLargeFontScreenshot_recurring_definition_landscape_large_font_955de528_0.png' '7571162eb5ec0e5c6700428035a18cd1406658a36cf49565b53428d290b3e132' '690b1d8140ee70e1c25bea8d1fd7005a2a2b59e2'
-          transfer 'quickentry/ProductionQuickEntryScreenshotTestKt/ProductionQuickEntryLandscapeScreenshot_production_quick_entry_landscape_62f3a732_0.png' '1fac08d3b1f15d93e54e28a4f5fedda111f672ac40fa2ac540a052b922dc5557' 'ef30ae8869442c54968a94613c378bde13b85353'
-          transfer 'quickentry/ProductionQuickEntryScreenshotTestKt/ProductionQuickEntryShortLargeFontScreenshot_production_quick_entry_short_large_font_2f1a5d74_0.png' 'f87c45e3cc3def2ba8dba4b8548cf17bb1c5ff7f29b67744e00203f7fbe943fb' 'b7740ead32da1bbe8c82357ad4c4461d3060e9dd'
+          transfer 'auth/AuthShellScreenshotTestKt/AuthLoginLandscapeLargeFontScreenshot_auth_login_landscape_large_font_9a943786_0.png' 'f755a560d34f763dfea4fb085247601d700fcfea93a54158898c6c8fa5048c31' 'ddd1aeb5730bf397e1ffcfb3e8c90049d114143b'
