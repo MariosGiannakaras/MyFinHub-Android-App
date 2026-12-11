@@ -221,39 +221,3 @@ jobs:
             exit 1
           fi
           echo 'Both S24 shards succeeded; required instrumentation gate passed.'
-
-  reviewed-auth-blob-transfer:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.number == 639 &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'android/finance-parity-canonical-read-20261207'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - name: Transfer one reviewed official auth PNG blob (no ref changes)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          parent="$(gh api "repos/$GH_REPO/git/commits/$HEAD_SHA" --jq '.parents[0].sha')"
-          test "$parent" = 'f762bc4496f70fb6e1291832665c946b314ab8f1'
-          gh run download 48676312238 -n android-ui-screenshots-48676312238 -D "$RUNNER_TEMP/reviewed-auth"
-          source="$RUNNER_TEMP/reviewed-auth/src/screenshotTestDebug/reference/app/myfinhub/android/feature"
-          transfer() {
-            local name="$1" digest="$2" expected="$3" actual
-            printf '%s  %s\n' "$digest" "$source/$name" | sha256sum --check --status
-            test "$(git hash-object "$source/$name")" = "$expected"
-            python3 -c 'import base64,json,sys; print(json.dumps({"encoding":"base64","content":base64.b64encode(open(sys.argv[1],"rb").read()).decode("ascii")}))' "$source/$name" > "$RUNNER_TEMP/reviewed-blob.json"
-            actual="$(gh api --method POST "repos/$GH_REPO/git/blobs" --input "$RUNNER_TEMP/reviewed-blob.json" --jq '.sha')"
-            test "$actual" = "$expected"
-            rm "$RUNNER_TEMP/reviewed-blob.json"
-            printf 'Verified reviewed PNG Git blob %s\n' "$actual"
-          }
-          transfer 'auth/AuthShellScreenshotTestKt/AuthLoginLandscapeLargeFontScreenshot_auth_login_landscape_large_font_9a943786_0.png' 'f755a560d34f763dfea4fb085247601d700fcfea93a54158898c6c8fa5048c31' 'ddd1aeb5730bf397e1ffcfb3e8c90049d114143b'
