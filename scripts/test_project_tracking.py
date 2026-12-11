@@ -197,6 +197,15 @@ class CurrentAgentHandoffTests(unittest.TestCase):
         self.assertNotIn("PR #None", details)
 
 
+    def test_main_only_branch_model_keeps_stable_acceptance_independent(self):
+        self.state["authoritative_branch"] = "main"
+        self.state["release_branch"] = "main"
+        handoff = tracking.rendered(self.state)[tracking.ROOT / "docs/CURRENT_HANDOFF.md"]
+        self.assertIn("Verify live `main`", handoff)
+        self.assertIn("`main` is the sole permanent implementation/release branch", handoff)
+        self.assertIn("stable acceptance remains a separate explicit release gate", handoff)
+
+
 class PublicVisualReferenceTests(unittest.TestCase):
     def test_current_public_images_match_the_reviewed_compose_goldens(self):
         self.assertEqual([], visual_mirrors.verify_mirrors())
@@ -237,14 +246,6 @@ class WorkflowGateConsistencyTests(unittest.TestCase):
             self.assertLess(check, setup)
             self.assertIn("python3 scripts/render_project_tracking.py --check", job)
 
-
-    def test_main_only_branch_model_keeps_stable_acceptance_independent(self):
-        self.state["authoritative_branch"] = "main"
-        self.state["release_branch"] = "main"
-        handoff = tracking.rendered(self.state)[tracking.ROOT / "docs/CURRENT_HANDOFF.md"]
-        self.assertIn("Verify live `main`", handoff)
-        self.assertIn("`main` is the sole permanent implementation/release branch", handoff)
-        self.assertIn("stable acceptance remains a separate explicit release gate", handoff)
 
     def test_canonical_release_source_pr_triggers_all_exact_head_gates(self):
         root = tracking.ROOT / ".github" / "workflows"
