@@ -351,10 +351,11 @@ fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> 
         }
     }
 
-    deletedTransactionIds().forEach { id -> seedTransactions[id]?.let { applyLegacy(it, -1.0) } }
+    val deleted = deletedTransactionIds()
+    deleted.forEach { id -> seedTransactions[id]?.let { applyLegacy(it, -1.0) } }
     state.obj("overrides").forEach { (id, value) ->
         // Web legacyDeltaAgainstSeed: deletion wins over any stale override.
-        if (id in deletedTransactionIds()) return@forEach
+        if (id in deleted) return@forEach
         seedTransactions[id]?.let { applyLegacy(it, -1.0) }
         (value as? JsonObject)?.let { applyLegacy(it, 1.0) }
     }

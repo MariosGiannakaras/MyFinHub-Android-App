@@ -90,6 +90,12 @@ internal fun projectCanonicalInsightsState(
         contextLabel = "Κυλιόμενο διάστημα 90 ημερών",
     )
 
+    // Reuse completed-month flow computations across overlapping trend windows.
+    val completedFlows = mutableMapOf<String, app.myfinhub.android.core.data.CanonicalMonthlyFlow>()
+    fun completedFlow(month: YearMonth) = completedFlows.getOrPut(month.toString()) {
+        document.canonicalOperationalMonthlyFlow(month.toString())
+    }
+
     // Web ReportsPage: reportFlowSeries(data, month, 6, asOf) + cumulativeSeries.
     var cumulativeNet = 0.0
     val trend = (5L downTo 0L).map { offset -> currentMonth.minusMonths(offset) }.map { month ->
@@ -97,7 +103,7 @@ internal fun projectCanonicalInsightsState(
         val flow = if (month == currentMonth) {
             document.canonicalOperationalFlowBetween(month.atDay(1).toString(), currentEnd.toString())
         } else {
-            document.canonicalOperationalMonthlyFlow(month.toString())
+            completedFlow(month)
         }
         cumulativeNet += flow.income - flow.expense
         TrendPoint(
@@ -121,7 +127,7 @@ internal fun projectCanonicalInsightsState(
         var historicalNet = 0.0
         val historicalTrend = (5L downTo 0L).map { selected.minusMonths(it) }
             .map { month ->
-                val flow = document.canonicalOperationalMonthlyFlow(month.toString())
+                val flow = completedFlow(month)
                 historicalNet += flow.income - flow.expense
                 TrendPoint(
                     label = insightsMonthLabel(month),
