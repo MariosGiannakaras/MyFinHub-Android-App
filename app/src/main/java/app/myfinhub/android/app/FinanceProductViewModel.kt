@@ -2342,7 +2342,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         val session = currentSession ?: return
         if (!productionNativeAppLockAuthority.canPresent(session)) return
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
-        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight || loadJob?.isActive == true) return
 
         mutationLaunchInFlight = true
         mutationJob = viewModelScope.launch {
@@ -2426,13 +2426,20 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             return
         }
         lastServerDocument = serverDocument
-        val candidateDocument = runCatching {
-            mutation.apply(serverDocument).also {
-                require(CanonicalDataIntegrity.validateDocument(it) == null) {
-                    "Μη έγκυρη οικονομική αλλαγή."
-                }
-            }
-        }.getOrElse { error ->
+        val pendingBeforePreparation = pendingMutations
+        val initialReady = mutableState.value as? FinanceProductState.Ready ?: return
+        // Block additional edits while immutable preparation runs off Main. No intent
+        // is persisted, and no transport is started, until preparation succeeds.
+        mutableState.value = initialReady.copy(saving = true)
+        val prepared = try {
+            prepareConnectedFinanceMutation(serverDocument, mutation, LocalDate.now(), previousProjection)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!matchesSensitiveUiSession(currentSession, session) ||
+                !productionNativeAppLockAuthority.canPresent(session)) return
+            val current = mutableState.value as? FinanceProductState.Ready
+            if (current != null) mutableState.value = current.copy(saving = false)
             mutableNotices.emit(
                 unexpectedUserNotice(
                     operation = "Προετοιμασία online αλλαγής",
@@ -2442,21 +2449,21 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             )
             return
         }
-
-        val optimisticProjection = runCatching {
-            projectCanonicalProduct(candidateDocument, LocalDate.now(), previousProjection)
-        }.getOrElse { error ->
-            mutableNotices.emit(
-                unexpectedUserNotice(
-                    operation = "Προεπισκόπηση online αλλαγής",
-                    throwable = error,
-                    message = "Η αλλαγή δεν μπόρεσε να εμφανιστεί με ασφάλεια.",
-                ),
-            )
+        // Authority or baseline may have changed while the worker was running.
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session)) return
+        if (lastServerDocument !== serverDocument || pendingMutations !== pendingBeforePreparation ||
+            (repository.state.value as? FinanceSyncState.Ready)?.envelope != baseline) {
+            reloadWhenOnline = true
+            serverReadBlocked = true
+            renderLocalState(previousProjection, offline = true, issue = FinanceSyncIssue(
+                FinanceSyncIssueKind.REVISION_CONFLICT,
+                "Η κατάσταση του server άλλαξε. Απαιτείται νέα φόρτωση πριν από καταχώριση.",
+            ))
             return
         }
-        // A failed preparation/preview has not been sent and must not manufacture an ambiguous intent.
-        if (!matchesSensitiveUiSession(currentSession, session)) return
+        val candidateDocument = prepared.document
+        val optimisticProjection = prepared.projection
         val inFlightIntent = PendingCanonicalMutationIntent.fromMutation(
             mutation = mutation,
             intentId = "mutation-online-${UUID.randomUUID()}",
@@ -2498,11 +2505,11 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 persistLocalSnapshot()
                 if (!matchesSensitiveUiSession(currentSession, session)) return
 
-                var committedProjection = projectCanonicalProduct(
-                    saved.envelope.document,
-                    LocalDate.now(),
-                    previousProjection,
+                var committedProjection = acknowledgedFinanceProjection(
+                    prepared, saved.envelope.document, LocalDate.now(), previousProjection,
                 )
+                if (!matchesSensitiveUiSession(currentSession, session) ||
+                    !productionNativeAppLockAuthority.canPresent(session)) return
                 if (mutation is AppendCanonicalEvent || (mutation is AtomicSharedPurchaseMutation && mutation.isNewPurchase)) {
                     committedProjection = committedProjection.copy(
                         quickEntryState = committedProjection.quickEntryState.copy(

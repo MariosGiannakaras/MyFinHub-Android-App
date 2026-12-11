@@ -1,6 +1,7 @@
 package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalDataIntegrity
+import app.myfinhub.android.core.data.AppendCanonicalEvent
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.expenseAllocationsBetween
 import java.time.LocalDate
@@ -13,6 +14,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotSame
 import org.junit.Test
 
 class FinanceStartupProjectionTest {
@@ -21,7 +24,7 @@ class FinanceStartupProjectionTest {
         // Only synthetic dates, rows, categories and balances; no owner data.
         val today = LocalDate.of(2026, 12, 11)
         val dates = List(1_286) { today.minusDays(it.toLong()) }
-        val transactions = List(2_664) { index ->
+        val transactions = List(3_000) { index ->
             buildJsonObject {
                 put("id", "synthetic-tx-$index")
                 put("date", dates[index % dates.size].toString())
@@ -68,16 +71,37 @@ class FinanceStartupProjectionTest {
         } * 10.0
         val prepared = prepareFinanceStartupProjection(document, emptyList(), today, null, null)
         assertEquals(document.raw, prepared.projection.document.raw)
-        assertEquals(2_664, prepared.projection.activityState.items.size)
+        assertEquals(3_000, prepared.projection.activityState.items.size)
         assertEquals(expectedCurrentExpense, prepared.projection.homeState.monthFlow.expense, 0.001)
         assertEquals(12, prepared.projection.insightsState.historicalMonths.size)
         assertEquals(0, prepared.appliedCount)
         assertNull(prepared.blockedIntentId)
         val allocations = document.expenseAllocationsBetween("0001-01-01", "9999-12-31")
-        assertEquals(2_664, allocations.size)
+        assertEquals(3_000, allocations.size)
         assertEquals(setOf("Groceries"), allocations.map { it.category }.toSet())
         assertEquals(setOf("Food"), allocations.map { it.subcategory }.toSet())
-        assertEquals(2_664_000L, allocations.sumOf { it.cents })
+        assertEquals(3_000_000L, allocations.sumOf { it.cents })
+
+        val mutation = AppendCanonicalEvent(
+            event = buildJsonObject {
+                put("id", "synthetic-new-expense")
+                put("date", today.toString())
+                put("kind", "expense")
+                put("accountId", "acc-main")
+                put("amount", 5)
+                put("category", "Old groceries")
+            },
+            nowIso = "2026-12-11T12:00:00Z",
+        )
+        val connected = prepareConnectedFinanceMutation(document, mutation, today, prepared.projection)
+        assertEquals(mutation.apply(document), connected.document)
+        assertEquals(3_001, connected.projection.activityState.items.size)
+        assertEquals(expectedCurrentExpense + 5.0, connected.projection.homeState.monthFlow.expense, 0.001)
+        val acknowledged = acknowledgedFinanceProjection(connected, connected.document, today, prepared.projection)
+        assertSame(connected.projection, acknowledged)
+        val nextDay = acknowledgedFinanceProjection(connected, connected.document, today.plusDays(1), prepared.projection)
+        assertNotSame(connected.projection, nextDay)
+        assertEquals(3_001, nextDay.activityState.items.size)
     }
 
     @Test
