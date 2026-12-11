@@ -6,6 +6,7 @@ import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalAccount
 import app.myfinhub.android.core.data.CanonicalLegacyTransaction
 import app.myfinhub.android.core.data.accountBalances
+import app.myfinhub.android.core.data.canonicalFinancialPosition
 import app.myfinhub.android.core.data.dashboardAccountHistory
 import app.myfinhub.android.core.data.dashboardHistoryStart
 import app.myfinhub.android.core.data.dashboardPreviousMonthHistory
@@ -15,6 +16,11 @@ import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.availableMoney
 import app.myfinhub.android.core.data.canonicalAccounts
 import app.myfinhub.android.core.data.canonicalCards
+import app.myfinhub.android.core.data.canonicalCounterpartyDirectory
+import app.myfinhub.android.core.data.canonicalCounterpartyKindForEvent
+import app.myfinhub.android.core.data.deletedCreditCardReferences
+import app.myfinhub.android.core.data.legacyCreditOwnerId
+import app.myfinhub.android.core.data.effectiveLegacySemantics
 import app.myfinhub.android.core.data.canonicalSavingsGoals
 import app.myfinhub.android.core.data.canonicalSavingsGoalProjection
 import app.myfinhub.android.core.data.cashFlowForecast
@@ -60,6 +66,7 @@ import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.feature.activity.greekActivityLabelOrder
 import app.myfinhub.android.feature.activity.activityTypeLabel
 import app.myfinhub.android.feature.activity.cleanLegacyActivityNote
+import app.myfinhub.android.feature.activity.nativeLedgerDisplayTitle
 import app.myfinhub.android.feature.home.HomeAccount
 import app.myfinhub.android.feature.home.HomeAccountGroup
 import app.myfinhub.android.feature.home.HomeAttentionItem
@@ -97,8 +104,12 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
+import app.myfinhub.android.core.data.sharedPurchaseProtectedEventIds
 import app.myfinhub.android.core.data.correctableExpenseSnapshots
 import app.myfinhub.android.core.data.correctableEventSnapshots
+import app.myfinhub.android.core.data.captureRecurringCycleActivityReview
+import app.myfinhub.android.core.data.expandedRecurringProtectedIds
+import app.myfinhub.android.core.data.strictRecurringDate
 import app.myfinhub.android.core.data.completedScheduleSnapshots
 import app.myfinhub.android.core.data.matchesFinancialProvider
 import app.myfinhub.android.core.data.linkedFeeGroup
@@ -178,9 +189,16 @@ internal fun projectCanonicalActivityMonthOverview(
     val previous = selectedMonth.minusMonths(1).toString()
     val flow = document.canonicalOperationalMonthlyFlow(selected)
     val prior = document.canonicalOperationalMonthlyFlow(previous)
+    val eventIds = events.groupingBy { it.id }.eachCount()
+    val collapsedOwnIds = document.validSharedPurchaseSnapshots().mapNotNull { group ->
+        group.own?.string("id")?.takeIf { ownId ->
+            eventIds[group.rootId] == 1 && eventIds[ownId] == 1 &&
+                group.repayments.all { eventIds[it.string("id")] == 1 }
+        }
+    }.toSet()
     fun sourceCount(month: String): Int =
         legacy.count { it.date.startsWith("$month-") } +
-            events.count { it.date.startsWith("$month-") }
+            events.count { it.id !in collapsedOwnIds && it.date.startsWith("$month-") }
     return ActivityMonthlyOverview(
         month = selected, income = flow.income, expense = flow.expense, net = flow.net,
         transactionCount = sourceCount(selected),
@@ -235,7 +253,10 @@ val eventSignedFlow = events.map { event ->
     val impact = eventFlowImpact(event)
     impact.income to impact.expense
 }
-val activityCardLabels = document.canonicalCards().associate { card ->
+val activityCards = document.canonicalCards()
+val deletedCreditIds = document.deletedCreditCardReferences().map { it.id }.toSet()
+val legacyCreditOwner = document.legacyCreditOwnerId()
+val activityCardLabels = activityCards.associate { card ->
     val base = card.nickname.ifBlank { card.network.ifBlank { "Κάρτα" } }
     val last4 = canonicalCardDisplayLastFour(card.last4)
     card.id to if (last4 == null) base else "$base • $last4"
@@ -248,8 +269,20 @@ val uniqueEventCounterpartyIds = document.state.array("events")
     .mapNotNull { (id, rows) ->
         if (rows.size == 1) id to rows.single().string("counterpartyId") else null
     }.toMap()
+val activityCounterparties = document.canonicalCounterpartyDirectory().groupBy { it.id }
+val rawCounterpartyIdCounts = document.state.array("counterparties").filterIsInstance<JsonObject>()
+    .mapNotNull { it.string("id") }.groupingBy { it }.eachCount()
+val activitySourceIdCounts = (legacy.map { it.id } + events.map { it.id }).groupingBy { it }.eachCount()
+val legacySemantics = legacy.map { document.effectiveLegacySemantics(it) }
+val sharedPurchaseProtectedIds = document.sharedPurchaseProtectedEventIds()
 val expenseCorrectionSnapshots = document.correctableExpenseSnapshots()
 val eventCorrectionSnapshots = document.correctableEventSnapshots()
+val recurringProtectedIds = document.expandedRecurringProtectedIds()
+val cycleRows = document.state.array("events").filterIsInstance<JsonObject>()
+    .groupBy { it.string("id") }
+val cycleProtectedIds = cycleRows.filterValues { rows -> rows.any {
+    "recurringCycle" in it || it.string("recurringId") in recurringProtectedIds
+} }.keys
 val completedScheduleSnapshots = document.completedScheduleSnapshots()
 val linkedPlanIds = (document.state.array("events").filterIsInstance<JsonObject>()
     .filter { "recurringId" in it }.mapNotNull { it.string("id") } +
@@ -258,7 +291,7 @@ val linkedIds = document.state.array("events").filterIsInstance<JsonObject>()
     .flatMap { row -> row.string("feeForEventId")?.let { listOfNotNull(it, row.string("id")) }.orEmpty() }
     .toSet()
 val linkedGroups = linkedIds.associateWith { id -> runCatching { document.linkedFeeGroup(id) } }
-val activityItems = buildActivityItems(
+val physicalActivityItems = buildActivityItems(
     legacy, events, accountNames, activityCardLabels, legacyOverrideIds,
 ).map { item ->
     val sourceKind = if (item.isLegacyTransaction) "legacy" else "event"
@@ -267,17 +300,61 @@ val activityItems = buildActivityItems(
     } else {
         eventSignedFlow.getOrNull(item.canonicalSourceOrdinal)
     }
+    val event = if (item.isLegacyTransaction) null else events.getOrNull(item.canonicalSourceOrdinal)
+    val tx = if (item.isLegacyTransaction) legacy.getOrNull(item.canonicalSourceOrdinal) else null
+    val semantic = if (item.isLegacyTransaction) legacySemantics.getOrNull(item.canonicalSourceOrdinal) else null
+    val counterpartyId = tx?.counterpartyId ?: uniqueEventCounterpartyIds[item.id].takeUnless { item.isLegacyTransaction }
+    val counterparty = counterpartyId?.takeIf { rawCounterpartyIdCounts[it] == 1 }
+        ?.let { activityCounterparties[it]?.singleOrNull() }
+        ?.takeIf { it.kind == canonicalCounterpartyKindForEvent(semantic?.kind ?: item.canonicalKind) }
+    val creditHistory = item.isCanonicalCreditHistory
+    val candidateCreditId = if (creditHistory && event?.loanId == null)
+        event?.cardId?.takeIf(String::isNotEmpty) ?: legacyCreditOwner else null
+    val creditOwner = candidateCreditId?.takeIf { it.isNotBlank() && it == it.trim() && it !in deletedCreditIds }
+        ?.let { id -> activityCards.singleOrNull { it.id == id } }
+        ?.takeIf { it.kind == "credit" }
+    val creditLabel = when {
+        !creditHistory -> item.cardLabel
+        event?.loanId != null -> "Ιστορική πληρωμή δανείου (παλιά καταχώριση)"
+        creditOwner != null -> activityCardLabels[creditOwner.id]
+        else -> "Ιστορική πιστωτική"
+    }
+    val cycle = if (!item.isLegacyTransaction && activitySourceIdCounts[item.id] == 1)
+        cycleRows[item.id]?.singleOrNull()?.get("recurringCycle") as? JsonObject else null
+    val cycleProtected = !item.isLegacyTransaction && item.id in cycleProtectedIds
     item.copy(
+        recurringPaymentServiceId = if (!item.isLegacyTransaction && activitySourceIdCounts[item.id] == 1)
+            cycleRows[item.id]?.singleOrNull()?.takeIf { it.string("kind") == "expense" }
+                ?.string("recurringId")?.takeIf(String::isNotBlank) else null,
+        recurringCycleProtected = cycleProtected,
+        recurringCycleReview = if (cycleProtected && activitySourceIdCounts[item.id] == 1 && cycle != null)
+            document.captureRecurringCycleActivityReview(item.id) else null,
+        recurringCycleDueDate = cycle?.string("dueDate")?.let(::strictRecurringDate)?.toString(),
+        recurringCycleSettled = (cycle?.get("settled") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeUnless { it.isString }?.content?.let { when (it) { "true" -> true; "false" -> false; else -> null } },
         categoryContributions = contributionsBySource[sourceKind to item.canonicalSourceOrdinal].orEmpty()
             .groupBy { it.category }.mapValues { (_, rows) -> rows.sumOf { it.amount } },
         financeIncomeContribution = signed?.first,
         financeExpenseContribution = signed?.second,
-        counterpartyId = if (item.isLegacyTransaction) null
-            else uniqueEventCounterpartyIds[item.id],
+        counterpartyId = counterpartyId,
+        counterpartyName = counterparty?.displayName,
+        legacyDescriptionKind = semantic?.kind,
+        legacyDescriptionCategory = semantic?.category,
+        legacyDescriptionSubcategory = semantic?.subcategory,
+        splitParts = if (semantic != null) semantic.parts.map { part ->
+            ActivitySplitPart(part.label, part.category, part.subcategory, part.amount,
+                reviewedKind = part.kind ?: "expense")
+        } else item.splitParts,
+        creditContextCardId = creditOwner?.takeIf { it.active && it.archivedAt == null && activitySourceIdCounts[item.id] == 1 }?.id,
+        creditContextLabel = creditLabel.takeIf { creditHistory },
+        cardLabel = creditLabel,
+        accountLabel = if (creditHistory && item.legAccountIds.isEmpty()) creditLabel ?: item.accountLabel
+            else item.accountLabel,
         expenseCorrectionSnapshot = if (item.isLegacyTransaction) null
             else expenseCorrectionSnapshots[item.id],
         linkedFeeGroup = linkedGroups[item.id]?.getOrNull(),
         linkedFeeInvalid = linkedGroups[item.id]?.isFailure == true,
+        sharedPurchaseReadOnly = item.id in sharedPurchaseProtectedIds,
         eventCorrectionSnapshot = if (item.isLegacyTransaction) null else eventCorrectionSnapshots[item.id],
         linkedLoanPayment = !item.isLegacyTransaction &&
             events.getOrNull(item.canonicalSourceOrdinal)?.loanId != null,
@@ -287,6 +364,7 @@ val activityItems = buildActivityItems(
     )
 }
 
+    val activityItems = projectSharedPurchaseActivity(document, physicalActivityItems, accountNames)
     val oldHome = previous?.homeState
     val homeRoles = primaryHomeRoles(accounts)
     val rolesById = homeRoles.entries.associate { (role, id) -> id to role }
@@ -333,13 +411,21 @@ val activityItems = buildActivityItems(
     val homeRecentItems = activityItems.take(6).map { item ->
         HomeRecentItem(
             id = item.id,
-            title = item.title,
+            title = item.nativeLedgerDisplayTitle(),
             subtitle = item.accountLabel,
+            personalShare = item.sharedPurchase?.personalCents?.div(100.0),
+            reviewedClassificationLabel = item.ledgerTypeLabel.takeIf { item.hasReviewedClassification },
             dateLabel = item.dateLabel,
             amount = item.amount,
-            tone = when (item.kind) {
-                ActivityKind.INCOME -> HomeRecentTone.INCOME
-                ActivityKind.TRANSFER -> HomeRecentTone.TRANSFER
+            tone = when {
+                item.sharedPurchase != null -> if (item.sharedPurchase.personalCents > 0) HomeRecentTone.EXPENSE
+                    else HomeRecentTone.TRANSFER
+                item.ledgerBroadKind == ActivityKind.INCOME && item.amount >= 0.0 -> HomeRecentTone.INCOME
+                item.ledgerBroadKind in setOf(ActivityKind.TRANSFER, ActivityKind.CARD_PAYMENT) ||
+                    item.ledgerKind == "adjustment" -> HomeRecentTone.TRANSFER
+                // The raw cash amount stays signed as recorded; its operating classification
+                // is shown separately in Activity. Do not mark a historic debit as a credit.
+                item.amount > 0.0 -> HomeRecentTone.INCOME
                 else -> HomeRecentTone.EXPENSE
             },
         )
@@ -424,7 +510,7 @@ val activityItems = buildActivityItems(
         // Keep a selected card kind across refresh when its events still exist;
         // drop only missing/stale kinds rather than silently resetting filters.
         typeFilterId = oldActivity?.typeFilterId?.takeIf { kind ->
-            activityItems.any { it.canonicalKind == kind }
+            activityItems.any { it.ledgerKind == kind || (kind == "expense" && (it.sharedPurchase?.personalCents ?: 0L) > 0L) }
         },
         categoryFilter = oldActivity?.categoryFilter,
         dateFrom = oldActivity?.dateFrom,
@@ -432,8 +518,8 @@ val activityItems = buildActivityItems(
         accountFilterId = oldActivity?.accountFilterId?.takeIf { selectedId ->
             activityAccountOptions.any { it.id == selectedId }
         },
-        selectedId = oldActivity?.selectedId?.takeIf { id ->
-            activityItems.count { it.id == id } == 1
+        selectedId = oldActivity?.selectedId?.let { id ->
+            activityItems.singleOrNull { it.id == id || id in it.sharedPurchase?.memberIds.orEmpty() }?.id
         },
         items = activityItems,
         monthOverview = monthOverview,
@@ -639,6 +725,8 @@ val activityItems = buildActivityItems(
                 firstExpectedDate = loan.firstExpectedDate,
                 expenseCategory = loan.expenseCategory,
                 expenseSubcategory = loan.expenseSubcategory,
+                principal = loan.principal,
+                hasProtectedLiabilityEvidence = loan.hasProtectedLiabilityEvidence,
             )
         },
         loanPaymentsById = document.canonicalLoanPaymentHistory(asOf)
@@ -652,6 +740,7 @@ val activityItems = buildActivityItems(
                         accountId = row.accountId,
                         installmentCount = row.installmentCount,
                         eventKind = row.eventKind,
+                        loanAllocation = row.loanAllocation,
                     )
                 }
             },
@@ -696,6 +785,7 @@ val activityItems = buildActivityItems(
         },
         aggregateCreditOutstanding = globalCreditOutstanding,
         asOfDate = asOf,
+        financialPosition = document.canonicalFinancialPosition(asOf, balances),
     )
 
     val plan = projectCanonicalPlanState(
@@ -810,6 +900,7 @@ private fun buildActivityItems(
                     canonicalSourceOrdinal = index,
                     typeLabel = activityTypeLabel(event.kind),
                     legAccountIds = legAccounts.toSet(),
+                    hasCreditLedgerLeg = event.legs.any { it.accountId == "credit-card" },
                     fundingSources = fundingSources,
                     splitParts = if (event.kind == "split") event.parts.map { part ->
                         ActivitySplitPart(
@@ -844,7 +935,7 @@ private fun eventActivityKind(kind: String): ActivityKind = when (kind) {
 }
 
 private fun eventDisplayAmount(event: CanonicalEvent): Double = when (event.kind) {
-    "expense", "card_purchase", "split", "lending", "card_payment", "lending_writeoff" -> -event.amount
+    "expense", "card_purchase", "split", "lending", "card_payment", "lending_writeoff", "loan_payment" -> -event.amount
     else -> event.amount
 }
 
@@ -905,6 +996,7 @@ private fun eventKindLabel(kind: String): String = when (kind) {
     "lending_writeoff" -> "Διαγραφή απαίτησης"
     "card_purchase" -> "Αγορά με κάρτα"
     "card_payment" -> "Πληρωμή κάρτας"
+    "loan_payment" -> "Πληρωμή δανείου"
     "reconciliation" -> "Συμφωνία υπολοίπου"
     "split" -> "Μοίρασμα"
     else -> kind

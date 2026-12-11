@@ -77,3 +77,11 @@ private fun syntheticSession() = AuthSession(
     userId = "synthetic-owner",
     assuranceLevel = AssuranceLevel.AAL2,
 )
+
+@PreviewTest
+@Preview(name = "auth_login_landscape_large_font", widthDp = 915, heightDp = 412,
+    fontScale = 1.5f, showBackground = true)
+@Composable
+fun AuthLoginLandscapeLargeFontScreenshot() {
+    AuthFixture(AuthShellUiState.Login(), darkTheme = false)
+}

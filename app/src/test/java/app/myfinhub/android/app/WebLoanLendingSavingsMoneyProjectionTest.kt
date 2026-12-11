@@ -15,7 +15,7 @@ class WebLoanLendingSavingsMoneyProjectionTest {
           {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Μετρητά"}],
              "snapshots":[{"date":"2026-10-01","balances":{"cash":200}}],
              "transactions":[{"id":"old-saving","type":"expense","date":"2026-10-04",
-                 "amount":11,"note":"Pay & Save","category":"Άλλο","accountId":"cash"}],
+                 "amount":11,"note":"Pay & Save","category":"Pay & Save","accountId":"cash"}],
              "loans":[{"id":"bank-loan","name":"Στεγαστικό","provider":"Τράπεζα",
                  "total":200,"installment":100,"installments":2,"day":"20"}],
              "lending":[{"person":"Άννα","outstanding":60,"entries":[]}]},
@@ -47,4 +47,28 @@ class WebLoanLendingSavingsMoneyProjectionTest {
         assertTrue(product.moneyState.savingsHistory.none { it.hasUserNote })
         assertEquals(13.0,product.moneyState.savingsHistory.first().amount,0.001)
     }
+
+    @Test fun explicitLiabilityActivityShowsGrossOutflowButOnlyAllocatedSpendingAndIsReadOnly() {
+        val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
+          {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Μετρητά"}],
+            "snapshots":[{"date":"2026-12-01","balances":{"cash":200}}],
+            "loans":[{"id":"loan","name":"Δάνειο","total":100,"installment":25,"installments":4,
+              "accountingMode":"liability-repayment","principalBaseline":{"date":"2026-12-01","principal":80}}]},
+           "state":{"settings":{},"events":[{"id":"loan-event","kind":"loan_payment","loanId":"loan",
+             "date":"2026-12-05","amount":25.37,"accountId":"cash","category":"Δάνεια","installmentCount":1,
+             "legs":[{"accountId":"cash","amount":-25.37}],"loanAllocation":{"principal":20.1,"interest":4.27,"fee":1}}]}}
+        """.trimIndent()).jsonObject)
+        val product = projectCanonicalProduct(document, LocalDate.parse("2026-12-08"))
+        val item = product.activityState.items.single()
+        assertEquals(-25.37, item.amount, .00001)
+        assertEquals("Πληρωμή δανείου", item.typeLabel)
+        assertEquals(5.27, item.financeExpenseContribution!!, .00001)
+        assertEquals(5.27, requireNotNull(item.categoryContributions).getValue("Δάνεια"), .00001)
+        assertTrue(item.isUnsupportedCanonicalEvent)
+        val loan = product.moneyState.loans.single()
+        assertTrue(loan.hasProtectedLiabilityEvidence)
+        assertEquals(app.myfinhub.android.core.data.CanonicalLoanPrincipalProjection.Known(59.90, "2026-12-01"), loan.principal)
+        assertEquals(5.27, product.moneyState.loanPaymentsById.getValue("loan").single().loanAllocation!!.spending, .00001)
+    }
+
 }

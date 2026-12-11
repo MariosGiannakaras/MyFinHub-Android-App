@@ -96,6 +96,7 @@ fun createCanonicalTransactionEntryMutation(
             loan.string("accountingMode") == "liability-repayment" -> "card_payment"
             else -> "expense"
         }
+        require(expectedKind != "card_payment") { UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE }
         require(draft.kind == expectedKind) {
             "Ο τρόπος εξόφλησης δεν συμφωνεί με το συνδεδεμένο δάνειο."
         }
@@ -277,40 +278,32 @@ fun createCanonicalTransactionEntryMutation(
             normalizedAmount = amount
             val sourceAccountId = requireAccount(draft.fromAccountId, "Διάλεξε υπαρκτό λογαριασμό πληρωμής.")
             normalizedFromId = sourceAccountId
-            if (loan != null) {
-                // Web ContextualQuickAdd liability-repayment uses card_payment with
-                // loanId but intentionally no cardId or card statement allocation.
-                require(draft.cardId == null && draft.statementId == null) {
-                    "Η δόση υποχρέωσης δεν συνδέεται με ξεχωριστή πιστωτική."
+            val cardId = requireCard(draft.cardId)
+            normalizedCardId = cardId
+            val debt = document.creditDebtForCardAt(cardId, draft.date)
+            require(debt > 0.005) { "Η συγκεκριμένη κάρτα δεν έχει τρέχουσα οφειλή." }
+            require(amount <= debt + 0.01) { "Η πληρωμή δεν μπορεί να ξεπερνά την οφειλή της κάρτας." }
+            selectedStatementId = draft.statementId?.trim()?.takeIf(String::isNotBlank)
+            selectedStatementId?.let { statementId ->
+                // One raw source ID must resolve to exactly one physical statement
+                // across every card, even if a malformed duplicate is absent
+                // from this card's projected statement view.
+                require(document.canonicalStatementSourceIdCounts()[statementId] == 1) {
+                    "Η επιλεγμένη δήλωση έχει διπλό ή άγνωστο ιστορικό αναγνωριστικό."
                 }
-            } else {
-                val cardId = requireCard(draft.cardId)
-                normalizedCardId = cardId
-                val debt = document.creditDebtForCardAt(cardId, draft.date)
-                require(debt > 0.005) { "Η συγκεκριμένη κάρτα δεν έχει τρέχουσα οφειλή." }
-                require(amount <= debt + 0.01) { "Η πληρωμή δεν μπορεί να ξεπερνά την οφειλή της κάρτας." }
-                selectedStatementId = draft.statementId?.trim()?.takeIf(String::isNotBlank)
-                selectedStatementId?.let { statementId ->
-                    // One raw source ID must resolve to exactly one physical statement
-                    // across every card, even if a malformed duplicate is absent
-                    // from this card's projected statement view.
-                    require(document.canonicalStatementSourceIdCounts()[statementId] == 1) {
-                        "Η επιλεγμένη δήλωση έχει διπλό ή άγνωστο ιστορικό αναγνωριστικό."
-                    }
-                    val statement = document.creditStatementViews(cardId, draft.date)
-                        .singleOrNull { it.id == statementId }
-                        ?: throw IllegalArgumentException("Η επιλεγμένη δήλωση δεν ανήκει στην πιστωτική κάρτα.")
-                    require(statement.remaining.isFinite() && statement.remaining > 0.005) {
-                        "Η επιλεγμένη δήλωση έχει μη έγκυρο ή εξοφλημένο υπόλοιπο."
-                    }
-                    require(amount <= statement.remaining + 0.01) {
-                        "Η πληρωμή δεν μπορεί να ξεπερνά το υπόλοιπο της επιλεγμένης δήλωσης."
-                    }
+                val statement = document.creditStatementViews(cardId, draft.date)
+                    .singleOrNull { it.id == statementId }
+                    ?: throw IllegalArgumentException("Η επιλεγμένη δήλωση δεν ανήκει στην πιστωτική κάρτα.")
+                require(statement.remaining.isFinite() && statement.remaining > 0.005) {
+                    "Η επιλεγμένη δήλωση έχει μη έγκυρο ή εξοφλημένο υπόλοιπο."
                 }
-                val cardBankId = activeCreditCards[cardId]?.bankId.orEmpty()
-                require(eligibleAccounts[sourceAccountId]?.matchesFinancialProvider(cardBankId) == true) {
-                    "Η αποπληρωμή πρέπει να γίνει από διαθέσιμο λογαριασμό της ίδιας τράπεζας με την κάρτα."
+                require(amount <= statement.remaining + 0.01) {
+                    "Η πληρωμή δεν μπορεί να ξεπερνά το υπόλοιπο της επιλεγμένης δήλωσης."
                 }
+            }
+            val cardBankId = activeCreditCards[cardId]?.bankId.orEmpty()
+            require(eligibleAccounts[sourceAccountId]?.matchesFinancialProvider(cardBankId) == true) {
+                "Η αποπληρωμή πρέπει να γίνει από διαθέσιμο λογαριασμό της ίδιας τράπεζας με την κάρτα."
             }
             legs += transactionLedgerLeg(sourceAccountId, -amount)
             legs += transactionLedgerLeg(CREDIT_ACCOUNT_ID, amount)

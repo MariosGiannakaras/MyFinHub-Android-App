@@ -1,5 +1,6 @@
 package app.myfinhub.android.feature.money
 
+import app.myfinhub.android.core.data.UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,6 +85,7 @@ fun canonicalLoanPaymentPreview(
     amountText: String,
     savings: String,
 ): CanonicalLoanPaymentPreview? {
+    if (loan.liabilityRepayment && !loan.isSelfLoan) return null
     val outstandingCents = exactLoanPreviewCents(loan.remaining) ?: return null
     if (runCatching { LocalDate.parse(date) }.isFailure) return null
     val usable = eligibleCanonicalLoanPayers(accounts)
@@ -156,6 +158,9 @@ fun CanonicalLoanPaymentDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
                 Text(loan.name, style = MaterialTheme.typography.titleMedium)
+                if (loan.liabilityRepayment && !loan.isSelfLoan) {
+                    Text(UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE, style = MaterialTheme.typography.bodySmall)
+                }
                 Text(
                     "Υπόλοιπο: " + amountVisibilityText(
                         loanMoneyLabel(loan.remaining), revealAmounts),
@@ -286,7 +291,7 @@ fun CanonicalLoanPaymentDialog(
 
 /** Full-row single-tap selection with a visible and announced selected state. */
 @Composable
-private fun LoanAccountChoiceRow(
+internal fun LoanAccountChoiceRow(
     name: String,
     selected: Boolean,
     testTag: String,

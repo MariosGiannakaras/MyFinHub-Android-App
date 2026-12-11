@@ -106,7 +106,7 @@ class CanonicalInsightsRangeTest {
     }
 
     @Test
-    fun whitespaceCategoryRemainsHistoricalKeyButExplicitEmptyDecisionFallsBack() {
+    fun blankCategoryUsesOtherAllocationAndExplicitEmptyDecisionFallsBack() {
         val doc = CanonicalFinanceDocument(Json.parseToJsonElement("""
           {"seed":{"transactions":[
             {"id":"legacy","date":"2026-10-02","type":"expense","amount":10,
@@ -119,9 +119,9 @@ class CanonicalInsightsRangeTest {
           ]}}
         """.trimIndent()).jsonObject)
         val rows = doc.categoryContributionsBetween("2026-10-01","2026-10-31")
-        assertEquals(listOf("Αρχική"," "),rows.map { it.category })
+        assertEquals(listOf("Αρχική","Άλλο"),rows.map { it.category })
         assertEquals(10.0,doc.categoryTotalsBetween("2026-10-01","2026-10-31")["Αρχική"]!!,0.001)
-        assertEquals(5.0,doc.categoryTotalsBetween("2026-10-01","2026-10-31")[" "]!!,0.001)
+        assertEquals(5.0,doc.categoryTotalsBetween("2026-10-01","2026-10-31")["Άλλο"]!!,0.001)
     }
 
     @Test

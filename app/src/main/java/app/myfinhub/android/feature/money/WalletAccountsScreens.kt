@@ -1,6 +1,5 @@
 package app.myfinhub.android.feature.money
 
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,7 +27,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -66,9 +65,7 @@ import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.core.network.AccountMetadataRecord
 import app.myfinhub.android.core.ui.AccountIbanRow
 import app.myfinhub.android.core.ui.FinanceCacheNotice
-import app.myfinhub.android.feature.utilities.AmountVisibilityPreference
 import app.myfinhub.android.feature.money.InlineCreditCardWorkspace
-import app.myfinhub.android.feature.utilities.AppAppearancePreference
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -146,18 +143,8 @@ fun CanonicalWalletScreen(
     pendingFinanceChanges: Int = 0,
 ) {
     val context = LocalContext.current
-    val preferences = remember(context) {
-        context.applicationContext.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
-    }
-    var storedAmountsVisible by remember(context) { mutableStateOf(AmountVisibilityPreference.read(context)) }
+    val storedAmountsVisible = app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference()
     val amountsVisible = amountsVisibleOverride ?: storedAmountsVisible
-    DisposableEffect(preferences) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == AmountVisibilityPreference.KEY) storedAmountsVisible = AmountVisibilityPreference.read(context)
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
 
     var selectedName by rememberSaveable(accountsRequest, initiallyShowCards, initiallyShowDebts) {
         mutableStateOf(
@@ -438,14 +425,20 @@ private fun LazyListScope.walletAccountsContent(
                 ) {
                     MyFinHubIconBadge(MyFinHubIcons.Money, FinanceTone.Neutral, null)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Καθαρή θέση", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(state.financialPosition?.let(::financialPositionHeadline) ?: "Καθαρή θέση",
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Λογαριασμοί + απαιτήσεις − δάνεια − πιστωτικό χρέος",
+                            if (state.financialPosition != null) "Περιουσία − τεκμηριωμένες υποχρεώσεις"
+                            else "Λογαριασμοί + απαιτήσεις − δάνεια − πιστωτικό χρέος",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    MyFinHubAmountText(
+                    val position = state.financialPosition
+                    if (position != null) {
+                        MyFinHubAmountText(financialPositionAmount(position.amounts?.knownSubtotal, amountsVisible),
+                            FinanceTone.Neutral)
+                    } else MyFinHubAmountText(
                         walletAmountText(canonicalNetPosition(state), amountsVisible),
                         if (canonicalNetPosition(state) >= 0.0) FinanceTone.Income else FinanceTone.Expense,
                     )
@@ -709,9 +702,11 @@ private fun LazyListScope.walletCardsContent(
                     modifier = Modifier.fillMaxWidth().testTag("card_companion_summary"),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm)) {
-                        Text("Επιλεγμένη κάρτα", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(active.nickname, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            active.nickname,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() }.testTag("card_companion_context_title"),
+                        )
                         if (!safeCardIdentity) {
                             Text(
                                 "Μη μοναδική ή κενή ταυτότητα κάρτας · οι ενέργειες " +
@@ -731,7 +726,7 @@ private fun LazyListScope.walletCardsContent(
                         } else {
                             Text(
                                 if (canOpenDebitCardQuickEntry(contextualCard))
-                                    "Επίλεξε τον λογαριασμό χρέωσης στην καταχώριση εξόδου."
+                                    "Επιλογή λογαριασμού χρέωσης κατά την καταχώριση."
                                 else
                                     "Οι αγορές χρεωστικής ή προπληρωμένης καταχωρίζονται ως κινήσεις λογαριασμού.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -954,19 +949,9 @@ fun CanonicalNetPositionScreen(
     amountsVisibleOverride: Boolean? = null,
 ) {
     val context = LocalContext.current
-    val preferences = remember(context) {
-        context.applicationContext.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
-    }
-    var storedAmountsVisible by remember(context) { mutableStateOf(AmountVisibilityPreference.read(context)) }
+    val storedAmountsVisible = app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference()
     val amountsVisible = amountsVisibleOverride ?: storedAmountsVisible
     var calculationExpanded by rememberSaveable { mutableStateOf(false) }
-    DisposableEffect(preferences) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == AmountVisibilityPreference.KEY) storedAmountsVisible = AmountVisibilityPreference.read(context)
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
 
     val accountAssets = state.accounts.sumOf(MoneyAccount::balance)
     val creditDebt = canonicalCreditOutstanding(state)
@@ -993,6 +978,11 @@ fun CanonicalNetPositionScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.md),
         ) {
+            val position = state.financialPosition
+            if (position != null) {
+                item("financial-position") { FinancialPositionCard(position, amountsVisible) }
+                return@LazyColumn
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs)) {
                     Text("Σύνολο", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

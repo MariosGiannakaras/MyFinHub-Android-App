@@ -20,6 +20,30 @@ import org.junit.Test
 class ActivitySplitDetailComposeTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun confirmedImportShowsComponentKindsAndOriginalClassificationInRealDetail() {
+        val row = ActivityItem(
+            "imported", "12 Οκτ", ActivityKind.EXPENSE, "Raw", "", -10.0,
+            "Μετρητά", "Raw", rawDate = "2026-10-12",
+            isLegacyTransaction = true, canonicalSourceOrdinal = 0,
+            legacyDescriptionKind = "split", legacyDescriptionCategory = "Raw",
+            splitParts = listOf(
+                ActivitySplitPart("Groceries", "Food", "Market", 7.0, reviewedKind = "expense"),
+                ActivitySplitPart("Returned", "Food", null, 3.0, reviewedKind = "refund")),
+            financeIncomeContribution = 0.0, financeExpenseContribution = 4.0,
+        )
+        rule.setContent { MyFinHubTheme {
+            ActivityReadDetailScreen(row, emptyList(), mutationBlocked = true,
+                onBack = {}, onEdit = {}, onDelete = {}, onDeleted = {})
+        } }
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Αρχικός τύπος καταχώρισης"))
+        rule.onNodeWithText("Αρχικός τύπος καταχώρισης").assertIsDisplayed()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Ανάλυση σύνθετης κίνησης · 2 μέρη"))
+        rule.onNodeWithText("Ανάλυση σύνθετης κίνησης · 2 μέρη").assertIsDisplayed()
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Returned"))
+        rule.onNodeWithText("Returned").assertIsDisplayed()
+        rule.onNodeWithText("Επιστροφή χρημάτων").assertExists()
+    }
+
     @Test fun openDeleteDialogIsRevokedIfSourceMutationsBecomeBlocked() {
         val row = ActivityItem(
             "source", "30 Οκτ", ActivityKind.EXPENSE, "Καφές", "",
@@ -44,6 +68,60 @@ class ActivitySplitDetailComposeTest {
         rule.runOnIdle { blocked = false }
         rule.onNodeWithText("Διαγραφή κίνησης;").assertDoesNotExist()
         rule.runOnIdle { org.junit.Assert.assertEquals(0, deleted) }
+    }
+
+    @Test fun incomingSharedPurchaseMarkerRevokesOpenDeleteAndHidesIndividualActions() {
+        var row by mutableStateOf(ActivityItem(
+            "own", "7 Δεκ", ActivityKind.EXPENSE, "Καφές", "", -2.5,
+            "Μετρητά", "Τρόφιμα", rawDate = "2026-12-07", canonicalSourceOrdinal = 0,
+        ))
+        var deletes = 0
+        rule.setContent { MyFinHubTheme {
+            ActivityReadDetailScreen(row, emptyList(), mutationBlocked = false,
+                onBack = {}, onEdit = { error("Individual edit") }, onDelete = { deletes++ },
+                onDeleted = {}, onChooseCounterparty = { error("Individual identity change") })
+        } }
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText("Διαγραφή κίνησης"))
+        rule.onNodeWithText("Διαγραφή κίνησης").performClick()
+        rule.onNodeWithText("Διαγραφή κίνησης;").assertExists()
+        rule.runOnIdle { row = row.copy(sharedPurchaseReadOnly = true) }
+        rule.onNodeWithText("Διαγραφή κίνησης;").assertDoesNotExist()
+        val message = "Η σύνδεση ομαδοποιημένης πληρωμής χρειάζεται έλεγχο. Η κίνηση είναι μόνο για προβολή."
+        rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText(message))
+        rule.onNodeWithText(message).assertIsDisplayed()
+        rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
+        rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
+        rule.runOnIdle { org.junit.Assert.assertEquals(0, deletes) }
+    }
+
+    @Test fun groupedPaymentDisclosesGrossPersonalLegsAndRemainsReadOnly() {
+        val row = ActivityItem(
+            "root", "1 Δεκ", ActivityKind.TRANSFER, "Lunch", "Lunch",
+            -5.0, "Μετρητά → Μισθοδοσία", "Τρόφιμα", rawDate = "2026-12-01",
+            canonicalKind = "transfer", canonicalSourceOrdinal = 0,
+            financeIncomeContribution = 0.0, financeExpenseContribution = 2.5,
+            sharedPurchaseReadOnly = true,
+            sharedPurchase = ActivitySharedPurchase("root","own",true,500L,250L,250L,
+                "Alex","Lunch","Lunch",null,listOf(
+                    ActivitySharedPurchaseLeg("root","Πληρωμή για τρίτο","cash","Μετρητά",-250L),
+                    ActivitySharedPurchaseLeg("root","Άμεση επιστροφή","bank","Μισθοδοσία",250L),
+                    ActivitySharedPurchaseLeg("own","Προσωπικό έξοδο","cash","Μετρητά",-250L),
+                ),emptyList(),0L),
+        )
+        rule.setContent { MyFinHubTheme {
+            ActivityReadDetailScreen(row,emptyList(),mutationBlocked = false,
+                onBack = {},onEdit = {},onDelete = {},onDeleted = {})
+        } }
+        // The gross/personal distinction must be visible before the user scrolls past metadata.
+        rule.onNodeWithText("Προσωπικό έξοδο · Άμεση εξυπηρέτηση").assertIsDisplayed()
+        rule.onNodeWithText("Συνολικό ποσό").assertIsDisplayed()
+        rule.onNodeWithText("Ποσό τρίτου").assertIsDisplayed()
+        listOf("Πληρωμή για τρίτο · Μετρητά", "Άμεση επιστροφή · Μισθοδοσία", "Προσωπικό έξοδο · Μετρητά").forEach { leg ->
+            rule.onNodeWithTag("activity_detail_list").performScrollToNode(hasText(leg))
+            rule.onNodeWithText(leg).assertIsDisplayed()
+        }
+        rule.onNodeWithText("Επεξεργασία").assertDoesNotExist()
+        rule.onNodeWithText("Διαγραφή κίνησης").assertDoesNotExist()
     }
 
     @Test fun invalidSplitConstituentNeverDisplaysFakeEurosAndMasksUnderPrivacy() {

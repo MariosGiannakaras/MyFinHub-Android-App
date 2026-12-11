@@ -17,6 +17,8 @@ from pathlib import Path
 
 # Exact Android-owned Web PR #699 isolated candidate (not merged); do not treat isolated proof as deployment.
 WEB_SHA = "315095e5d4bc34f788fcb71cbe7a1b4d74b94abc"
+# Deployed v1.7.6 source (#702, including #713); never a production endpoint.
+FINANCE_WEB_SHA = "f0441fd31fb60b0b8bd82a83ef9588c86489c876"
 CLI = ["npx", "--yes", "supabase@2.119.0"]
 SUPABASE = "http://127.0.0.1:54321"
 WEB = "http://127.0.0.1:4317"
@@ -80,13 +82,15 @@ def fixture_request(path: str, service: str, data: dict) -> dict:
         raise RuntimeError(f"Isolated fixture provisioning failed: HTTP {exc.code}") from None
 
 
-def require_test_executed(report: Path) -> None:
+def require_test_executed(report: Path, finance_parity: bool = False) -> None:
     root = ET.parse(report).getroot()
     cases = root.findall("testcase")
     if len(cases) != 1 or any(c.find(tag) is not None for c in cases for tag in ("skipped", "failure", "error")):
         raise RuntimeError("The isolated native test did not execute successfully")
     if cases[0].get("name") != "nativeIndependentLockAgainstRealLocalStack":
         raise RuntimeError("Unexpected isolated test case")
+    if finance_parity and (root.findtext("system-out", "").splitlines().count("ISOLATED_FINANCE_PARITY=PASS") != 1):
+        raise RuntimeError("The isolated finance parity scenarios did not execute successfully")
 
 
 def safe_transport_diagnostics(report: Path) -> list[str]:
@@ -95,6 +99,16 @@ def safe_transport_diagnostics(report: Path) -> list[str]:
         # Gradle stores test stdout in this element. Only our fixed categories can leave it.
         return re.findall(r"(?m)^ISOLATED_HTTP_TRANSPORT=(TIMEOUT|EOF|PROTOCOL|SOCKET|OTHER_IO)$",
                           root.findtext("system-out", ""))[-5:]
+    except (OSError, ET.ParseError):
+        return []
+
+
+def safe_finance_stages(report: Path) -> list[str]:
+    """Only fixed scenario stage names may leave the test result."""
+    try:
+        root = ET.parse(report).getroot()
+        return re.findall(r"(?m)^ISOLATED_FINANCE_STAGE=(GROUPS|LOAN_FIXTURE|LOAN_CREATE|LOAN_DENIAL|LOAN_EDIT|LOAN_REMOVE|GROUP_SPLIT|CYCLE_FIXTURE|CYCLE_CREATE|CYCLE_DENIAL|CYCLE_EDIT|CYCLE_REMOVE|EXPENSE_ANALYSIS|ANALYSIS_TAXONOMY|ANALYSIS_DEFAULT|ANALYSIS_OVERRIDE|ANALYSIS_RENAME|ANALYSIS_CLEAR|ANALYSIS_MOVE|ANALYSIS_RETIRE)$",
+                          root.findtext("system-out", ""))[-12:]
     except (OSError, ET.ParseError):
         return []
 
@@ -120,8 +134,14 @@ def safe_test_failure(report: Path) -> str | None:
         test_source = (Path(__file__).resolve().parent.parent /
                        "app/src/test/java/app/myfinhub/android/core/network/NativeAppLockRealStackTest.kt").read_text()
         labels = set(re.findall(r'(?:authSuccess|lockSuccess|apiSuccess)\("([A-Za-z0-9 -]{1,80})"', test_source))
-        lines = re.findall(r"NativeAppLockRealStackTest\.kt:([0-9]{1,4})", fail.text or "")[:5]
-        where = ", ".join(lines) or "unknown"
+        finance_source = (Path(__file__).resolve().parent.parent /
+                          "app/src/test/java/app/myfinhub/android/core/network/DisposableFinanceParity.kt").read_text()
+        labels.update(re.findall(r'(?:success|write)\("([A-Za-z0-9 -]{1,80})"', finance_source))
+        native_lines = re.findall(r"NativeAppLockRealStackTest\.kt:([0-9]{1,4})", fail.text or "")[:5]
+        finance_lines = re.findall(r"DisposableFinanceParity\.kt:([0-9]{1,4})", fail.text or "")[:5]
+        where = ", ".join(native_lines) or "unknown"
+        if finance_lines:
+            where += "; disposable finance source lines " + ", ".join(finance_lines)
         if match and match.group(1) in labels:
             stage, kind, reason, status, _ = match.groups()
             return f"Isolated native test stage: {stage}; {kind}: {reason}; HTTP {status or 'n/a'}; source lines {where}"
@@ -130,7 +150,7 @@ def safe_test_failure(report: Path) -> str | None:
         return None
 
 
-def main(web: Path) -> None:
+def main(web: Path, finance_parity: bool = False) -> None:
     # This is deliberately not a developer-machine command: the hosted workflow owns
     # startup/discard of its fresh containers. Refuse preconfigured external targets.
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -138,7 +158,8 @@ def main(web: Path) -> None:
     for name in ("SUPABASE_URL", "DATABASE_URL", "PGHOST", "MYFINHUB_API_BASE_URL"):
         if os.environ.get(name):
             raise RuntimeError(f"Refusing preconfigured target: {name}")
-    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=web, text=True).strip() != WEB_SHA:
+    expected_sha = FINANCE_WEB_SHA if finance_parity else WEB_SHA
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=web, text=True).strip() != expected_sha:
         raise RuntimeError("Web fixture checkout does not match the reviewed immutable SHA")
     android = Path(__file__).resolve().parent.parent
     publishable, service = local_status(subprocess.check_output(
@@ -201,6 +222,7 @@ def main(web: Path) -> None:
             test_env = os.environ.copy()
             test_env.update({
                 "MYFINHUB_RUN_ISOLATED_LOCK_TEST": "1",
+                "MYFINHUB_RUN_ISOLATED_FINANCE_PARITY": "1" if finance_parity else "0",
                 "MYFINHUB_ISOLATED_PUBLISHABLE_KEY": publishable,
                 "MYFINHUB_ISOLATED_OWNER_EMAIL": owner_email,
                 "MYFINHUB_ISOLATED_OUTSIDER_EMAIL": outsider_email,
@@ -228,12 +250,19 @@ def main(web: Path) -> None:
                 kinds = safe_transport_diagnostics(report)
                 if kinds:
                     print("Isolated transport categories: " + ", ".join(kinds), file=sys.stderr)
+                stages = safe_finance_stages(report)
+                if stages:
+                    print("Isolated finance stages entered: " + ", ".join(stages), file=sys.stderr)
                 raise
-            require_test_executed(report)
+            require_test_executed(report, finance_parity)
             kinds = safe_transport_diagnostics(report)
             if kinds:
                 print("Isolated transport categories: " + ", ".join(kinds))
-            print("PASS: executed native independent-lock, device and account loopback proof against isolated Web PR #699 candidate")
+            if finance_parity:
+                print("Isolated finance stages entered: " + ", ".join(safe_finance_stages(report)))
+                print("PASS: executed actual Kotlin grouped, loan and recurring-cycle finance parity against isolated v1.7.6 source")
+            else:
+                print("PASS: executed native independent-lock, device and account loopback proof against isolated Web PR #699 candidate")
         finally:
             child.terminate()
             try:
@@ -245,9 +274,9 @@ def main(web: Path) -> None:
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 2:
-            raise RuntimeError("Expected the pinned Web checkout directory")
-        main(Path(sys.argv[1]).resolve())
+        if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--finance-parity"):
+            raise RuntimeError("Expected the pinned Web checkout directory and optional finance parity mode")
+        main(Path(sys.argv[1]).resolve(), finance_parity=len(sys.argv) == 3)
     except (RuntimeError, subprocess.SubprocessError, OSError, ValueError, ET.ParseError) as exc:
         # Never print subprocess command environments or upstream bodies.
         # RuntimeError messages are created above and contain only fixed stage labels.

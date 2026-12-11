@@ -1,12 +1,9 @@
 package app.myfinhub.android.feature.utilities
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 
@@ -37,42 +34,38 @@ object AppAppearancePreference {
     }
 }
 
-/** Device-local privacy preference. It never enters the canonical finance document. */
+/** Session-local disclosure, never persisted to disk or canonical FinanceData.
+ * Every fresh process starts hidden; auth transitions and authority revocation
+ * reset synchronously. All Compose reads observe this same snapshot state. */
 object AmountVisibilityPreference {
-    const val KEY = "amounts_visible"
+    const val KEY = "amounts_visible" // legacy persisted key, ignored on read
+    private var visible by mutableStateOf(false)
 
-    fun read(context: Context): Boolean = context
-        .getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
-        .getBoolean(KEY, false)
+    @Suppress("UNUSED_PARAMETER")
+    fun read(context: Context): Boolean = visible
 
     fun write(context: Context, visible: Boolean) {
+        this.visible = visible
+        // Remove the obsolete persisted preference, including installed upgrades.
         context.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY, visible)
-            .apply()
+            .edit().remove(KEY).apply()
+    }
+
+    fun reset(context: Context) {
+        visible = false
+        // Authentication must not depend on a successful preference migration.
+        runCatching {
+            val preferences = context.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
+            if (preferences.contains(KEY)) preferences.edit().remove(KEY).apply()
+        }
     }
 }
-
 
 internal const val HIDDEN_AMOUNT_TEXT = "•••• €"
 
 internal fun amountVisibilityText(text: String, visible: Boolean): String =
     if (visible) text else HIDDEN_AMOUNT_TEXT
 
-/** Observes the device-local amount-visibility preference so every active read surface updates live. */
+/** Snapshot observation is shared by every retained screen, not an independent local toggle. */
 @Composable
-fun rememberAmountVisibilityPreference(): Boolean {
-    val context = LocalContext.current
-    val preferences = remember(context) {
-        context.applicationContext.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
-    }
-    var visible by remember(context) { mutableStateOf(AmountVisibilityPreference.read(context)) }
-    DisposableEffect(preferences) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == AmountVisibilityPreference.KEY) visible = AmountVisibilityPreference.read(context)
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    return visible
-}
+fun rememberAmountVisibilityPreference(): Boolean = AmountVisibilityPreference.read(LocalContext.current)

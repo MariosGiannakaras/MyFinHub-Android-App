@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -54,6 +55,43 @@ class ActivityQuickEntryTest {
         composeRule.onNodeWithText(
             "Η εσωτερική μεταφορά αλλάζει υπόλοιπα, όχι έσοδα ή έξοδα.",
         ).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun quickEntryActualImeKeepsSaveVisibleAndDraftSurvivesDismissal() {
+        composeRule.onNodeWithText("Κινήσεις").performClick()
+        composeRule.onNodeWithTag("activity_header_new_entry").performClick()
+        val amount = composeRule.onNodeWithTag("quick_entry_amount")
+        amount.performScrollTo().assertIsDisplayed().performClick()
+        composeRule.runOnIdle {
+            val window = composeRule.activity.window
+            WindowCompat.getInsetsController(window, window.decorView)
+                .show(WindowInsetsCompat.Type.ime())
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.runOnIdle {
+                ViewCompat.getRootWindowInsets(composeRule.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+        }
+        amount.performTextReplacement("12,34")
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed()
+        composeRule.runOnIdle {
+            val window = composeRule.activity.window
+            composeRule.activity.currentFocus?.clearFocus()
+            WindowCompat.getInsetsController(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.ime())
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.runOnIdle {
+                ViewCompat.getRootWindowInsets(composeRule.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+        }
+        amount.performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasText("12,34") and androidx.compose.ui.test.hasSetTextAction()).assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_entry_date_picker").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed()
     }
 
     @Test

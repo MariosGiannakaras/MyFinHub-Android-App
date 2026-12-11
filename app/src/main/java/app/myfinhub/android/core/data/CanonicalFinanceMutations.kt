@@ -110,11 +110,20 @@ data class AppendCanonicalEvent(
     override val description: String = "Αποθήκευση κίνησης"
 
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
+        require(!event.hasSharedPurchaseMarker() && linkedFee?.hasSharedPurchaseMarker() != true) {
+            SHARED_PURCHASE_READ_ONLY
+        }
         require(event.string("feeForEventId") == null) { "Η προμήθεια χρειάζεται ενιαία καταχώριση με την κύρια κίνηση." }
         require(event.string("kind") == "reconciliation" || reconciliationReview == null)
         require(event.string("kind") != "reconciliation" || linkedFee == null)
         require(event.string("kind") == "lending_writeoff" || lendingWriteOffReview == null)
         require(event.string("kind") != "lending_writeoff" || linkedFee == null)
+        // A previously accepted generic loan posting is read-only, not an
+        // uncommitted write. Prove the exact immutable receipt before applying
+        // the ordinary target guard; never allow new/changed or grouped rows.
+        if (event.isUnsupportedGenericLoanSettlement() && linkedFee == null &&
+            document.loanPaymentAppendSatisfied(event)) return document
+        event.string("id")?.let(document::requireOrdinaryActivityTarget)
         linkedFee?.let { return document.appendLinkedFee(event, it, nowIso) }
         val id = event.string("id") ?: error("Event id is required")
         val events = document.state.array("events")
@@ -353,6 +362,7 @@ data class EditCanonicalActivity(
         }.getOrDefault(false)
 
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
+        document.requireOrdinaryActivityTarget(transactionId)
         require(listOf(expenseCorrection, expectedLinkedFee, eventCorrection).count { it != null } <= 1)
         require(linkedFeeCorrection == null || expectedLinkedFee != null)
         if (expectedLinkedFee != null && linkedFeeEditSatisfiedBy(document)) return document
@@ -556,6 +566,7 @@ data class DeleteCanonicalActivity(
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
         val id = transactionId.trim()
         require(id.isNotBlank()) { "Η κίνηση δεν είναι πλέον διαθέσιμη." }
+        document.requireOrdinaryActivityTarget(id)
 
         if (expectedLinkedFee != null && document.linkedDeleteSatisfied(id, expectedLinkedFee)) return document
         val group = document.requireExpectedLinkedFeeGroup(id, expectedLinkedFee)
@@ -942,8 +953,8 @@ fun equalExpenseSplit(
 internal fun CanonicalFinanceDocument.withMutableState(
     newState: JsonObject,
     nowIso: String,
-): CanonicalFinanceDocument = CanonicalFinanceDocument(
-    raw
-        .updated("state", newState)
-        .updated("updatedAt", JsonPrimitive(nowIso)),
-)
+): CanonicalFinanceDocument {
+    requireUnchangedSharedPurchaseRows(state.array("events"), newState.array("events"))
+    return CanonicalFinanceDocument(raw.updated("state", newState).updated("updatedAt", JsonPrimitive(nowIso)))
+        .also { it.requireValidChangedLegacyAllocations(this) }
+}

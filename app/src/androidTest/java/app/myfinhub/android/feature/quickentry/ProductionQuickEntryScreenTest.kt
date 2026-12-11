@@ -3,8 +3,19 @@ package app.myfinhub.android.feature.quickentry
 import app.myfinhub.android.core.data.CanonicalReconciliationPreview
 
 import androidx.activity.OnBackPressedDispatcher
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import kotlinx.coroutines.awaitCancellation
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +25,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -505,6 +517,127 @@ class ProductionQuickEntryScreenTest {
         composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
         composeRule.onNodeWithTag("reconciliation_statement_amount").performScrollTo().performTextReplacement("12,34")
         composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun groupedExpenseEditorRequiresReviewAndShowsPersonalShare() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(
+            amountText = "25", person = "", sharedPurchaseAvailable = true,
+            expenseShareMode = QuickEntryExpenseShareMode.ADVANCE,
+        ))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        composeRule.onNodeWithTag("quick_entry_third_party_amount").performScrollTo().performTextReplacement("20")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_advance_person").performScrollTo().performTextReplacement("Alex")
+        composeRule.onNodeWithTag("quick_entry_personal_share").performScrollTo().fetchSemanticsNode()
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals(500L, state.personalShareCents)
+            state = state.copy(sharedPurchaseAvailable = false)
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun immediatePassThroughSearchesLongReturnAccountListAtLargeFont() {
+        val longLabel = "Λογαριασμός μισθοδοσίας και καθημερινών πληρωμών"
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(
+            amountText = "5.00", thirdPartyAmountText = "5.00", person = "",
+            sharedPurchaseAvailable = true, expenseShareMode = QuickEntryExpenseShareMode.IMMEDIATE,
+            accountId = "cash", reimbursementAccountId = "",
+            accounts = listOf(QuickEntryAccountOption("cash", "Μετρητά", "cash")) +
+                (1..25).map { QuickEntryAccountOption("bank-$it", "Λογαριασμός $it", "bank") } +
+                QuickEntryAccountOption("payroll", longLabel, "bank"),
+        ))
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                MyFinHubTheme(darkTheme = true) {
+                    ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+                }
+            }
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Λογαριασμός άμεσης επιστροφής: Επιλογή. Αλλαγή επιλογής")
+            .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        // ModalBottomSheet attaches a separate Compose window. The click's idle
+        // synchronization can finish before that new root is registered. Wait
+        // for its unique search node rather than inputting into an absent root.
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("quick_entry_choice_search").fetchSemanticsNodes().size == 1
+        }
+        composeRule.onNodeWithTag("quick_entry_choice_search").assertIsDisplayed()
+            .performTextReplacement("μισθοδοσίας")
+        composeRule.onNodeWithText(longLabel).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals("payroll", state.reimbursementAccountId)
+            assertEquals(0L, state.personalShareCents)
+            assertEquals("cash", state.sharedPurchaseDraft().paymentAccountId)
+            assertEquals("payroll", state.sharedPurchaseDraft().reimbursementAccountId)
+            assertEquals("", state.sharedPurchaseDraft().category)
+        }
+    }
+
+    @Test fun groupedSplitSubmitRequiresExactPersonalAmount() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(
+            amountText = "25.01", thirdPartyAmountText = "20.02", person = "Alex",
+            sharedPurchaseAvailable = true, expenseShareMode = QuickEntryExpenseShareMode.ADVANCE,
+        ))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) }, onBack = {})
+        } }
+        composeRule.onNodeWithTag("quick_entry_personal_split_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_split_amount_1").performScrollTo().performTextReplacement("2.01")
+        composeRule.onNodeWithTag("quick_entry_split_amount_2").performScrollTo().performTextReplacement("2.98")
+        composeRule.onNodeWithText("Καταχώριση").assertIsEnabled()
+        composeRule.runOnIdle {
+            assertEquals(499L,state.splitTotalCents)
+            assertEquals("25.01",state.amountText)
+        }
+        composeRule.onNodeWithTag("quick_entry_split_amount_2").performScrollTo().performTextReplacement("2.97")
+        composeRule.onNodeWithText("Καταχώριση").assertIsNotEnabled()
+    }
+
+    @Test
+    fun shortViewportLargeFontKeepsAmountAndStickySaveReachable() {
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(amountText = ""))
+        var saves = 0
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                MyFinHubTheme(darkTheme = true) {
+                    // Constrained content height only; this does not emulate actual IME insets.
+                    // A fixed child viewport is not the Android window: do not
+                    // apply a real full-window IME inset to this synthetic box.
+                    InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                        Box(Modifier.fillMaxWidth().height(360.dp)) {
+                            ProductionQuickEntryScreen(
+                                state = state,
+                                onAction = {
+                                    if (it == QuickEntryAction.Save) saves++
+                                    else state = reduceQuickEntry(state, it)
+                                },
+                                onBack = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_entry_amount").performScrollTo()
+            .assertIsDisplayed().performTextReplacement("12,34")
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("quick_entry_date_picker").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, saves)
+            assertEquals("12,34", state.amountText)
+        }
     }
 
     private fun validState(kind: QuickEntryKind): QuickEntryUiState = QuickEntryUiState(

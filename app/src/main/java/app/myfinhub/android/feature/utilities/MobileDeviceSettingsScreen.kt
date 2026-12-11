@@ -86,13 +86,12 @@ fun MobileDeviceSettingsScreen(
         )
     }
     var appearance by remember(context) { mutableStateOf(AppAppearancePreference.read(context)) }
-    var amountsVisible by remember(context) { mutableStateOf(AmountVisibilityPreference.read(context)) }
+    val amountsVisible = rememberAmountVisibilityPreference()
     // Home has a quick privacy toggle: keep a retained Settings route in sync.
     DisposableEffect(preferences) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
                 AppAppearancePreference.KEY -> appearance = AppAppearancePreference.read(context)
-                AmountVisibilityPreference.KEY -> amountsVisible = AmountVisibilityPreference.read(context)
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
@@ -150,7 +149,6 @@ fun MobileDeviceSettingsScreen(
                     label = "Εμφάνιση ποσών",
                     checked = amountsVisible,
                     onCheckedChange = { visible ->
-                        amountsVisible = visible
                         AmountVisibilityPreference.write(context, visible)
                     },
                     supporting = "Η απόκρυψη καλύπτει ποσά, όχι γραφήματα ή την κατεύθυνση των μεταβολών.",

@@ -48,7 +48,7 @@ class WebReportCategoryMomentumParityTest {
         assertEquals(listOf("Τρόφιμα › Σούπερ","Υγεία","Μεταφορές › Καύσιμα","Αγορές"),
             rows.map { it.name })
         // Web applies the single refund impact, never both refund and expense.
-        assertEquals(listOf(150.0,75.0,30.0,20.0),rows.map { it.value })
+        assertEquals(listOf(150.0,75.0,50.0,20.0),rows.map { it.value })
         assertEquals(before,doc.raw)
     }
 
@@ -60,7 +60,7 @@ class WebReportCategoryMomentumParityTest {
         assertEquals(75.0,values[1].previous,0.001)
         assertEquals(0.0,values[1].change!!,0.001)
         assertEquals(30.0,values[2].previous,0.001)
-        assertEquals(0.0,values[2].change!!,0.001)
+        assertEquals(20.0/30.0,values[2].change!!,0.001)
         assertEquals(0.0,values[3].previous,0.001)
         assertNull(values[3].change)
         assertEquals(listOf("Τρόφιμα › Σούπερ","Υγεία"),
@@ -101,12 +101,12 @@ class WebReportCategoryMomentumParityTest {
               ]}
           ]}}
         """.trimIndent()).jsonObject)
-        // 90 - 20 + 30 - 15 + 40 - 10. The previous double subtraction
-        // incorrectly reported 90; Web reports.ts should report 115.
+        // #701 actual signed legacy/event refunds and expense-only modern splits:
+        // 90 - 20 + 30 - 15 + 40 + 10 = 135.
         val category=historical.canonicalReportSubcategoryTotals("2026-10").single()
         assertEquals("Ρούχα › Παπούτσια",category.name)
-        assertEquals(115.0,category.value,0.001)
-        assertEquals(115.0,
+        assertEquals(135.0,category.value,0.001)
+        assertEquals(135.0,
             historical.canonicalReportCategoryMomentum("2026-10").single().value,0.001)
     }
 

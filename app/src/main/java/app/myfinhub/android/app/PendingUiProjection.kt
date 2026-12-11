@@ -81,14 +81,22 @@ private fun pendingDeletionTombstones(
     val tombstones = mutableListOf<ActivityItem>()
 
     for (intent in pending) {
-        if (intent.kind == PendingMutationKind.DELETE_ACTIVITY) {
+        val isAtomic = intent.kind == PendingMutationKind.SHARED_PURCHASE ||
+            intent.kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT ||
+            intent.kind == PendingMutationKind.RECURRING_CYCLE_PAYMENT
+        if (intent.kind == PendingMutationKind.DELETE_ACTIVITY || isAtomic) {
+            // Collapsed own members are not separate rows. A removed root or
+            // linked repayment is shown once while its durable intent awaits acknowledgement.
             val transactionIds = intent.deletedTransactionIds
             val sources = runCatching {
                 projectCanonicalProduct(replayDocument, today)
                     .activityState.items.filter { it.id in transactionIds }.distinctBy(ActivityItem::id)
             }.getOrDefault(emptyList())
             for (source in sources) {
-                val deletionStatus = intent.activityPendingLabel() ?: "Εκκρεμεί διαγραφή"
+                val deletionStatus = if (isAtomic) {
+                    if (intent.syncState == PendingMutationSyncState.NEVER_SENT) "Εκκρεμεί διαγραφή"
+                    else "Αναμονή επιβεβαίωσης διαγραφής από τον server"
+                } else intent.activityPendingLabel() ?: "Εκκρεμεί διαγραφή"
                 tombstones.removeAll { it.id == source.id }
                 tombstones += source.copy(
                     subtitle = listOf(deletionStatus, source.subtitle)
@@ -96,6 +104,11 @@ private fun pendingDeletionTombstones(
                         .joinToString(" · "),
                     pendingSync = true,
                     pendingLabel = deletionStatus,
+                    // Pending deletion is an audit/tombstone row, not an
+                    // additional operating expense in the optimistic group projection.
+                    financeIncomeContribution = if (isAtomic) 0.0 else source.financeIncomeContribution,
+                    financeExpenseContribution = if (isAtomic) 0.0 else source.financeExpenseContribution,
+                    categoryContributions = if (isAtomic) emptyMap() else source.categoryContributions,
                 )
             }
         }
@@ -110,6 +123,13 @@ private fun pendingDeletionTombstones(
 private fun PendingCanonicalMutationIntent.activityPendingLabel(): String? {
     val (operation, confirmationOperation) = when (kind) {
         PendingMutationKind.APPEND_EVENT -> "προσθήκη" to "προσθήκης"
+        PendingMutationKind.SHARED_PURCHASE -> "αλλαγή ομάδας" to "αλλαγής ομάδας"
+        PendingMutationKind.LOAN_LIABILITY_PAYMENT -> "πληρωμή δανείου" to "πληρωμής δανείου"
+        PendingMutationKind.RECURRING_CYCLE_PAYMENT -> when (payload.string("operation")) {
+            "remove" -> "διαγραφή πληρωμής παγίου" to "διαγραφής πληρωμής παγίου"
+            "correct" -> "διόρθωση πληρωμής παγίου" to "διόρθωσης πληρωμής παγίου"
+            else -> "πληρωμή κύκλου παγίου" to "πληρωμής κύκλου παγίου"
+        }
         PendingMutationKind.EDIT_ACTIVITY -> "επεξεργασία" to "επεξεργασίας"
         PendingMutationKind.DELETE_ACTIVITY -> "διαγραφή" to "διαγραφής"
         else -> return null

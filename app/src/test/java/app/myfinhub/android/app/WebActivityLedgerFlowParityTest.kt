@@ -89,4 +89,27 @@ class WebActivityLedgerFlowParityTest {
         assertTrue(projection.activityState.visibleItems.any { it.id=="payment" })
         assertFalse(projection.activityState.webLedgerItems.any { it.id=="payment" })
     }
+
+    @Test fun protectedGroupMembersStayReadableButCannotBeEditedThroughActivity() {
+        val group = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Μετρητά"}]},
+             "state":{"settings":{},"events":[
+              {"id":"root","kind":"transfer","sharedPurchaseGroupId":"root","date":"2026-12-01",
+               "amount":2.5,"fromAccountId":"cash","toAccountId":"cash",
+               "legs":[{"accountId":"cash","amount":-2.5},{"accountId":"cash","amount":2.5}]},
+              {"id":"own","kind":"expense","sharedPurchaseGroupId":"root","date":"2026-12-01",
+               "amount":2.5,"accountId":"cash","category":"Τρόφιμα","legs":[{"accountId":"cash","amount":-2.5}]},
+              {"id":"normal","kind":"expense","date":"2026-12-01","amount":9,"accountId":"cash",
+               "category":"Τρόφιμα","legs":[{"accountId":"cash","amount":-9}]}
+             ]}}
+        """.trimIndent()).jsonObject)
+        val state = projectCanonicalProduct(group, LocalDate.parse("2026-12-07")).activityState
+        for (id in listOf("root","own")) {
+            assertTrue(state.uniqueItem(id)!!.sharedPurchaseReadOnly)
+            assertFalse(state.canMutateCurrentActivity(id, false))
+        }
+        assertFalse(state.uniqueItem("normal")!!.sharedPurchaseReadOnly)
+        assertTrue(state.canMutateCurrentActivity("normal", false))
+        assertEquals(11.5,state.visibleExpense,0.001)
+    }
 }

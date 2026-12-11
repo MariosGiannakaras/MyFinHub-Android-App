@@ -33,6 +33,7 @@ data class LinkCanonicalEventCounterparty(
     }
 
     fun satisfiedBy(document: CanonicalFinanceDocument): Boolean {
+        if (eventId in document.sharedPurchaseProtectedEventIds() || expected.hasSharedPurchaseMarker()) return false
         val matches = document.state.array("events").filterIsInstance<JsonObject>()
             .filter { it.string("id") == eventId }
         return eventId.isNotBlank() && matches.size == 1 &&
@@ -40,6 +41,8 @@ data class LinkCanonicalEventCounterparty(
     }
 
     override fun apply(document: CanonicalFinanceDocument): CanonicalFinanceDocument {
+        document.requireOrdinaryActivityTarget(eventId)
+        require(!expected.hasSharedPurchaseMarker()) { SHARED_PURCHASE_READ_ONLY }
         require(eventId.isNotBlank() && expected.string("id") == eventId) {
             "Δεν βρέθηκε ασφαλής ταυτότητα συναλλαγής."
         }

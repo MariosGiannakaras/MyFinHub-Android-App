@@ -610,10 +610,14 @@ fun MyFinHubRoot(
                                 onSetRecurringStatus = financeViewModel::setRecurringStatus,
                                 onCreateRecurring = financeViewModel::createRecurring,
                                 onEditRecurring = financeViewModel::editRecurring,
+                                onEditRecurringPrice = financeViewModel::editRecurringPrice,
+                                onEditRecurringDefinition = financeViewModel::editRecurringDefinition,
+                                onEditExpenseAnalysis = financeViewModel::editExpenseAnalysis,
                                 onCreateScheduled = financeViewModel::createScheduled,
                                 onCompleteScheduled = financeViewModel::completeScheduled,
                                 onCloseScheduled = financeViewModel::closeScheduled,
                                 onRecordLoanPayment = financeViewModel::recordLoanPayment,
+                                onManageLoanLiability = financeViewModel::manageLoanLiability,
                                 onSaveLoanMetadata = financeViewModel::saveLoanMetadata,
                                 onConfirmLendingPlan = financeViewModel::confirmLendingPlan,
                                 onWriteOffLending = financeViewModel::writeOffLending,
@@ -800,10 +804,14 @@ private fun FinanceProductSurface(
     onSetRecurringStatus: (String, String) -> Unit,
     onCreateRecurring: (app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit,
     onEditRecurring: (String, app.myfinhub.android.feature.plan.RecurringCreateRequest) -> Unit,
+    onEditRecurringPrice: (app.myfinhub.android.feature.plan.RecurringPriceEditRequest) -> Unit,
+    onEditRecurringDefinition: (app.myfinhub.android.feature.plan.RecurringDefinitionEditRequest) -> Unit,
+    onEditExpenseAnalysis: (app.myfinhub.android.core.data.ExpenseAnalysisEditRequest) -> Unit,
     onCreateScheduled: (app.myfinhub.android.feature.plan.ScheduledCreateRequest) -> Unit,
     onCompleteScheduled: (app.myfinhub.android.feature.plan.ScheduledCompletionRequest) -> Unit,
     onCloseScheduled: (String, String) -> Unit,
     onRecordLoanPayment: (String, String, String, Int, Double?, String?) -> Unit,
+    onManageLoanLiability: (LoanLiabilityEditorReview, LoanLiabilityEditorAction) -> Unit,
     onSaveLoanMetadata: (app.myfinhub.android.feature.money.LoanMetadataEditRequest) -> Unit,
     onConfirmLendingPlan: (app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit,
     onWriteOffLending: (app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit,
@@ -841,6 +849,10 @@ private fun FinanceProductSurface(
 
         is FinanceProductState.Ready -> {
             val projection = state.projection
+            val runningBalances = remember(projection.document, projection.activityState.items, state.backupPendingChangeCount) {
+                CanonicalRunningBalanceIndex(projection.document, projection.activityState.items,
+                    pendingChanges = state.backupPendingChangeCount > 0)
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 productStateHolder.SaveableStateProvider("product") {
                     MyFinHubAppContent(
@@ -868,9 +880,7 @@ private fun FinanceProductSurface(
                         onRenameDeviceSession = onRenameDeviceSession,
                         onHomeAction = onHomeAction,
                         activityState = projection.activityState,
-                        activityHistoricalBalance = { item ->
-                            canonicalActivityBalanceAtDate(projection.document, item)
-                        },
+                        activityRunningBalances = runningBalances::after,
                         onActivityAction = onActivityAction,
                         activityMutationInFlight = state.saving,
                         activityMutationBlocked = state.saving || state.issue != null,
@@ -925,10 +935,17 @@ private fun FinanceProductSurface(
                         onSetRecurringStatus = onSetRecurringStatus,
                         onCreateRecurring = onCreateRecurring,
                         onEditRecurring = onEditRecurring,
+                        onEditRecurringPrice = onEditRecurringPrice.takeIf {
+                            app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED
+                        },
+                        onEditRecurringDefinition = onEditRecurringDefinition.takeIf {
+                            app.myfinhub.android.core.data.RECURRING_CYCLE_WRITES_ENABLED
+                        },
                         onCreateScheduled = onCreateScheduled,
                         onCompleteScheduled = onCompleteScheduled,
                         onCloseScheduled = onCloseScheduled,
                         onRecordLoanPayment = onRecordLoanPayment,
+                        onManageLoanLiability = onManageLoanLiability,
                         onSaveLoanMetadata = onSaveLoanMetadata,
                         onConfirmLendingPlan = onConfirmLendingPlan,
                         onWriteOffLending = onWriteOffLending,
@@ -937,6 +954,9 @@ private fun FinanceProductSurface(
                         planMutationInFlight = state.saving,
                         planMutationBlocked = state.issue != null,
                         insightsState = projection.insightsState,
+                        onEditExpenseAnalysis = onEditExpenseAnalysis.takeIf {
+                            app.myfinhub.android.core.data.EXPENSE_ANALYSIS_WRITES_ENABLED
+                        },
                         diagnostics = diagnostics,
                         noticeHistory = noticeHistory,
                         onLogout = onLogout,

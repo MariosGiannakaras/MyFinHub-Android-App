@@ -82,6 +82,8 @@ import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.designsystem.myFinHubCategoryIcon
 import app.myfinhub.android.designsystem.WebCategoryIconPolicy
 import app.myfinhub.android.designsystem.rememberWebCategoryIcon
+import app.myfinhub.android.core.data.UNSUPPORTED_CANONICAL_EVENT_MESSAGE
+import app.myfinhub.android.core.data.LOAN_PAYMENT_READ_ONLY_MESSAGE
 import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.CanonicalExpenseCorrection
 import app.myfinhub.android.core.data.CanonicalEventCorrection
@@ -190,7 +192,8 @@ internal fun formatActivityFlowEuro(item: ActivityItem): String {
     val money = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("el-GR"))
         .format(kotlin.math.abs(item.amount))
     return when {
-        item.canonicalKind == "transfer" || item.canonicalKind == "card_payment" -> "↔ $money"
+        item.sharedPurchase != null -> "−$money"
+        item.ledgerKind == "transfer" || item.ledgerKind == "card_payment" -> "↔ $money"
         // Lending changes cash and receivables, not operating income/expense.
         // Show the cash direction without reclassifying financial flow.
         item.canonicalKind in setOf("lending", "lending_writeoff") -> "−$money"
@@ -258,6 +261,7 @@ fun ActivityLedgerScreen(
     categoryCatalogPack: String? = null,
     categoryCatalogGlyphOverrides: Map<String, String> = emptyMap(),
     listState: LazyListState = rememberActivityLedgerViewportState(state),
+    runningBalances: ((ActivityItem) -> Map<String, Double>)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -605,6 +609,9 @@ fun ActivityLedgerScreen(
                                 canOpen = canOpen,
                                 identityWarning = activityLedgerIdentityWarning(item.id, state.ambiguousIds),
                                 rowTag = "activity_ledger_source_${sectionIndex}_$itemIndex",
+                                runningBalance = runningBalances?.invoke(item)?.let { balances ->
+                                    item.ledgerRowRunningBalance(balances,state.accountFilterId)
+                                },
                                 categoryIconColors = categoryIconColors,
                                 subcategoryIconColors = subcategoryIconColors,
                                 categoryGlyphOverrides = categoryGlyphOverrides,
@@ -658,6 +665,7 @@ internal fun activityLedgerRowMeta(
 ): String {
     val realWebRow = item.isLegacyTransaction || item.canonicalSourceOrdinal >= 0
     val source = when {
+        item.sharedPurchase != null -> "Σύνολο πληρωμής · ${item.accountLabel}"
         item.isInternalTransfer() -> if (realWebRow)
             "${item.typeLabel} · ${item.accountLabel}" else "Εσωτερική μεταφορά"
         item.canonicalKind == "lending" || item.canonicalKind == "repayment" ->
@@ -669,7 +677,8 @@ internal fun activityLedgerRowMeta(
                 item.accountLabel.takeIf { it != "—" && it.isNotBlank() },
             ).joinToString(" · ")
         item.isLegacyTransaction ->
-            "${item.accountLabel} · ${item.legacyHistoryLabel()}"
+            listOfNotNull(item.ledgerTypeLabel.takeIf { item.hasReviewedClassification },
+                item.accountLabel, item.legacyHistoryLabel()).joinToString(" · ")
         else -> item.accountLabel
     }
     if (identityWarning != null) return identityWarning
@@ -964,6 +973,7 @@ private fun ActivityFlatLedgerRow(
     canOpen: Boolean,
     identityWarning: String?,
     rowTag: String,
+    runningBalance: Pair<String, Double>? = null,
     categoryIconColors: Map<String, String>,
     subcategoryIconColors: Map<String, String>,
     categoryGlyphOverrides: Map<String, String>,
@@ -975,13 +985,19 @@ private fun ActivityFlatLedgerRow(
     val noteParts = item.webNoteParts()
     val realWebRow = item.isLegacyTransaction || item.canonicalSourceOrdinal >= 0
     val secondary = when {
+        item.sharedPurchase != null -> {
+            val group = item.sharedPurchase
+            val personal = amountVisibilityText(formatActivityPartEuro(group.personalCents / 100.0), amountsVisible)
+            "${group.modeLabel} · Προσωπικό: $personal"
+        }
+        item.sharedAdvanceRootId != null -> listOfNotNull("Συνδεδεμένη επιστροφή", item.sharedPartyName).joinToString(" · ")
         realWebRow && noteParts.comment.isNotEmpty() -> noteParts.comment
-        realWebRow && item.canonicalKind == "split" && item.splitParts.size >= 2 ->
+        realWebRow && item.ledgerKind == "split" && item.splitParts.size >= 2 ->
             "${item.webLedgerCategoryLabel()} · ${item.splitParts.size} μέρη"
         realWebRow -> item.webLedgerCategoryLabel()
         // Keep synthetic preview screenshots' existing standalone wording.
         item.isInternalTransfer() -> activityTransferRouteLabel(item, accountOptions)
-        item.canonicalKind == "split" && item.splitParts.size >= 2 ->
+        item.ledgerKind == "split" && item.splitParts.size >= 2 ->
             "${item.splitParts.size} μέρη" +
                 (if (item.note.isBlank()) "" else " · ${noteParts.title}")
         noteParts.comment.isNotEmpty() -> noteParts.comment
@@ -990,11 +1006,11 @@ private fun ActivityFlatLedgerRow(
     val meta = activityLedgerRowMeta(item, identityWarning)
 
     // Web preference key: kind:category[:subcategory]. Invalid colors preserve tone.
-    val categoryKind = if (item.canonicalKind == "income") "income" else "expense"
-    val parentKey = item.category?.takeIf(String::isNotBlank)?.let {
+    val categoryKind = if (item.ledgerKind == "income") "income" else "expense"
+    val parentKey = item.ledgerCategory?.takeIf(String::isNotBlank)?.let {
         "$categoryKind:$it"
     }
-    val childKey = item.subcategory?.takeIf(String::isNotBlank)?.let { child ->
+    val childKey = item.ledgerSubcategory?.takeIf(String::isNotBlank)?.let { child ->
         parentKey?.let { "$it:$child" }
     }
     val preferredHex = childKey?.let(subcategoryIconColors::get)
@@ -1003,18 +1019,18 @@ private fun ActivityFlatLedgerRow(
         ?.let { Color(("FF" + it.drop(1)).toLong(16).toInt()) }
 
     val fallbackIcon = myFinHubCategoryIcon(
-        item.category, item.kind.s3Icon(),
+        item.ledgerCategory, item.ledgerBroadKind.s3Icon(),
         categoryGlyphOverrides[
-            (if (item.canonicalKind == "income") "income" else "expense") +
-                ":" + item.category.orEmpty() +
-                (item.subcategory?.takeIf(String::isNotBlank)?.let { ":" + it } ?: "")
+            (if (item.ledgerKind == "income") "income" else "expense") +
+                ":" + item.ledgerCategory.orEmpty() +
+                (item.ledgerSubcategory?.takeIf(String::isNotBlank)?.let { ":" + it } ?: "")
         ] ?: categoryGlyphOverrides[
-            (if (item.canonicalKind == "income") "income" else "expense") +
-                ":" + item.category.orEmpty()
+            (if (item.ledgerKind == "income") "income" else "expense") +
+                ":" + item.ledgerCategory.orEmpty()
         ],
     )
     val candidates = categoryCatalogPack?.let { pack ->
-        WebCategoryIconPolicy.candidates(item.canonicalKind, item.category, item.subcategory, pack, categoryCatalogGlyphOverrides)
+        WebCategoryIconPolicy.candidates(item.ledgerKind, item.ledgerCategory, item.ledgerSubcategory, pack, categoryCatalogGlyphOverrides)
     }.orEmpty()
     val ledgerIcon = rememberWebCategoryIcon(candidates, fallbackIcon)
 
@@ -1033,9 +1049,19 @@ private fun ActivityFlatLedgerRow(
         metaMaxLines = if (realWebRow && item.pendingSync && identityWarning == null) 2 else 1,
         modifier = Modifier.testTag(rowTag),
     )
+    if (!item.pendingSync) runningBalance?.let { (id, amount) ->
+        val account = activityRunningBalanceAccountLabel(id, accountOptions)
+        Text(
+            "Υπόλ. μετά · $account: " + amountVisibilityText(formatActivityPartEuro(amount), amountsVisible),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(bottom = MyFinHubSpacing.xs)
+                .testTag(rowTag + "_running_balance"),
+        )
+    }
     // Web TransactionSplitDetails is an independent, read-only control inside
     // the transaction row. Opening the disclosure must not navigate to details.
-    if (item.canonicalKind == "split" && item.splitParts.size >= 2) {
+    if (item.ledgerKind == "split" && item.splitParts.size >= 2) {
         ActivityLedgerSplitDisclosure(
             item = item,
             amountsVisible = amountsVisible,
@@ -1206,8 +1232,17 @@ fun ActivityReadDetailScreen(
     counterpartyRows: List<app.myfinhub.android.core.data.CanonicalCounterpartyRow> = emptyList(),
     onChooseCounterparty: ((String?) -> Unit)? = null,
     onDeleteLinkedFee: ((CanonicalLinkedFeeGroup) -> Unit)? = null,
+    onManageSharedPurchase: ((ActivityAction.ManageSharedPurchase) -> Unit)? = null,
+    sharedPurchaseActionsBlocked: Boolean = true,
+    sharedPurchaseCategories: List<ActivityCategoryOption> = emptyList(),
+    onOpenCreditContext: (() -> Unit)? = null,
+    showSyntheticAmountsInPreview: Boolean = false,
+    onManageRecurringCycle: ((ActivityAction.ManageRecurringCycle) -> Unit)? = null,
+    recurringCycleActionsBlocked: Boolean = true,
+    runningBalances: Map<String, Double>? = null,
 ) {
-    val amountsVisible = rememberAmountVisibilityPreference()
+    val storedAmountsVisible = rememberAmountVisibilityPreference()
+    val amountsVisible = storedAmountsVisible || (LocalInspectionMode.current && showSyntheticAmountsInPreview)
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     var counterpartyMenuOpen by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -1222,9 +1257,9 @@ fun ActivityReadDetailScreen(
     LaunchedEffect(item, deleteRequested) {
         if (deleteRequested && (item == null || item.pendingSync)) onDeleted()
     }
-    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.linkedFeeGroup, deleteGroupCurrent) {
+    LaunchedEffect(mutationBlocked, item?.id, item?.pendingSync, item?.sharedPurchaseReadOnly, item?.recurringCycleProtected, item?.isCanonicalCreditHistory, item?.isUnsupportedCanonicalEvent, item?.linkedFeeGroup, deleteGroupCurrent) {
         // An already-open confirmation must not revive after a sync conflict clears.
-        if (mutationBlocked || item == null || item.pendingSync || (confirmDelete && !deleteGroupCurrent)) {
+        if (mutationBlocked || item == null || item.pendingSync || item.sharedPurchaseReadOnly || item.recurringCycleProtected || item.isCanonicalCreditHistory || item.isUnsupportedCanonicalEvent || (confirmDelete && !deleteGroupCurrent)) {
             confirmDelete = false
             counterpartyMenuOpen = false
         }
@@ -1260,13 +1295,16 @@ fun ActivityReadDetailScreen(
             ) {
                 item(key = "amount") {
                     Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs)) {
+                        val personal = item.sharedPurchase?.personalCents
+                        val headline = if (personal != null) formatSignedEuro(-personal / 100.0)
+                            else formatActivityFlowEuro(item)
                         MyFinHubAmountText(
-                            text = amountVisibilityText(formatActivityFlowEuro(item), amountsVisible),
+                            text = amountVisibilityText(headline, amountsVisible),
                             tone = item.s3Tone(),
                             style = MaterialTheme.typography.headlineLarge,
                         )
                         Text(
-                            text = item.typeLabel,
+                            text = item.sharedPurchase?.let { "Προσωπικό έξοδο · ${it.modeLabel}" } ?: item.ledgerTypeLabel,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1278,6 +1316,17 @@ fun ActivityReadDetailScreen(
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = MyFinHubSpacing.md))
                 }
+                // The headline is the personal expense; show gross and third-party amounts separately.
+                item.sharedPurchase?.let { group ->
+                    item(key = "shared-purchase-breakdown") {
+                        Text("Ανάλυση ομαδοποιημένης πληρωμής", style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("activity_shared_purchase_breakdown"))
+                    }
+                    item(key = "shared-gross") { ActivityReadField("Συνολικό ποσό", amountVisibilityText(
+                        formatActivityPartEuro(group.grossCents / 100.0), amountsVisible)) }
+                    item(key = "shared-third") { ActivityReadField("Ποσό τρίτου", amountVisibilityText(
+                        formatActivityPartEuro(group.thirdPartyCents / 100.0), amountsVisible)) }
+                }
                 item { ActivityReadField("Ημερομηνία", formatActivityDate(item.rawDate.ifBlank { item.dateLabel })) }
                 item {
                     ActivityReadField(
@@ -1285,9 +1334,32 @@ fun ActivityReadDetailScreen(
                         if (item.isInternalTransfer()) activityTransferRouteLabel(item, accountOptions) else item.accountLabel,
                     )
                 }
-                // Web's as-of balance is a read-only daily statement and must
-                // obey the same account privacy preference as transaction amounts.
-                historicalBalance?.takeIf { !item.pendingSync }?.let { balance ->
+                // Calculated after-row balances use canonical full-day reconciliation,
+                // never a fabricated intraday bank statement. Legacy isolated previews
+                // retain the separately labelled daily-close fallback.
+                if (runningBalances != null && !item.pendingSync) {
+                    val expectedAccounts = item.runningBalanceAccountIds()
+                    if (expectedAccounts.isNotEmpty()) {
+                        item(key = "running-balance-explanation") {
+                            Text("Υπολογισμένο υπόλοιπο μετά τη συναλλαγή · όχι επιβεβαιωμένη ενδοημερήσια σειρά.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        expectedAccounts.forEachIndexed { index, id ->
+                            val amount = runningBalances[id]?.takeIf(Double::isFinite)
+                            item(key = "running-account-$index") {
+                                ActivityReadField(activityRunningBalanceAccountLabel(id, accountOptions),
+                                    amount?.let { amountVisibilityText(formatActivityPartEuro(it), amountsVisible) }
+                                        ?: "Μη διαθέσιμο")
+                            }
+                        }
+                    } else if (item.isLegacyTransaction) {
+                        item(key = "running-balance-unknown") {
+                            ActivityReadField("Υπολογισμένο υπόλοιπο μετά τη συναλλαγή", "Μη διαθέσιμο")
+                        }
+                    }
+                }
+                historicalBalance?.takeIf { runningBalances == null && !item.pendingSync }?.let { balance ->
                     item(key = "historical-account-balance") {
                         ActivityReadField(
                             "Υπόλοιπο λογαριασμού την ημέρα",
@@ -1300,11 +1372,17 @@ fun ActivityReadDetailScreen(
                         )
                     }
                 }
-                item { ActivityReadField("Κατηγορία", activityDetailCategoryLabel(item)) }
-                item.subcategory?.takeIf(String::isNotBlank)?.let { subcategory ->
+                val categoryLabel = if (item.sharedPurchase != null && item.splitParts.isNotEmpty())
+                    "Επιμέρους κατηγορίες" else activityDetailCategoryLabel(item)
+                item { ActivityReadField("Κατηγορία", categoryLabel) }
+                // Canonical category labels already contain the subcategory path.
+                item.ledgerSubcategory?.takeIf { it.isNotBlank() && categoryLabel !=
+                    "${item.ledgerCategory} › $it" }?.let { subcategory ->
                     item { ActivityReadField("Υποκατηγορία", subcategory) }
                 }
-                val counterpartyKind = when (item.canonicalKind) {
+                val counterpartyKind = if (item.sharedPurchase != null) {
+                    "merchant".takeIf { item.sharedPurchase.personalCents > 0L }
+                } else when (item.canonicalKind) {
                     "expense", "card_purchase", "split", "refund" -> "merchant"
                     "income", "lending", "repayment", "lending_writeoff" -> "beneficiary"
                     else -> null
@@ -1321,7 +1399,7 @@ fun ActivityReadDetailScreen(
                                 selected?.displayName ?: if (item.counterpartyId.isNullOrBlank())
                                     "Δεν έχει επιλεγεί" else "Ιστορική ταυτότητα",
                             )
-                            if (onChooseCounterparty != null) {
+                            if (onChooseCounterparty != null && !item.sharedPurchaseReadOnly && !item.recurringCycleProtected && !item.isCanonicalCreditHistory && !item.isUnsupportedCanonicalEvent) {
                                 TextButton(
                                     onClick = { counterpartyMenuOpen = true },
                                     enabled = !mutationBlocked && !item.pendingSync,
@@ -1372,7 +1450,7 @@ fun ActivityReadDetailScreen(
                 }
                 if (item.isLegacyTransaction || item.canonicalSourceOrdinal >= 0) {
                     // Match Web's first-line note title and separate multiline comment.
-                    item { ActivityReadField("Περιγραφή", item.webLedgerDisplayTitle()) }
+                    item { ActivityReadField("Περιγραφή", item.nativeLedgerDisplayTitle()) }
                     if (item.webNoteParts().comment.isNotEmpty()) {
                         item { ActivityReadField("Σχόλιο", item.webNoteParts().comment) }
                     }
@@ -1385,8 +1463,39 @@ fun ActivityReadDetailScreen(
                 item.legacyHistoryLabel()?.let { label ->
                     item { ActivityReadField("Προέλευση", label) }
                 }
+                if (item.hasReviewedClassification) {
+                    item { ActivityReadField("Αρχικός τύπος καταχώρισης", item.typeLabel) }
+                    item { ActivityReadField("Αρχικό ποσό καταχώρισης",
+                        amountVisibilityText(formatSignedEuro(item.amount), amountsVisible)) }
+                }
                 item.cardLabel?.takeIf(String::isNotBlank)?.let { cardLabel ->
-                    item { ActivityReadField("Συνδεδεμένη κάρτα", cardLabel) }
+                    item { ActivityReadField(if (item.isCanonicalCreditHistory) "Πιστωτικό ιστορικό" else "Συνδεδεμένη κάρτα", cardLabel) }
+                }
+                item.sharedPurchase?.let { group ->
+                    group.person?.let { person -> item(key = "shared-person") { ActivityReadField("Πρόσωπο", person) } }
+                    if (!group.immediate) {
+                        item(key = "shared-returns") { ActivityReadField("Συνδεδεμένες επιστροφές", group.repaymentIds.size.toString()) }
+                        item(key = "shared-outstanding") { ActivityReadField("Υπόλοιπο μετά τις καταχωρισμένες επιστροφές", amountVisibilityText(
+                            formatActivityPartEuro(group.linkedOutstandingCents / 100.0), amountsVisible)) }
+                    }
+                    if (group.ownNote != null && group.ownNote != group.rootNote && group.ownNote.isNotBlank()) {
+                        item(key = "shared-own-note") { ActivityReadField("Σημείωση προσωπικού εξόδου", group.ownNote) }
+                    }
+                    item(key = "shared-leg-heading") {
+                        Text("Πραγματικές κινήσεις λογαριασμών", style = MaterialTheme.typography.titleSmall)
+                    }
+                    items(count = group.legs.size, key = { "shared-leg-$it" }) { index ->
+                        val leg = group.legs[index]
+                        ActivityReadField("${leg.roleLabel} · ${leg.accountLabel}",
+                            amountVisibilityText(formatSignedEuro(leg.cents / 100.0), amountsVisible))
+                    }
+                    item(key = "shared-provenance") { ActivityReadField("Προέλευση", "Συνδεδεμένες εγγραφές του κοινού καθολικού") }
+                }
+                item.sharedAdvanceRootId?.let {
+                    item(key = "shared-repayment-link") {
+                        ActivityReadField("Προέλευση", "Ρητά συνδεδεμένη επιστροφή προκαταβολής")
+                        item.sharedPartyName?.let { person -> ActivityReadField("Πρόσωπο", person) }
+                    }
                 }
                 item.linkedFeeGroup?.let { group ->
                     item(key = "linked-fee-details") {
@@ -1421,10 +1530,11 @@ fun ActivityReadDetailScreen(
                             amountVisibilityText(formatActivityPartEuro(source.amount), amountsVisible))
                     }
                 }
-                if (item.canonicalKind == "split" && item.splitParts.isNotEmpty()) {
+                if ((item.ledgerKind == "split" || item.sharedPurchase != null) && item.splitParts.isNotEmpty()) {
                     item(key = "split-heading") {
                         Text(
-                            "Ανάλυση σύνθετης κίνησης · ${item.splitParts.size} μέρη",
+                            (if (item.sharedPurchase != null) "Προσωπικά έξοδα" else "Ανάλυση σύνθετης κίνησης") +
+                                " · ${item.splitParts.size} μέρη",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(top = MyFinHubSpacing.md),
@@ -1438,6 +1548,10 @@ fun ActivityReadDetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xxs),
                             ) {
                                 Text(part.displayLabel, style = MaterialTheme.typography.bodyLarge)
+                                part.reviewedKindLabel?.let { label ->
+                                    Text(label, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 // An unlabeled part already uses the category path as its
                                 // primary title; don't duplicate it in the same row.
                                 if (part.displayLabel != part.categoryPath) {
@@ -1483,7 +1597,35 @@ fun ActivityReadDetailScreen(
                         modifier = Modifier.padding(top = MyFinHubSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
                     ) {
-                        if (item.pendingSync) {
+                        if (item.recurringCycleProtected && !item.sharedPurchaseReadOnly && !item.isUnsupportedCanonicalEvent) {
+                            RecurringCycleActivityControls(item,accountOptions,amountsVisible,recurringCycleActionsBlocked,onManageRecurringCycle)
+                        } else if (item.isUnsupportedCanonicalEvent) {
+                            Text(if (item.canonicalKind == "loan_payment") LOAN_PAYMENT_READ_ONLY_MESSAGE else UNSUPPORTED_CANONICAL_EVENT_MESSAGE,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (item.sharedPurchaseReadOnly && item.sharedPurchaseReview != null && onManageSharedPurchase != null) {
+                            SharedPurchaseActivityControls(item,accountOptions,sharedPurchaseCategories,counterpartyRows,
+                                amountsVisible,sharedPurchaseActionsBlocked,onManageSharedPurchase)
+                        } else if (item.sharedPurchaseReadOnly) {
+                            Text(
+                                if (item.sharedPurchase != null || item.sharedAdvanceRootId != null)
+                                    "Η συνδεδεμένη κίνηση είναι μόνο για προβολή έως την ενεργοποίηση της συμβατής αποθήκευσης."
+                                else "Η σύνδεση ομαδοποιημένης πληρωμής χρειάζεται έλεγχο. Η κίνηση είναι μόνο για προβολή.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (item.isCanonicalCreditHistory) {
+                            if (onOpenCreditContext != null && item.creditContextCardId != null) {
+                                OutlinedButton(onClick = onOpenCreditContext,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                        .testTag("activity_open_credit_context")) {
+                                    Text("Προβολή πιστωτικής κάρτας")
+                                }
+                            } else {
+                                Text("Ιστορική κίνηση μόνο για προβολή. Δεν υπάρχει διαθέσιμη ενεργή πιστωτική κάρτα.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
+                        } else if (item.pendingSync) {
                             Text(
                                 "Η κίνηση έχει εκκρεμή αλλαγή. Η επεξεργασία και η διαγραφή ενεργοποιούνται μετά την επιβεβαίωση ή την ασφαλή αναίρεση της τοπικής αλλαγής.",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -1512,7 +1654,11 @@ fun ActivityReadDetailScreen(
                                 )
                             }
                         }
-                        if (item.isInternalTransfer()) {
+                        if (item.sharedPurchase != null) {
+                            Text("Μόνο το προσωπικό μέρος προσμετράται στα έξοδα.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (item.ledgerKind == "transfer") {
                             Text(
                                 "Η εσωτερική μεταφορά δεν μετρά ως έσοδο ή έξοδο.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -1526,7 +1672,7 @@ fun ActivityReadDetailScreen(
     }
 
     val deleteItem = item
-    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !mutationBlocked) {
+    if (confirmDelete && deleteItem != null && !deleteItem.pendingSync && !deleteItem.sharedPurchaseReadOnly && !deleteItem.recurringCycleProtected && !deleteItem.isCanonicalCreditHistory && !deleteItem.isUnsupportedCanonicalEvent && !mutationBlocked) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Διαγραφή κίνησης;") },
@@ -1745,7 +1891,6 @@ fun ActivityEditScreen(
     // Require a freshly entered actual balance for financial corrections.
     var verifiedBalanceText by rememberSaveable(item.id) { mutableStateOf("") }
     var statementMovementText by rememberSaveable(item.id) { mutableStateOf("") }
-    var reviewedReconciliation by remember(item.id) { mutableStateOf<CanonicalReconciliationPreview?>(null) }
     val verifiedBalanceCents = verifiedBalanceText.toCurrencyCentsOrNull()
     val statementMovementCents = statementMovementText.toCurrencyCentsOrNull()
     val reconciliationPreview = remember(reconciliationDocument, editReconciliation, eventAccount, date,
@@ -1761,11 +1906,13 @@ fun ActivityEditScreen(
     val reconciliationInputsMatch = reconciliationPreview != null && verifiedBalanceCents != null &&
         reconciliationOriginalMatches &&
         (statementMovementText.isBlank() || statementMovementCents?.let { it in 1..MAX_SAFE_CANONICAL_CENTS } == true)
+    // Reset synchronously when the reviewed evidence changes. A delayed
+    // effect for an older preview must never clear a newer explicit tap.
+    var reviewedReconciliation by remember(item.id, reconciliationPreview, reconciliationInputsMatch) {
+        mutableStateOf<CanonicalReconciliationPreview?>(null)
+    }
     val reconciliationConfirmed = reconciliationInputsMatch && reviewedReconciliation == reconciliationPreview &&
         reconciliationPreview?.problem(true) == null
-    LaunchedEffect(reconciliationPreview, reconciliationInputsMatch) {
-        if (!reconciliationInputsMatch || reviewedReconciliation != reconciliationPreview) reviewedReconciliation = null
-    }
     val reconciliationFinancialChange = editReconciliation &&
         (verifiedBalanceText.isNotBlank() || statementMovementText.isNotBlank() ||
             eventAccount != originalEventFields?.accountId || date != expectedEvent?.string("date"))
@@ -1937,7 +2084,7 @@ fun ActivityEditScreen(
     val valid = parsedDate != null &&
         (!isLegacy || (legacyAmountValid && legacyAccountValid)) &&
         (!editExpense || !expenseVersionChanged) && (!needsExpenseCorrection || correctedSources != null) &&
-        !groupChanged && !item.linkedFeeInvalid && (expectedGroup == null || onSaveLinkedFee != null) &&
+        !groupChanged && !item.linkedFeeInvalid && !item.sharedPurchaseReadOnly && !item.recurringCycleProtected && !item.isUnsupportedCanonicalEvent && (expectedGroup == null || onSaveLinkedFee != null) &&
         !eventVersionChanged && eventValid && loanCountValid && loanNoteValid &&
         (!(loanDateReadOnly || planDateReadOnly || reconciliationDateReadOnly) || date == item.rawDate.take(10)) && (!linkedFinancialChange || linkedDraft != null)
 
@@ -2589,7 +2736,7 @@ fun ActivityEditScreen(
 }
 
 @Composable
-private fun S3ChoiceField(
+internal fun S3ChoiceField(
     label: String,
     selectedId: String,
     choices: List<Pair<String, String>>,
@@ -2701,10 +2848,11 @@ private fun formatActivityDate(raw: String?): String {
 
 private fun ActivityItem.s3Tone(): FinanceTone = when {
     pendingSync -> FinanceTone.Neutral
+    sharedPurchase != null -> if (sharedPurchase.personalCents > 0L) FinanceTone.Expense else FinanceTone.Neutral
     // Use signed canonical flow, not the original import type. A confirmed
     // expense-as-refund must render positive, while neutral reviews stay neutral.
     financeIncomeContribution != null && financeExpenseContribution != null -> when {
-        canonicalKind == "transfer" -> FinanceTone.Neutral
+        ledgerKind == "transfer" -> FinanceTone.Neutral
         financeIncomeContribution > 0.0 || financeExpenseContribution < 0.0 -> FinanceTone.Income
         financeExpenseContribution > 0.0 -> FinanceTone.Expense
         else -> FinanceTone.Neutral
@@ -2722,3 +2870,7 @@ private fun ActivityKind.s3Icon() = when (this) {
     ActivityKind.TRANSFER -> MyFinHubIcons.Transfer
     ActivityKind.CARD_PAYMENT -> MyFinHubIcons.Card
 }
+
+private fun activityRunningBalanceAccountLabel(id: String, options: List<ActivityAccountOption>): String =
+    if (id == "credit-card") "Συνολικό πιστωτικό καθολικό"
+    else options.singleOrNull { it.id == id }?.label ?: "Λογαριασμός"

@@ -21,50 +21,8 @@ fun CanonicalFinanceDocument.canonicalReportSubcategoryTotals(
     month: String,
     asOf: String? = null,
 ): List<CanonicalReportCategoryValue> {
-    val totals=linkedMapOf<String,Double>()
-    fun categoryPath(category: String?, subcategory: String?): String =
-        if (category.isNullOrEmpty()) "Άλλο"
-        else if (subcategory.isNullOrEmpty()) category
-        else category + " › " + subcategory
-    fun add(category: String?, subcategory: String?, amount: Double) {
-        val name=categoryPath(category,subcategory)
-        totals[name]=(totals[name] ?: 0.0)+amount
-    }
-    fun inMonth(date: String) = date.startsWith(month + "-") &&
-        (asOf == null || month != asOf.take(7) || date <= asOf)
-    effectiveLegacyTransactions().forEach { tx ->
-        if (!inMonth(tx.date)) return@forEach
-        val impact=legacyFlowImpact(tx)
-        // Web reports.ts uses refund *instead of* its already-negative expense
-        // impact. Adding both counts a returned purchase twice.
-        if (impact.refund != 0.0) {
-            add(tx.category,tx.subcategory,-impact.refund)
-        } else if (impact.expense != 0.0) {
-            add(tx.category,tx.subcategory,impact.expense)
-        }
-    }
-    canonicalEvents().forEach { event ->
-        if (!inMonth(event.date)) return@forEach
-        if (event.parts.isNotEmpty()) {
-            event.parts.forEach { part ->
-                when (part.kind ?: "expense") {
-                    "expense" -> add(part.category,part.subcategory,part.amount)
-                    "refund" -> add(part.category,part.subcategory,-part.amount)
-                }
-            }
-        } else {
-            val impact=eventFlowImpact(event)
-            if (impact.refund != 0.0) {
-                add(event.category,event.subcategory,-impact.refund)
-            } else if (impact.expense != 0.0) {
-                add(event.category,event.subcategory,impact.expense)
-            }
-        }
-    }
-    // Kotlin's stable sort keeps the Web's insertion order for equal totals.
-    return totals.map { (key,amount) ->
-        CanonicalReportCategoryValue(key,amount.coerceAtLeast(0.0))
-    }.filter { it.value > 0.005 }.sortedByDescending { it.value }
+    return positiveExpenseTotals(expenseAllocationsForMonth(month, asOf)) { it.categoryPath() }
+        .map { (name, amount) -> CanonicalReportCategoryValue(name, amount) }
 }
 
 fun CanonicalFinanceDocument.canonicalReportCategoryMomentum(

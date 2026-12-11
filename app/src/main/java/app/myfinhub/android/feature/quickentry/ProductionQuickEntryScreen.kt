@@ -163,8 +163,19 @@ fun ProductionQuickEntryScreen(
     }
 
     LaunchedEffect(state.kind) {
-        if (editorEnabled && state.kind !in setOf(QuickEntryKind.RECONCILIATION, QuickEntryKind.SPLIT)) {
+        if (editorEnabled && !state.isGroupedExpense &&
+            state.kind !in setOf(QuickEntryKind.RECONCILIATION, QuickEntryKind.SPLIT)) {
             amountFocus.requestFocus()
+        }
+    }
+    // A group mode introduces several selectors below the amount. Do not
+    // reopen the numeric IME on an already-open grouped draft, and release
+    // it after the explicit mode choice so the account selector is reachable,
+    // especially with large system fonts. The user can refocus any field.
+    LaunchedEffect(state.expenseShareMode) {
+        if (state.isGroupedExpense) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
         }
     }
     // Connected saves close only after server acknowledgement. Offline saves close after the durable
@@ -259,7 +270,23 @@ fun ProductionQuickEntryScreen(
                 )
             }
             Text("Τύπος", style = MaterialTheme.typography.labelLarge)
-            if (state.bankAlertDraft) {
+            if (state.recurringCycleMode) {
+                Text("Έξοδο · πληρωμή παγίου")
+                ProductionDateChoice(value = state.recurringDueDate,
+                    onValueChange = { onAction(QuickEntryAction.RecurringDueDateChanged(it)) },
+                    label = "Κύκλος υποχρέωσης · λήξη", errorMessage = null, enabled = editorEnabled)
+                CompactChoice(label = "Κάλυψη κύκλου", selectedId = if (state.recurringSettled) "settled" else "partial",
+                    choices = listOf("settled" to "Εξοφλήθηκε", "partial" to "Μερική πληρωμή"),
+                    enabled = editorEnabled, onSelected = { onAction(QuickEntryAction.RecurringSettlementChanged(it == "settled")) })
+                if (state.recurringDuplicateWarning) {
+                    Text("Πιθανή διπλή πληρωμή. Έλεγξε τον κύκλο και το ποσό.", style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = state.recurringDuplicateConfirmed, enabled = editorEnabled,
+                            onCheckedChange = { onAction(QuickEntryAction.ConfirmRecurringDuplicate(it)) })
+                        Text("Επιβεβαιώνω την πληρωμή", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else if (state.bankAlertDraft) {
                 Text(state.kind.label, modifier = Modifier.testTag("quick_entry_bank_fixed_kind"))
                 Text(
                     "Ο τύπος προέρχεται από το SMS. Για άλλη κίνηση, απόρριψε την καταχώριση και ξεκίνησε νέα.",
@@ -364,7 +391,7 @@ fun ProductionQuickEntryScreen(
                     value = state.amountText,
                     textStyle = MaterialTheme.typography.headlineSmall,
                     onValueChange = { onAction(QuickEntryAction.AmountChanged(it)) },
-                    label = state.kind.amountHeading,
+                    label = if (state.isGroupedExpense) "Συνολικό ποσό πληρωμής" else state.kind.amountHeading,
                     suffix = { Text("€") },
                     errorMessage = state.validationMessage.takeIf {
                         it == "Βάλε ποσό μεγαλύτερο από μηδέν."
@@ -380,7 +407,7 @@ fun ProductionQuickEntryScreen(
             if (receiptImport != null && state.kind == QuickEntryKind.EXPENSE &&
                 state.amountText.isBlank() && state.note.isBlank() && state.recurringId.isBlank() &&
                 state.counterpartyId.isBlank() && !state.debitExpenseRequiresAccountChoice &&
-                !state.persisted && !savedLocally && !state.receiptDraft && !state.multiFunding
+                !state.persisted && !savedLocally && !state.receiptDraft && !state.multiFunding && !state.isGroupedExpense
             ) {
                 OutlinedButton(
                     onClick = {
@@ -401,9 +428,65 @@ fun ProductionQuickEntryScreen(
                 modifier = Modifier.semantics { heading() },
             )
 
+            if (state.canUseExpenseShares || state.isGroupedExpense) {
+                val modes = QuickEntryExpenseShareMode.entries.filter {
+                    state.canUseExpenseShares || it == QuickEntryExpenseShareMode.OWN
+                }
+                CompactChoice(
+                    enabled = editorEnabled,
+                    label = "Τύπος εξόδου",
+                    selectedId = state.expenseShareMode.name,
+                    choices = modes.map { it.name to it.label },
+                    onSelected = { key -> onAction(QuickEntryAction.SetExpenseShareMode(QuickEntryExpenseShareMode.valueOf(key))) },
+                )
+            }
+            if (state.isGroupedExpense) {
+                MyFinHubOutlinedField(
+                    enabled = editorEnabled,
+                    value = state.thirdPartyAmountText,
+                    onValueChange = { onAction(QuickEntryAction.ThirdPartyAmountChanged(it)) },
+                    label = "Ποσό τρίτου",
+                    modifier = Modifier.testTag("quick_entry_third_party_amount"),
+                    suffix = { Text("€") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    visualTransformation = if (amountsVisible || LocalInspectionMode.current)
+                        VisualTransformation.None else PasswordVisualTransformation(),
+                )
+                Text(
+                    "Προσωπικό έξοδο: " + (state.personalShareCents?.let {
+                        amountVisibilityText("${formatProductionMoney(it / 100.0)} €", amountsVisible || LocalInspectionMode.current)
+                    } ?: "—"),
+                    modifier = Modifier.testTag("quick_entry_personal_share"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (state.expenseShareMode == QuickEntryExpenseShareMode.IMMEDIATE) {
+                    CompactChoice(
+                        enabled = editorEnabled,
+                        label = "Λογαριασμός άμεσης επιστροφής",
+                        selectedId = state.reimbursementAccountId,
+                        choices = state.sharedPurchaseAccounts.map { it.id to it.label },
+                        onSelected = { onAction(QuickEntryAction.ReimbursementAccountChanged(it)) },
+                        searchable = true,
+                    )
+                    MyFinHubOutlinedField(
+                        enabled = editorEnabled, value = state.person,
+                        onValueChange = { onAction(QuickEntryAction.PersonChanged(it)) },
+                        label = "Πρόσωπο (προαιρετικό)",
+                        modifier = Modifier.testTag("quick_entry_immediate_person"),
+                    )
+                } else {
+                    MyFinHubOutlinedField(
+                        enabled = editorEnabled, value = state.person,
+                        onValueChange = { onAction(QuickEntryAction.PersonChanged(it)) },
+                        label = "Πρόσωπο προκαταβολής",
+                        modifier = Modifier.testTag("quick_entry_advance_person"),
+                    )
+                }
+            }
+
             if (state.kind.needsPrimaryAccount && !state.multiFunding) {
                 val primaryAccounts = if (state.bankAlertDraft) state.accounts.filter { it.isPiraeusFundingAccount }
-                    else state.accounts
+                    else if (state.isGroupedExpense) state.sharedPurchaseAccounts else state.accounts
                 CompactChoice(
                     enabled = editorEnabled,
                     label = productionPrimaryAccountLabel(state.kind),
@@ -561,7 +644,18 @@ fun ProductionQuickEntryScreen(
                 }
             }
 
-            if (state.kind.usesCategory) {
+            if (state.isGroupedExpense && (state.personalSplitEnabled || (state.personalShareCents ?: 0L) > 0L)) {
+                TextButton(enabled = editorEnabled, onClick = {
+                    onAction(QuickEntryAction.SetPersonalSplit(!state.personalSplitEnabled))
+                }, modifier = Modifier.testTag("quick_entry_personal_split_toggle")) {
+                    Text(if (state.personalSplitEnabled) "Χωρίς κατανομή" else "Κατανομή προσωπικού εξόδου")
+                }
+            }
+            if (state.recurringCycleMode) {
+                Text(listOf(state.category, state.subcategory).filter(String::isNotBlank).joinToString(" / "),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            if (!state.recurringCycleMode && state.kind.usesCategory && !state.personalSplitEnabled && (!state.isGroupedExpense || state.personalShareCents != 0L)) {
                 CompactChoice(
                     enabled = editorEnabled,
                     label = "Κατηγορία",
@@ -594,8 +688,9 @@ fun ProductionQuickEntryScreen(
                 app.myfinhub.android.core.data.canonicalCounterpartyKindForEvent(
                     state.kind.canonicalKind
                 )
-            if (counterpartyKind != null &&
-                state.counterparties.any { it.kind == counterpartyKind }
+            if (!state.recurringCycleMode && counterpartyKind != null &&
+                (!state.isGroupedExpense || state.personalShareCents != 0L || state.counterpartyId.isNotBlank()) &&
+                (state.counterpartyId.isNotBlank() || state.counterparties.any { it.kind == counterpartyKind })
             ) {
                 val choices = state.counterparties.filter {
                     it.kind == counterpartyKind &&
@@ -629,6 +724,7 @@ fun ProductionQuickEntryScreen(
             ProductionDateChoice(
                 enabled = editorEnabled,
                 value = state.dateText,
+                label = if (state.recurringCycleMode) "Ημερομηνία πληρωμής" else "Ημερομηνία",
                 onValueChange = { onAction(QuickEntryAction.DateChanged(it)) },
                 errorMessage = state.validationMessage.takeIf { it == "Συμπλήρωσε έγκυρη ημερομηνία." },
             )
@@ -701,8 +797,8 @@ fun ProductionQuickEntryScreen(
 
             ProductionTransactionSemanticsHint(state.kind)
 
-            if (state.kind == QuickEntryKind.SPLIT) {
-                if (state.safeWebExpenseSplitSuggestions().isNotEmpty()) {
+            if (state.kind == QuickEntryKind.SPLIT || (state.isGroupedExpense && state.personalSplitEnabled)) {
+                if (state.kind == QuickEntryKind.SPLIT && state.safeWebExpenseSplitSuggestions().isNotEmpty()) {
                     MyFinHubOutlinedAction(
                         enabled = editorEnabled,
                         label = "Πρόταση κατανομής από τη σημείωση",
@@ -1037,7 +1133,7 @@ private fun ProductionSplitEditor(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
     ) {
-        Text("Κατανομή ποσού", style = MaterialTheme.typography.titleMedium)
+        Text(if (state.personalSplitEnabled) "Κατανομή προσωπικού εξόδου" else "Κατανομή ποσού", style = MaterialTheme.typography.titleMedium)
         val largeFont = LocalDensity.current.fontScale >= 1.3f
         state.splitParts.forEachIndexed { index, part ->
             Column(verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs)) {
@@ -1080,6 +1176,8 @@ private fun ProductionSplitEditor(
                     },
                     label = "Ποσό μέρους ${index + 1}",
                     suffix = { Text("€") },
+                    visualTransformation = if (!state.personalSplitEnabled || amountsVisible || LocalInspectionMode.current)
+                        VisualTransformation.None else PasswordVisualTransformation(),
                     errorMessage = state.validationMessage.takeIf {
                         it == "Το ποσό στο μέρος ${index + 1} πρέπει να είναι θετικό."
                     },

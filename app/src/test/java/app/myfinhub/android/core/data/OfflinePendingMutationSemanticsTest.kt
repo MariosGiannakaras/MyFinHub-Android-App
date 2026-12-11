@@ -11,6 +11,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfflinePendingMutationSemanticsTest {
+    @Test fun onlyExactCandidateAndNextRevisionCanAcknowledgeAReplayBatch() {
+        val server = document()
+        val candidate = AppendCanonicalEvent(event("evt-receipt", "New"), NOW).apply(server)
+        val baseline = CanonicalFinanceEnvelope(server, "7", NOW)
+        assertTrue(pendingBatchReceiptMatches(baseline, candidate, CanonicalFinanceEnvelope(candidate, "8", NOW)))
+        assertFalse(pendingBatchReceiptMatches(baseline, candidate, baseline))
+        assertFalse(pendingBatchReceiptMatches(baseline, candidate, CanonicalFinanceEnvelope(candidate, "7", NOW)))
+        assertFalse(pendingBatchReceiptMatches(baseline, candidate, CanonicalFinanceEnvelope(candidate, "9", NOW)))
+        assertFalse(pendingBatchReceiptMatches(baseline, candidate, CanonicalFinanceEnvelope(server, "8", NOW)))
+    }
+
     @Test
     fun everySupportedMutation_roundTripsThroughDurableIntent() {
         val base = document()
@@ -147,6 +158,12 @@ class OfflinePendingMutationSemanticsTest {
         assertTrue(runCatching {
             queue.fold(server) { current, intent -> intent.asMutation().apply(current) }
         }.isFailure)
+        // The encrypted snapshot boundary must accept the original known recipes
+        // after revalidation discovers a conflict, not declare the cache corrupt.
+        requireReconstructablePendingQueue(server, queue)
+        assertTrue(runCatching { applyValidatedPendingMutations(server, queue) }.isFailure)
+        assertEquals(listOf(first), nextPendingReplayBatch(queue, false))
+        assertEquals(queue, nextPendingReplayBatch(queue, true))
         val healthy = projectPendingMutationPrefix(server, listOf(first))
         assertEquals(null, healthy.blockedIntentId)
         assertEquals(1, healthy.appliedCount)

@@ -62,6 +62,9 @@ data class HomeRecentItem(
     val dateLabel: String,
     val amount: Double,
     val tone: HomeRecentTone,
+    val personalShare: Double? = null,
+    /** Effective review label, while the recent amount remains the original cash amount. */
+    val reviewedClassificationLabel: String? = null,
 )
 
 enum class HomeRecentTone {

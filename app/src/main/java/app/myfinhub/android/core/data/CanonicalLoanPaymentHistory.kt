@@ -12,6 +12,7 @@ data class CanonicalLoanPaymentHistoryRow(
     val accountId: String?,
     val installmentCount: Int,
     val eventKind: String,
+    val loanAllocation: CanonicalLoanAllocation? = null,
 )
 
 private val returnNotePattern = Regex(
@@ -47,11 +48,7 @@ fun CanonicalFinanceDocument.canonicalLoanPaymentHistory(
         if (self && (kind != "transfer" ||
                 !returnNotePattern.containsMatchIn(note.trim()))) return@mapNotNull null
         val amount = raw.number("amount")?.takeIf(Double::isFinite) ?: 0.0
-        val installments = raw.number("installmentCount")?.let { value ->
-            if (value.isFinite() && value > 0 && value % 1.0 == 0.0)
-                value.toInt().coerceAtLeast(1)
-            else 1
-        } ?: 1
+        val installments = raw.canonicalLoanInstallmentCount()
         val account = raw.string("accountId")
             ?.takeIf(String::isNotBlank)
             ?: raw.string("fromAccountId")?.takeIf(String::isNotBlank)
@@ -62,6 +59,7 @@ fun CanonicalFinanceDocument.canonicalLoanPaymentHistory(
                 date = date, note = note, amount = amount,
                 accountId = account, installmentCount = installments,
                 eventKind = kind,
+                loanAllocation = raw.canonicalLoanAllocation(),
             ))
     }.groupBy { it.first }
         .mapValues { (_, rows) ->

@@ -27,9 +27,15 @@ if [[ "$ready" != "true" ]]; then
   exit 1
 fi
 
-# Record actual guest storage after boot; this contains no app/user data.
+# Only the disposable hosted emulator: long suites may otherwise lose
+# foreground window focus when the virtual display sleeps. Never change
+# physical-device power/lock settings through this test script.
 if [[ -n "${MYFINHUB_EXPECTED_ANDROID_API:-}" ]]; then
   adb shell df -k /data
+  if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == "1" ]]; then
+    adb shell svc power stayon true
+    adb shell input keyevent KEYCODE_WAKEUP
+  fi
 fi
 
 if [[ -n "$font_scale" ]]; then

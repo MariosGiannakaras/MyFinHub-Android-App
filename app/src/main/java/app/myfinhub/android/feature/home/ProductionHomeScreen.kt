@@ -1,6 +1,5 @@
 package app.myfinhub.android.feature.home
 
-import android.content.Context
 import app.myfinhub.android.core.ui.AccountIbanRow
 import app.myfinhub.android.core.ui.FinanceCacheNotice
 import androidx.compose.ui.graphics.PathEffect
@@ -29,7 +28,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +68,6 @@ import app.myfinhub.android.designsystem.MyFinHubScreenHeader
 import app.myfinhub.android.designsystem.MyFinHubSectionCard
 import app.myfinhub.android.designsystem.MyFinHubSpacing
 import app.myfinhub.android.feature.utilities.AmountVisibilityPreference
-import app.myfinhub.android.feature.utilities.AppAppearancePreference
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -98,18 +95,8 @@ fun ProductionHomeScreen(
     onOpenBankSms: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val preferences = remember(context) {
-        context.applicationContext.getSharedPreferences(AppAppearancePreference.PREFERENCES_NAME, Context.MODE_PRIVATE)
-    }
-    var storedAmountsVisible by remember(context) { mutableStateOf(AmountVisibilityPreference.read(context)) }
+    val storedAmountsVisible = app.myfinhub.android.feature.utilities.rememberAmountVisibilityPreference()
     val amountsVisible = amountsVisibleOverride ?: storedAmountsVisible
-    DisposableEffect(preferences) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == AmountVisibilityPreference.KEY) storedAmountsVisible = AmountVisibilityPreference.read(context)
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
 
     val primaryAccounts = homePrimaryAccounts(state.accounts)
     // Select only the FIRST source row for each primary role. Filtering by account
@@ -347,13 +334,30 @@ private fun HomeRecentSection(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            item.reviewedClassificationLabel?.let { classification ->
+                                Text(classification, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            item.personalShare?.let { share ->
+                                Text(
+                                    "Προσωπικό: " + if (amountsVisible) formatHomeEuro(share) else "•••• €",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("home_shared_personal_${item.id}"),
+                                )
+                            }
                         }
                     }
                     val recentAmount: @Composable () -> Unit = {
-                        MyFinHubAmountText(
-                            text = if (amountsVisible) formatHomeEuro(item.amount) else "•••• €",
-                            tone = amountTone,
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (item.personalShare != null) Text("Σύνολο πληρωμής",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            MyFinHubAmountText(
+                                text = if (amountsVisible) formatHomeEuro(item.amount) else "•••• €",
+                                tone = amountTone,
+                            )
+                        }
                     }
                     Surface(
                         onClick = { onOpen(item.id) },

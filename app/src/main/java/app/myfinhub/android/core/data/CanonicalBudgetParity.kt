@@ -4,7 +4,6 @@ import java.text.Collator
 import java.text.Normalizer
 import java.time.YearMonth
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -112,72 +111,8 @@ data class CanonicalBudgetProgress(
     val projectedStatus: String = status,
 )
 
-fun CanonicalFinanceDocument.categoryBudgetSpending(month: String, asOf: String? = null): Map<String, Double> {
-    // Web budgets.ts spending() coalesces alias-equivalent category labels
-    // into one canonical identity and displays the most recent posting label.
-    // Web spending() quantizes each posting before aggregation.
-    val totals = linkedMapOf<String, Long>()
-    val displayNames = linkedMapOf<String, String>()
-    fun include(date: String): Boolean =
-        date.startsWith("$month-") && (asOf == null || month != asOf.take(7) || date <= asOf)
-    fun add(category: String?, amount: Double) {
-        val label = category?.trim().orEmpty()
-        if (label.isEmpty() || !amount.isFinite() || abs(amount) <= 0.000001) return
-        val key = webBudgetCategoryKey(label)
-        displayNames[key] = label
-        val cents = runCatching { moneyToCents(amount) }.getOrNull() ?: return
-        totals[key] = Math.addExact(totals[key] ?: 0L, cents)
-    }
-    fun addParts(parts: Iterable<JsonObject>) {
-        parts.forEach { part ->
-            val amount = abs(part.number("amount") ?: 0.0)
-            when (part.string("kind") ?: "expense") {
-                "expense" -> add(part.string("category"), amount)
-                "refund" -> add(part.string("category"), -amount)
-            }
-        }
-    }
-    effectiveLegacyTransactions().filter { include(it.date) }.forEach { tx ->
-        val decision = state.obj("reviewDecisions")[tx.id] as? JsonObject
-        if (decision?.string("status") == "confirmed" && decision.string("semanticKind") == "split") {
-            addParts(decision.array("parts").mapNotNull { it as? JsonObject })
-        } else {
-            val expense = when {
-                decision?.string("status") == "confirmed" &&
-                    decision.string("semanticKind") == "refund" -> -tx.amount
-                decision?.string("status") == "confirmed" &&
-                    decision.string("semanticKind") in setOf(
-                        "saving_cash_offset", "withdrawal", "transfer", "card_payment", "reconciliation"
-                    ) -> 0.0
-                tx.type == "expense" -> tx.amount
-                else -> 0.0
-            }
-            // Web decision?.category || tx.category uses JS truthiness:
-            // whitespace-only strings are present and suppress spending after
-            // addExpense trims them; only an empty/missing string falls back.
-            // Never silently charge the original category in that case.
-            add(decision?.string("category")?.takeIf(String::isNotEmpty) ?: tx.category, expense)
-        }
-    }
-    state.array("events").mapNotNull { it as? JsonObject }
-        .filter { include(it.string("date").orEmpty()) }.forEach { event ->
-            val parts = event.array("parts").mapNotNull { it as? JsonObject }
-            if (parts.isNotEmpty()) {
-                addParts(parts)
-            } else {
-                val amount = event.number("amount") ?: 0.0
-                val expense = when (event.string("kind")) {
-                    "expense", "card_purchase" -> amount
-                    "refund" -> -amount
-                    else -> 0.0
-                }
-                add(event.string("category"), expense)
-            }
-        }
-    return totals.entries.associateTo(linkedMapOf()) { (key, total) ->
-        (displayNames[key] ?: key) to centsToMoney(total)
-    }
-}
+fun CanonicalFinanceDocument.categoryBudgetSpending(month: String, asOf: String? = null): Map<String, Double> =
+    signedExpenseTotals(expenseAllocationsForMonth(month, asOf)) { it.category }
 
 fun CanonicalFinanceDocument.webBudgetProgress(month: String, asOf: String? = null): List<CanonicalBudgetProgress> {
     val spending = categoryBudgetSpending(month, asOf)
