@@ -461,6 +461,36 @@ class PublishedApkAuditTests(unittest.TestCase):
     def test_rc36_metadata_source_must_match_tested_tag(self):
         self._assert_metadata_source_must_match_tested_tag("1.0.0-rc36", 10035, "56630b6b102776392851511f6abd39f72796ef75")
 
+    def test_stable_metadata_source_must_match_tested_tag(self):
+        self._assert_metadata_source_must_match_tested_tag("1.0.0", 10036, "3186b075b9957f49345077760671852fd3206a24")
+
+    def test_stable_same_permissions_and_signer_without_required_dex_delta(self):
+        signer = "a" * 64
+        old = {"signer": signer, "perms": sorted(PRIVATE_SMS_RECOVERY_PERMISSIONS),
+               "version": "1.0.0-rc36", "size": 1, "entries": 2, "dex": 1, "digest": "a" * 64}
+        new = {**old, "version": "1.0.0", "digest": "b" * 64}
+        diff = {"added": [], "removed": [], "changed": ["AndroidManifest.xml"]}
+        self.assertIn("Added permissions: none", report(old, new, diff))
+        with self.assertRaisesRegex(AuditError, "permission set differs"):
+            report(old, {**new, "perms": sorted(PRIVATE_SMS_PERMISSIONS)}, diff)
+        with self.assertRaises(AuditError):
+            report(old, {**new, "signer": "b" * 64}, diff)
+        name, code, _ = RELEASES["stable"]
+        badging = f"package: name='app.myfinhub.android' versionCode='{code}' versionName='{name}'\nsdkVersion:'26'\ntargetSdkVersion:'37'\n"
+        dump = lambda perms: "\n".join(f"uses-permission: name='{permission}'" for permission in sorted(perms))
+        with patch("audit_play_protect_apk.run", side_effect=[
+            badging, dump(PRIVATE_SMS_RECOVERY_PERMISSIONS), "manifest",
+            "Signer #1 certificate SHA-256 digest: " + signer,
+        ]), patch("audit_play_protect_apk.receipt_provider_check") as provider, patch("audit_play_protect_apk.bank_sms_receiver_check") as receiver:
+            self.assertEqual((signer, sorted(PRIVATE_SMS_RECOVERY_PERMISSIONS)),
+                             apk_check(self.apk(), RELEASES["stable"], signer, "aapt", "apksigner"))
+            provider.assert_called_once_with("manifest")
+            receiver.assert_called_once_with("manifest")
+        for perms in (PRIVATE_SMS_PERMISSIONS, PRIVATE_SMS_RECOVERY_PERMISSIONS | {"android.permission.SEND_SMS"}):
+            with self.subTest(perms=perms), patch("audit_play_protect_apk.run", side_effect=[badging, dump(perms)]):
+                with self.assertRaises(AuditError):
+                    apk_check(self.apk(), RELEASES["stable"], signer, "aapt", "apksigner")
+
     def test_signer_continuity_required(self):
         a = {"signer": "a" * 64, "perms": [], "version": "rc16", "size": 1,
              "entries": 2, "dex": 1, "digest": "a" * 64}
