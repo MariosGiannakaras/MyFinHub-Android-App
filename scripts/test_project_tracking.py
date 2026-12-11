@@ -237,6 +237,21 @@ class WorkflowGateConsistencyTests(unittest.TestCase):
             self.assertLess(check, setup)
             self.assertIn("python3 scripts/render_project_tracking.py --check", job)
 
+    def test_canonical_release_source_pr_triggers_all_exact_head_gates(self):
+        root = tracking.ROOT / ".github" / "workflows"
+        ci = (root / "android-ci.yml").read_text(encoding="utf-8")
+        pr_trigger, push_trigger = ci.split("  push:\n", 1)
+        self.assertIn("  pull_request:\n", pr_trigger)
+        self.assertNotIn("paths-ignore:", pr_trigger)
+        self.assertIn("paths-ignore:", push_trigger)
+        for workflow in ("android-shared-pin-real-stack.yml", "android-finance-parity-real-stack.yml"):
+            source = (root / workflow).read_text(encoding="utf-8")
+            trigger = source.split("  workflow_dispatch:", 1)[0]
+            self.assertIn("  pull_request:\n", trigger)
+            self.assertIn("      - 'tracking/android-project-state.json'", trigger)
+        ui = (root / "android-ui-quality.yml").read_text(encoding="utf-8")
+        self.assertIn("      - 'tracking/**'", ui.split("  workflow_dispatch:", 1)[0])
+
     def test_gate_jobs_remain_present(self):
         root = tracking.ROOT / ".github" / "workflows"
         ci = (root / "android-ci.yml").read_text(encoding="utf-8")
