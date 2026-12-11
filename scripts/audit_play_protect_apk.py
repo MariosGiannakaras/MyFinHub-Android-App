@@ -32,8 +32,9 @@ RELEASES = {
     "rc36": ("1.0.0-rc36", 10035, "2bb253ec7b8fdcfe271659c2c5658162922855d5cfd007fecbb7787f3cd2c404"),
     "stable": ("1.0.0", 10036, "016d5a53d979962c143c764063ad59a9a9e5167e4d07eac6cad56dde5cd5f897"),
     "stable101": ("1.0.1", 10037, "e09a24baeab2dc4168a9d5f66af43f14846a2a639b525983e4462ced32287307"),
+    "stable102": ("1.0.2", 10038, "4cd08ff41ae3eaf1f615062b20048aa0eb2ff40d9a6e7feda937cd908789111d"),
 }
-HARDENED_RELEASES = ("rc18", "rc20", "rc21", "rc22", "rc23", "rc24", "rc25", "rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35", "rc36", "stable", "stable101")
+HARDENED_RELEASES = ("rc18", "rc20", "rc21", "rc22", "rc23", "rc24", "rc25", "rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35", "rc36", "stable", "stable101", "stable102")
 # Immutable source verified against the released tag and protected publisher.
 PINNED_SOURCE_SHAS = {
     "1.0.0-rc33": "599099184e14d2782d72c3ebd5e0bd25abe480c4",
@@ -42,6 +43,7 @@ PINNED_SOURCE_SHAS = {
     "1.0.0-rc36": "56630b6b102776392851511f6abd39f72796ef75",
     "1.0.0": "3186b075b9957f49345077760671852fd3206a24",
     "1.0.1": "e7632da0145b37d879f7e6a7721aa588e0a0b10a",
+    "1.0.2": "cef83dd99c003e9197275dbe4ce55d212b6b3b96",
 }
 UNATTENDED_INSTALL_PERMISSION = "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"
 DISALLOWED = {
@@ -213,16 +215,16 @@ def apk_check(path, release, expected_signer, aapt, apksigner):
     match = re.search(r"package:\s+name='([^']+)'\s+versionCode='(\d+)'\s+versionName='([^']+)'", badging)
     if not match or match.groups() != ("app.myfinhub.android", str(code), name):
         raise AuditError("APK package/version does not match pinned release")
-    if name in {"1.0.0-rc26", "1.0.0-rc27", "1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1"} and (not re.search(r"^sdkVersion:\x2726\x27$", badging, re.M) or not re.search(r"^targetSdkVersion:\x2737\x27$", badging, re.M)):
+    if name in {"1.0.0-rc26", "1.0.0-rc27", "1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1", "1.0.2"} and (not re.search(r"^sdkVersion:\x2726\x27$", badging, re.M) or not re.search(r"^targetSdkVersion:\x2737\x27$", badging, re.M)):
         raise AuditError(name + " APK SDK declaration mismatch")
     dump = run(aapt, "dump", "permissions", str(path))
     perms = set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'", dump))
     if not perms:
         raise AuditError("Unable to inspect APK permissions")
     unexpected = perms & DISALLOWED
-    if name in {"1.0.0-rc27", "1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1"}:
+    if name in {"1.0.0-rc27", "1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1", "1.0.2"}:
         unexpected.discard("android.permission.RECEIVE_SMS")
-    if name in {"1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1"}:
+    if name in {"1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1", "1.0.2"}:
         unexpected.discard("android.permission.READ_SMS")  # Exact approved recovery candidate only.
     # rc16/rc17 are historical evidence and predate the removal. Every
     # inspected release after that security correction must lack this permission.
@@ -232,12 +234,12 @@ def apk_check(path, release, expected_signer, aapt, apksigner):
         raise AuditError("Unexpected dangerous APK permissions: " + ", ".join(sorted(unexpected)))
     if name == "1.0.0-rc27" and perms != PRIVATE_SMS_PERMISSIONS:
         raise AuditError("rc27 must have exactly the approved nine private APK permissions")
-    if name in {"1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1"} and perms != PRIVATE_SMS_RECOVERY_PERMISSIONS:
+    if name in {"1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1", "1.0.2"} and perms != PRIVATE_SMS_RECOVERY_PERMISSIONS:
         raise AuditError(name + " must have exactly the approved ten private APK permissions")
     if code >= RELEASES["rc23"][1]:
         manifest = run(aapt, "dump", "xmltree", str(path), "AndroidManifest.xml")
         receipt_provider_check(manifest)
-        if name in {"1.0.0-rc27", "1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1"}:
+        if name in {"1.0.0-rc27", "1.0.0-rc28", "1.0.0-rc29", "1.0.0-rc30", "1.0.0-rc31", "1.0.0-rc32", "1.0.0-rc33", "1.0.0-rc34", "1.0.0-rc35", "1.0.0-rc36", "1.0.0", "1.0.1", "1.0.2"}:
             bank_sms_receiver_check(manifest)
     output = run(apksigner, "verify", "--verbose", "--print-certs", str(path))
     # apksigner may print the same certificate for multiple signing schemes;
@@ -287,7 +289,7 @@ def report(a, b, diff=None):
         raise AuditError(f"{older_label} and {newer_label} are signed by different certificates")
     added = sorted(set(b["perms"]) - set(a["perms"]))
     removed = sorted(set(a["perms"]) - set(b["perms"]))
-    if (older_label, newer_label) in {("rc22", "rc23"), ("rc23", "rc24"), ("rc25", "rc26"), ("rc28", "rc29"), ("rc29", "rc30"), ("rc30", "rc31"), ("rc31", "rc32"), ("rc32", "rc33"), ("rc33", "rc34"), ("rc34", "rc35"), ("rc35", "rc36"), ("rc36", "1.0.0"), ("1.0.0", "1.0.1")} and (added or removed):
+    if (older_label, newer_label) in {("rc22", "rc23"), ("rc23", "rc24"), ("rc25", "rc26"), ("rc28", "rc29"), ("rc29", "rc30"), ("rc30", "rc31"), ("rc31", "rc32"), ("rc32", "rc33"), ("rc33", "rc34"), ("rc34", "rc35"), ("rc35", "rc36"), ("rc36", "1.0.0"), ("1.0.0", "1.0.1"), ("1.0.1", "1.0.2")} and (added or removed):
         raise AuditError(f"{newer_label} permission set differs from {older_label}; investigate before acceptance")
     if (older_label, newer_label) == ("rc24", "rc25") and (added != ["android.permission.CAMERA"] or removed):
         raise AuditError("rc25 permission delta must be exactly CAMERA added and none removed")
@@ -295,7 +297,7 @@ def report(a, b, diff=None):
         raise AuditError("rc27 permission delta must be exactly RECEIVE_SMS and POST_NOTIFICATIONS added and none removed")
     if (older_label, newer_label) == ("rc27", "rc28") and (added != ["android.permission.READ_SMS"] or removed):
         raise AuditError("rc28 permission delta must be exactly READ_SMS added and none removed")
-    if (older_label, newer_label) in {("rc23", "rc24"), ("rc24", "rc25"), ("rc25", "rc26"), ("rc26", "rc27"), ("rc27", "rc28"), ("rc28", "rc29"), ("rc29", "rc30"), ("rc30", "rc31"), ("rc31", "rc32"), ("rc32", "rc33"), ("rc33", "rc34"), ("rc34", "rc35"), ("rc35", "rc36"), ("1.0.0", "1.0.1")}:
+    if (older_label, newer_label) in {("rc23", "rc24"), ("rc24", "rc25"), ("rc25", "rc26"), ("rc26", "rc27"), ("rc27", "rc28"), ("rc28", "rc29"), ("rc29", "rc30"), ("rc30", "rc31"), ("rc31", "rc32"), ("rc32", "rc33"), ("rc33", "rc34"), ("rc34", "rc35"), ("rc35", "rc36"), ("1.0.0", "1.0.1"), ("1.0.1", "1.0.2")}:
         if diff is None or not any(re.fullmatch(r"classes[0-9]*\.dex", name)
                                    for key in ("added", "removed", "changed") for name in diff[key]):
             raise AuditError(f"{newer_label} executable DEX delta not verified against {older_label}")
@@ -343,7 +345,7 @@ def main():
             for suffix in ("apk", "metadata")
         ]
         if any(optional_paths) and not all(optional_paths):
-            raise AuditError("Provide all rc18, rc20, rc21, rc22, rc23, rc24, rc25, rc26, rc27, rc28, rc29, rc30, rc31, rc32, rc33, rc34, rc35, rc36, stable and stable101 APK/metadata pairs together")
+            raise AuditError("Provide all rc18, rc20, rc21, rc22, rc23, rc24, rc25, rc26, rc27, rc28, rc29, rc30, rc31, rc32, rc33, rc34, rc35, rc36, stable, stable101 and stable102 APK/metadata pairs together")
         keys = list(RELEASES) if all(optional_paths) else ["rc16", "rc17"]
         apks = {key: getattr(args, key + "_apk") for key in keys}
         results = {
@@ -352,7 +354,7 @@ def main():
         }
         pairs = [("rc16", "rc17")]
         if all(optional_paths):
-            pairs += [("rc17", "rc18"), ("rc18", "rc20"), ("rc20", "rc21"), ("rc18", "rc21"), ("rc21", "rc22"), ("rc18", "rc22"), ("rc22", "rc23"), ("rc18", "rc23"), ("rc23", "rc24"), ("rc18", "rc24"), ("rc24", "rc25"), ("rc18", "rc25"), ("rc25", "rc26"), ("rc18", "rc26"), ("rc26", "rc27"), ("rc18", "rc27"), ("rc27", "rc28"), ("rc18", "rc28"), ("rc28", "rc29"), ("rc18", "rc29"), ("rc29", "rc30"), ("rc18", "rc30"), ("rc30", "rc31"), ("rc18", "rc31"), ("rc31", "rc32"), ("rc18", "rc32"), ("rc32", "rc33"), ("rc18", "rc33"), ("rc33", "rc34"), ("rc18", "rc34"), ("rc34", "rc35"), ("rc18", "rc35"), ("rc35", "rc36"), ("rc18", "rc36"), ("rc36", "stable"), ("rc18", "stable"), ("stable", "stable101"), ("rc18", "stable101")]
+            pairs += [("rc17", "rc18"), ("rc18", "rc20"), ("rc20", "rc21"), ("rc18", "rc21"), ("rc21", "rc22"), ("rc18", "rc22"), ("rc22", "rc23"), ("rc18", "rc23"), ("rc23", "rc24"), ("rc18", "rc24"), ("rc24", "rc25"), ("rc18", "rc25"), ("rc25", "rc26"), ("rc18", "rc26"), ("rc26", "rc27"), ("rc18", "rc27"), ("rc27", "rc28"), ("rc18", "rc28"), ("rc28", "rc29"), ("rc18", "rc29"), ("rc29", "rc30"), ("rc18", "rc30"), ("rc30", "rc31"), ("rc18", "rc31"), ("rc31", "rc32"), ("rc18", "rc32"), ("rc32", "rc33"), ("rc18", "rc33"), ("rc33", "rc34"), ("rc18", "rc34"), ("rc34", "rc35"), ("rc18", "rc35"), ("rc35", "rc36"), ("rc18", "rc36"), ("rc36", "stable"), ("rc18", "stable"), ("stable", "stable101"), ("rc18", "stable101"), ("stable101", "stable102"), ("rc18", "stable102")]
         output = "\n".join(report(results[older], results[newer], zip_diff(apks[older], apks[newer]))
                            for older, newer in pairs)
         args.report.write_text(output, encoding="utf-8")
