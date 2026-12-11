@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FinanceStartupProjectionTest {
@@ -99,6 +100,9 @@ class FinanceStartupProjectionTest {
         assertEquals(expectedCurrentExpense + 5.0, connected.projection.homeState.monthFlow.expense, 0.001)
         val acknowledged = acknowledgedFinanceProjection(connected, connected.document, today, prepared.projection)
         assertSame(connected.projection, acknowledged)
+        assertTrue(runCatching {
+            acknowledgedFinanceProjection(connected, document, today, prepared.projection)
+        }.isFailure)
         val nextDay = acknowledgedFinanceProjection(connected, connected.document, today.plusDays(1), prepared.projection)
         assertNotSame(connected.projection, nextDay)
         assertEquals(3_001, nextDay.activityState.items.size)
