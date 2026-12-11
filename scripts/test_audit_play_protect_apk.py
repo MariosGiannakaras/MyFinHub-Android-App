@@ -79,10 +79,10 @@ class PublishedApkAuditTests(unittest.TestCase):
         self.assertEqual([], difference["removed"])
 
     def test_hardened_release_rejects_unattended_install_permission(self):
-        for label in ("rc18", "rc20", "rc21", "rc22", "rc23", "rc24", "rc25", "rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35"):
+        for label in ("rc18", "rc20", "rc21", "rc22", "rc23", "rc24", "rc25", "rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35", "rc36"):
             name, code, _ = RELEASES[label]
             badging = f"package: name='app.myfinhub.android' versionCode='{code}' versionName='{name}'"
-            if label in ("rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35"):
+            if label in ("rc26", "rc27", "rc28", "rc29", "rc30", "rc31", "rc32", "rc33", "rc34", "rc35", "rc36"):
                 badging += "\nsdkVersion:'26'\ntargetSdkVersion:'37'\n"
             permissions = f"uses-permission: name='{UNATTENDED_INSTALL_PERMISSION}'"
             with self.subTest(label=label), patch("audit_play_protect_apk.run", side_effect=[badging, permissions]):
@@ -454,6 +454,12 @@ class PublishedApkAuditTests(unittest.TestCase):
 
     def test_rc35_metadata_source_must_match_tested_tag(self):
         self._assert_metadata_source_must_match_tested_tag("1.0.0-rc35", 10034, "014574b09c19ddf384f8bf99d91f0b5d02acf4c3")
+
+    def test_rc36_same_permissions_and_executable_delta(self):
+        self._assert_same_permissions_and_executable_delta("rc35", "rc36")
+
+    def test_rc36_metadata_source_must_match_tested_tag(self):
+        self._assert_metadata_source_must_match_tested_tag("1.0.0-rc36", 10035, "56630b6b102776392851511f6abd39f72796ef75")
 
     def test_signer_continuity_required(self):
         a = {"signer": "a" * 64, "perms": [], "version": "rc16", "size": 1,

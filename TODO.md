@@ -5,12 +5,12 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Seventy-fourth: verify #640 fresh exact-head all eight checks after trigger correction, including new trigger regression and both isolated real-stack jobs; confirm merged develop postmerge evidence (already green), clean reviews and unchanged base. If accepted, submit only guarded production.json request for signed rc36 physical-test prerelease via existing protected workflow; verify publication/readback and independent APK audit before reporting availability. Keep source PR open until protected publication. No stable promotion or physical acceptance inferred.
+- [ ] Verify the rc36 independent actual published APK audit and all eight exact-head CI gates plus postmerge #640 Android/Tracking. Integrate the read-only audit/preflight checkpoint only after clean reviews and successful required checks. No new APK or stable promotion.
 - [ ] A1/A2: grouped Quick Entry, exact personal allocation, atomic group and linked repayment lifecycle, revision/receipt and offline conflict preservation integrated via #639. Actual disposable native FinanceRepository reviewed-save lifecycles and exact-head Android/Compose tests PASS. Installed-owner and live reconnect/receipt observations remain separate; no native server undo/redo administration or live test finance write.
 - [ ] B1/B2: canonical Activity/Home/search, confirmed legacy semantics, signed allocation/refunds, category/merchant/savings and running balance projections integrated via #639; final source and isolated native parity/hosted tests PASS. No desktop administration/navigation expansion. Actual owner data acceptance remains separate.
 - [ ] C1/C2: recurring due-cycle and dated price/definition lifecycle, explicit non-card principal/interest/fee/count and analytical metadata integrated via #639 against deployed v1.7.6; all four reviewed writer families and server guards exercised on disposable stack, exact-head CI PASS. Preserve unchanged historical evidence and unsupported writes, no live finance mutation. Physical/native production observations pending.
-- [ ] D: final reviewed screenshot/reference and integrated source/hosted journey checkpoint merged, 160/160 screenshot tests and 579/579 emulator tests. Actual complete-device TalkBack, rotation, every keyboard/scroll interaction, live network/recovery and installed-data acceptance are not established. Continue protected physical-test prerelease source gate and then actual owner acceptance; no stable promotion.
-- [ ] Owner normal in-place rc35 update without uninstall/USB; verify incoming-credit paste, actual supported Piraeus SMS when normally leaving app/locking, SMS and notification grants, Samsung sleep policy, last-delivery/queue and optional 48h recovery. Diagnostics and version are not delivery or signer proof. Independently verify #345 local PIN/strong biometric and native attestation; #594 foreground/Recents protection, installed continuity and Play Protect. Stable promotion blocked pending actual physical evidence.
+- [ ] D: final reviewed screenshot/reference and integrated source/hosted journey checkpoint merged, 160/160 screenshot tests and 579/579 emulator tests. Actual complete-device TalkBack, rotation, every keyboard/scroll interaction, live network/recovery and installed-data acceptance are not established. rc36 is published; complete independent artifact verification and actual owner acceptance; no stable promotion.
+- [ ] Owner normal in-place rc36 update without uninstall/USB; verify incoming-credit paste, actual supported Piraeus SMS when normally leaving app/locking, SMS and notification grants, Samsung sleep policy, last-delivery/queue and optional 48h recovery. Diagnostics and version are not delivery or signer proof. Independently verify #345 local PIN/strong biometric and native attestation; #594 foreground/Recents protection, installed continuity and Play Protect. Stable promotion blocked pending actual physical evidence.
 
 ## Completed foundations
 
@@ -77,7 +77,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | pending |
 
 Current: D8
-Next: Integrated #639 source and hosted CI accepted and merged; prepare protected rc36 physical-test prerelease under standing owner authorization, only after exact release-source checks and review. Latest published rc35/10034 remains actual until verified new signed publication. Physical #146/#345/#594, installed continuity, Play Protect, actual TalkBack/rotation and live owner acceptance remain separate; stable promotion blocked.
+Next: Signed rc36/10035 published and #640 integrated; independent actual published APK audit and exact-head validation pending. Owner physical S24 #146/#345/#594, installed continuity, Play Protect, TalkBack/rotation and live owner acceptance remain separate; stable D8 promotion blocked.
 
 
 ## Active Web parity progress
