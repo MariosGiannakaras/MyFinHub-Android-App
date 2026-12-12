@@ -611,15 +611,24 @@ fun ActivityLedgerScreen(
                         val monthKey = section.date.take(7)
                         val previousMonth = state.visibleSections.getOrNull(sectionIndex - 1)?.date?.take(7)
                         if (sectionIndex == 0 || monthKey != previousMonth) {
-                            item(key = "month-$sectionIndex-$monthKey") { S3ActivityMonthHeader(section.date) }
+                            item(key = "month-$sectionIndex-$monthKey", contentType = "ledger-month") {
+                                S3ActivityMonthHeader(section.date)
+                            }
                         }
-                        item(key = "day-$sectionIndex-${section.date}") { S3ActivityDayHeader(section.date) }
+                        item(key = "day-$sectionIndex-${section.date}", contentType = "ledger-day") {
+                            S3ActivityDayHeader(section.date)
+                        }
                         // Original legacy seed rows can share an ID. The canonical
                         // projection retains both (financial totals must not lose
                         // historic duplicates), so LazyColumn keys must be unique.
                         itemsIndexed(
                             section.items,
                             key = { itemIndex, item -> "row-$sectionIndex-$itemIndex-${item.id}" },
+                            // Recycle compatible row compositions, never day/month headers.
+                            contentType = { _, item ->
+                                if (item.ledgerKind == "split" && item.splitParts.size >= 2)
+                                    "ledger-split-row" else "ledger-row"
+                            },
                         ) { itemIndex, item ->
                             // A visible row is not a navigable event unless its source
                             // ID uniquely identifies one canonical ledger transaction.
@@ -1004,13 +1013,22 @@ private fun ActivityFlatLedgerRow(
     categoryCatalogGlyphOverrides: Map<String, String>,
     onClick: () -> Unit,
 ) {
-    val tone = item.s3Tone()
-    val noteParts = item.webNoteParts()
+    val tone = remember(item) { item.s3Tone() }
+    val noteParts = remember(item.note) { item.webNoteParts() }
+    val title = remember(item) { item.nativeLedgerDisplayTitle() }
+    // Keep memoized presentation local to a composed row. Refreshes, pending
+    // transitions and privacy changes invalidate the exact dependent values.
+    val amountText = remember(item, amountsVisible) {
+        if (amountsVisible) formatActivityFlowEuro(item)
+        else amountVisibilityText("", false)
+    }
     val realWebRow = item.isLegacyTransaction || item.canonicalSourceOrdinal >= 0
-    val secondary = when {
+    val secondary = remember(item, accountOptions, amountsVisible) {
+        when {
         item.sharedPurchase != null -> {
             val group = item.sharedPurchase
-            val personal = amountVisibilityText(formatActivityPartEuro(group.personalCents / 100.0), amountsVisible)
+            val personal = if (amountsVisible) formatActivityPartEuro(group.personalCents / 100.0)
+                else amountVisibilityText("", false)
             "${group.modeLabel} · Προσωπικό: $personal"
         }
         item.sharedAdvanceRootId != null -> listOfNotNull("Συνδεδεμένη επιστροφή", item.sharedPartyName).joinToString(" · ")
@@ -1025,8 +1043,9 @@ private fun ActivityFlatLedgerRow(
                 (if (item.note.isBlank()) "" else " · ${noteParts.title}")
         noteParts.comment.isNotEmpty() -> noteParts.comment
         else -> item.note
+        }
     }
-    val meta = activityLedgerRowMeta(item, identityWarning)
+    val meta = remember(item, identityWarning) { activityLedgerRowMeta(item, identityWarning) }
 
     // Web preference key: kind:category[:subcategory]. Invalid colors preserve tone.
     val categoryKind = if (item.ledgerKind == "income") "income" else "expense"
@@ -1038,10 +1057,13 @@ private fun ActivityFlatLedgerRow(
     }
     val preferredHex = childKey?.let(subcategoryIconColors::get)
         ?: parentKey?.let(categoryIconColors::get)
-    val selectedColor = preferredHex?.takeIf { Regex("^#[0-9A-Fa-f]{6}$").matches(it) }
-        ?.let { Color(("FF" + it.drop(1)).toLong(16).toInt()) }
+    val selectedColor = remember(preferredHex) {
+        preferredHex?.takeIf { Regex("^#[0-9A-Fa-f]{6}$").matches(it) }
+            ?.let { Color(("FF" + it.drop(1)).toLong(16).toInt()) }
+    }
 
-    val fallbackIcon = myFinHubCategoryIcon(
+    val fallbackIcon = remember(item, categoryGlyphOverrides) {
+        myFinHubCategoryIcon(
         item.ledgerCategory, item.ledgerBroadKind.s3Icon(),
         categoryGlyphOverrides[
             (if (item.ledgerKind == "income") "income" else "expense") +
@@ -1051,10 +1073,13 @@ private fun ActivityFlatLedgerRow(
             (if (item.ledgerKind == "income") "income" else "expense") +
                 ":" + item.ledgerCategory.orEmpty()
         ],
-    )
-    val candidates = categoryCatalogPack?.let { pack ->
-        WebCategoryIconPolicy.candidates(item.ledgerKind, item.ledgerCategory, item.ledgerSubcategory, pack, categoryCatalogGlyphOverrides)
-    }.orEmpty()
+        )
+    }
+    val candidates = remember(item, categoryCatalogPack, categoryCatalogGlyphOverrides) {
+        categoryCatalogPack?.let { pack ->
+            WebCategoryIconPolicy.candidates(item.ledgerKind, item.ledgerCategory, item.ledgerSubcategory, pack, categoryCatalogGlyphOverrides)
+        }.orEmpty()
+    }
     val ledgerIcon = rememberWebCategoryIcon(candidates, fallbackIcon)
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1062,10 +1087,10 @@ private fun ActivityFlatLedgerRow(
         icon = ledgerIcon,
         categoryAccent = selectedColor,
         iconDescription = null,
-        title = item.nativeLedgerDisplayTitle(),
+        title = title,
         subtitle = secondary,
         meta = meta,
-        amountText = amountVisibilityText(formatActivityFlowEuro(item), amountsVisible),
+        amountText = amountText,
         tone = tone,
         onClick = onClick,
         enabled = canOpen,
@@ -1073,9 +1098,12 @@ private fun ActivityFlatLedgerRow(
         modifier = Modifier.testTag(rowTag),
     )
     if (!item.pendingSync) runningBalance?.let { (id, amount) ->
-        val account = activityRunningBalanceAccountLabel(id, accountOptions)
+        val account = remember(id, accountOptions) { activityRunningBalanceAccountLabel(id, accountOptions) }
+        val balanceText = remember(amount, amountsVisible) {
+            if (amountsVisible) formatActivityPartEuro(amount) else amountVisibilityText("", false)
+        }
         Text(
-            "Υπόλ. μετά · $account: " + amountVisibilityText(formatActivityPartEuro(amount), amountsVisible),
+            "Υπόλ. μετά · $account: " + balanceText,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().padding(bottom = MyFinHubSpacing.xs)
