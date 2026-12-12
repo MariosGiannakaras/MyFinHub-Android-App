@@ -133,7 +133,26 @@ class FinanceStartupProjectionTest {
         )
         assertEquals(3_002, offline.projection.activityState.items.size)
         assertEquals(expectedCurrentExpense + 12.0, offline.projection.homeState.monthFlow.expense, 0.001)
+        val replay = prepareFinanceReplayBatch(
+            document, originalQueue + offline.intent, originalQueue,
+        )
+        assertEquals(connected.document, replay.document)
+        assertNull(replay.reviewedAtomicMutation)
+        assertEquals(firstIntent, replay.stagedQueue.first())
+        assertSame(offline.intent, replay.stagedQueue.last())
+        val unsentFirst = firstIntent.copy(syncState = PendingMutationSyncState.NEVER_SENT)
+        val unsentQueue = listOf(unsentFirst, offline.intent)
+        val staged = prepareFinanceReplayBatch(document, unsentQueue, listOf(unsentFirst))
+        assertEquals(PendingMutationSyncState.NEEDS_REVIEW, staged.stagedQueue.first().syncState)
+        assertEquals(PendingMutationSyncState.NEVER_SENT, unsentQueue.first().syncState)
+        assertSame(offline.intent, staged.stagedQueue.last())
+        assertTrue(runCatching {
+            prepareFinanceReplayBatch(document, unsentQueue, listOf(offline.intent))
+        }.isFailure)
         val malformed = firstIntent.copy(payload = JsonObject(emptyMap()))
+        assertTrue(runCatching {
+            prepareFinanceReplayBatch(document, listOf(malformed, offline.intent), listOf(malformed))
+        }.isFailure)
         assertTrue(runCatching {
             prepareOfflineFinanceMutation(
                 document, listOf(malformed), secondMutation, "blocked-suffix", today, prepared.projection,
