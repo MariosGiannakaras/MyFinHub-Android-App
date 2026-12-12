@@ -15,13 +15,49 @@ if [[ "$api" != 35 || "$qemu" != 1 ]]; then
 fi
 echo "Representative emulator API $api; not physical-device acceptance."
 mkdir -p benchmark/build/host-diagnostics
-printf 'api=%s\nsource=%s\n' "$api" "$(git rev-parse HEAD)" > benchmark/build/host-diagnostics/host.txt
+printf 'api=%s\nsource=%s\nprotocol=activity-search-v2\n' "$api" "$(git rev-parse HEAD)" > benchmark/build/host-diagnostics/host.txt
 
 args=()
 if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
   args+=('-Pandroid.testInstrumentationRunnerArguments.class=app.myfinhub.android.benchmark.CriticalJourneyBenchmark#smallLedgerSearch,app.myfinhub.android.benchmark.CriticalJourneyBenchmark#largeLedgerSearch')
 fi
 if ./gradlew :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark "${args[@]}" --stacktrace; then
+  python3 - <<'PY' | tee benchmark/build/host-diagnostics/search-summary.txt
+import json
+import math
+from pathlib import Path
+
+root = Path("benchmark/build/outputs/connected_android_test_additional_output")
+reports = list(root.rglob("*benchmarkData.json"))
+required = {"smallLedgerSearch", "largeLedgerSearch"}
+found = {}
+for report in reports:
+    for benchmark in json.loads(report.read_text())["benchmarks"]:
+        name = benchmark["name"]
+        if name in required:
+            if name in found:
+                raise SystemExit(f"Duplicate benchmark report: {name}")
+            found[name] = benchmark
+if set(found) != required:
+    raise SystemExit(f"Missing search workloads: {required - set(found)}")
+for name, benchmark in sorted(found.items()):
+    metrics = benchmark["metrics"]
+    if metrics["activityReduceCallsCount"]["runs"] != [6.0] * 7:
+        raise SystemExit(f"{name}: expected six reducer calls per iteration")
+    print(name)
+    for phase in ("First", "Repeat"):
+        for operation in ("NoMatch", "Unique", "Clear"):
+            label = f"activity{phase}{operation}"
+            if metrics[label + "Count"]["runs"] != [1.0] * 7:
+                raise SystemExit(f"{name}: incorrect {label} trace count")
+            duration = metrics[label + "SumMs"]
+            runs = duration["runs"]
+            if len(runs) != 7 or not all(math.isfinite(x) and x >= 0 for x in runs):
+                raise SystemExit(f"{name}: invalid {label} samples")
+            print(f"  {label}: median={duration['median']:.3f} ms; runs={runs}")
+    print(f"  total: {metrics['activityReduceTotalSumMs']['median']:.3f} ms (six actions)")
+    print(f"  frames: {metrics['frameCount']['runs']}")
+PY
   exit 0
 else
   rc=$?
