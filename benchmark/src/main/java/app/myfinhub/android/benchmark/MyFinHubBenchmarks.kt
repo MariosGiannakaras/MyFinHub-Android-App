@@ -10,6 +10,7 @@ import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.MemoryUsageMetric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
+import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,13 +24,17 @@ import org.junit.runner.RunWith
 
 private const val TARGET_PACKAGE = "app.myfinhub.android"
 private const val PRODUCT_ACTIVITY = "app.myfinhub.android.BenchmarkProductActivity"
-private const val HOME_HEADING = "Η οικονομική σου εικόνα"
+private const val HOME_HEADING = "Διαθέσιμα τώρα"
 private const val QUICK_ENTRY_ACTION_DESCRIPTION = "Δημιουργία νέας κίνησης"
 private const val UI_TIMEOUT_MS = 10_000L
 private const val UI_POLL_MS = 100L
 
-private fun benchmarkProductIntent(largeLedger: Boolean = false): Intent = Intent(Intent.ACTION_MAIN).apply {
+private fun benchmarkProductIntent(
+    largeLedger: Boolean = false,
+    searchLedger: Boolean = false,
+): Intent = Intent(Intent.ACTION_MAIN).apply {
     putExtra("app.myfinhub.android.benchmark.LARGE_LEDGER", largeLedger)
+    putExtra("app.myfinhub.android.benchmark.SEARCH_LEDGER", searchLedger)
     component = ComponentName(TARGET_PACKAGE, PRODUCT_ACTIVITY)
     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 }
@@ -196,14 +201,22 @@ class CriticalJourneyBenchmark {
     }
 
     @Test
-    fun largeLedgerSearch() = benchmarkRule.measureRepeated(
+    fun smallLedgerSearch() = ledgerSearch(largeLedger = false)
+
+    @Test
+    fun largeLedgerSearch() = ledgerSearch(largeLedger = true)
+
+    private fun ledgerSearch(largeLedger: Boolean) = benchmarkRule.measureRepeated(
         packageName = TARGET_PACKAGE,
-        metrics = journeyMetrics,
+        metrics = journeyMetrics + listOf(
+            TraceSectionMetric("MyFinHubBenchmarkActivityReduce", TraceSectionMetric.Mode.Sum, label = "activityReduceTotal"),
+            TraceSectionMetric("MyFinHubBenchmarkActivityReduce", TraceSectionMetric.Mode.Count, label = "activityReduceCalls"),
+        ),
         compilationMode = baselineProfileCompilation,
         iterations = 3,
         setupBlock = {
             pressHome()
-            startActivityAndWait(benchmarkProductIntent(largeLedger = true))
+            startActivityAndWait(benchmarkProductIntent(largeLedger = largeLedger, searchLedger = true))
             awaitProductHome("Large ledger benchmark")
             openActivityFromHome("Large ledger benchmark setup")
         },
@@ -215,7 +228,7 @@ class CriticalJourneyBenchmark {
         }
 
         // Exercise the real reducer and derived visible ledger for zero,
-        // one (oldest row), and all 3,000 matches, rather than a no-op callback.
+        // one (oldest row), and the entire 500- or 3,000-row history.
         search("benchmark-no-such-row")
         check(device.wait(Until.hasObject(By.textContains("Δεν βρέθηκαν κινήσεις")), UI_TIMEOUT_MS)) {
             "Large ledger did not reach the no-match state."
@@ -226,7 +239,9 @@ class CriticalJourneyBenchmark {
             "Large ledger did not render the unique oldest matching row."
         }
         device.waitForIdle()
-        search("")
+        requireObject("Large ledger clear-search action missing.") {
+            device.findObject(By.desc("Καθαρισμός αναζήτησης"))
+        }.click()
         check(device.wait(Until.hasObject(By.text("Benchmark first row")), UI_TIMEOUT_MS)) {
             "Large ledger did not restore the full history."
         }

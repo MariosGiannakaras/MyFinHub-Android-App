@@ -2,6 +2,14 @@ name: Android Performance
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-performance.yml'
+      - 'benchmark/**'
+      - 'app/src/benchmarkRelease/**'
+      - 'app/src/nonMinifiedRelease/**'
+      - 'scripts/run-hosted-macrobenchmarks.sh'
 
 permissions:
   contents: read
@@ -15,6 +23,7 @@ concurrency:
 # and is the authoritative device-specific performance target during Phase 6.
 jobs:
   baseline-profile:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -65,11 +74,20 @@ jobs:
           retention-days: 14
 
   macrobenchmarks:
+    # Automatically collect focused diagnostic evidence for trusted same-repo PRs only.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     steps:
-      - name: Checkout
+      - name: Checkout exact benchmark source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Record benchmark source
+        shell: bash
+        run: git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Enable KVM
         shell: bash
@@ -93,9 +111,30 @@ jobs:
         shell: bash
         run: bash scripts/install-android-sdk.sh
 
-      - name: Run Macrobenchmarks
+      - name: Prebuild profiling APKs before starting the emulator
         shell: bash
-        run: bash scripts/run-hosted-api37-emulator.sh ./gradlew :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark --stacktrace
+        run: ./gradlew :app:packageBenchmarkRelease :benchmark:packageBenchmarkRelease --stacktrace
+
+      # API37 hosted system crashed during the first paired measurement.
+      # Use the same representative API35 host as the mandatory UI tests,
+      # without changing the app target SDK or claiming S24-specific evidence.
+      - name: Run Macrobenchmarks on representative API 35
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 384M
+          disable-animations: true
+          force-avd-creation: true
+          emulator-options: >-
+            -no-window -no-audio -no-boot-anim
+            -no-snapshot-load -no-snapshot-save
+            -gpu swiftshader_indirect
+            -camera-back none -camera-front none
+          script: bash scripts/run-hosted-macrobenchmarks.sh
 
       - name: Publish Macrobenchmark evidence
         if: always()
@@ -104,7 +143,9 @@ jobs:
           name: android-macrobenchmark-${{ github.run_id }}
           path: |
             benchmark/build/outputs/**/*.json
+            benchmark/build/outputs/**/*.perfetto-trace
             benchmark/build/outputs/**/*.txt
             benchmark/build/reports/**
+            benchmark/build/host-diagnostics/**
           if-no-files-found: warn
           retention-days: 14
