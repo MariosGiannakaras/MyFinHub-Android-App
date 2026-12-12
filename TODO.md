@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate the large-ledger benchmark checkpoint on exact-head hosted gates; execute the existing manual Android Performance workflow and review measured search/frame/memory results before further UI refactoring. Network and physical latency remain separate.
+- [ ] Validate the paired 500/3000-row Activity search diagnostics on the immutable PR head and review actual frame, memory, reducer duration/count and trace evidence before further UI optimization. Network and physical latency remain separate.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #655 performance changes integrated with green postmerge CI; large-ledger diagnostic benchmark pending validation. Full physical acceptance remains incomplete.
+Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #656 benchmark source integrated; paired search diagnostic execution pending. Full physical acceptance remains incomplete.
 
 
 ## Active Web parity progress

@@ -1,6 +1,7 @@
 package app.myfinhub.android
 
 import android.os.Bundle
+import android.os.Trace
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +29,8 @@ class BenchmarkProductActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
 
         val largeLedger = intent.getBooleanExtra("app.myfinhub.android.benchmark.LARGE_LEDGER", false)
-        val initialActivityState = ActivityUiState(items = representativeActivityItems(largeLedger))
+        val searchLedger = largeLedger || intent.getBooleanExtra("app.myfinhub.android.benchmark.SEARCH_LEDGER", false)
+        val initialActivityState = ActivityUiState(items = representativeActivityItems(largeLedger, searchLedger))
         setContent {
             var activityState by remember { mutableStateOf(initialActivityState) }
             var quickEntryState by remember { mutableStateOf(QuickEntryUiState()) }
@@ -37,7 +39,18 @@ class BenchmarkProductActivity : FragmentActivity() {
                     homeState = syntheticHomeUiState(),
                     onHomeAction = {},
                     activityState = activityState,
-                    onActivityAction = { action -> activityState = reduceActivity(activityState, action) },
+                    onActivityAction = { action ->
+                        if (searchLedger) {
+                            Trace.beginSection("MyFinHubBenchmarkActivityReduce")
+                            try {
+                                activityState = reduceActivity(activityState, action)
+                            } finally {
+                                Trace.endSection()
+                            }
+                        } else {
+                            activityState = reduceActivity(activityState, action)
+                        }
+                    },
                     quickEntryState = quickEntryState,
                     onQuickEntryAction = { action ->
                         quickEntryState = reduceQuickEntry(quickEntryState, action)
@@ -48,14 +61,14 @@ class BenchmarkProductActivity : FragmentActivity() {
     }
 }
 
-private fun representativeActivityItems(largeLedger: Boolean) = buildList {
+private fun representativeActivityItems(largeLedger: Boolean, searchLedger: Boolean) = buildList {
     val templates = syntheticActivityItems()
     val count = if (largeLedger) 3_000 else 500
     repeat(count) { index ->
         val template = templates[index % templates.size]
-        val date = if (largeLedger) LocalDate.of(2026, 8, 22)
+        val date = if (searchLedger) LocalDate.of(2026, 8, 22)
             .minusDays((index / 8).toLong()).toString() else template.rawDate
-        val marker = if (largeLedger) when (index) {
+        val marker = if (searchLedger) when (index) {
             0 -> "Benchmark first row"
             count - 1 -> "Benchmark result row"
             else -> null
@@ -63,7 +76,7 @@ private fun representativeActivityItems(largeLedger: Boolean) = buildList {
         add(
             template.copy(
                 id = "benchmark-$index",
-                dateLabel = if (largeLedger) date else "Δείγμα ${index + 1}",
+                dateLabel = if (searchLedger) date else "Δείγμα ${index + 1}",
                 rawDate = date,
                 title = marker ?: template.title,
                 note = marker ?: template.note,
