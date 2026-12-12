@@ -14,6 +14,10 @@ import app.myfinhub.android.core.data.string
 import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.greekActivityLabelOrder
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -138,5 +142,30 @@ internal class CanonicalRunningBalanceIndex(
         days[day] = cached
         if (days.size > 32) days.remove(days.keys.first())
         return cached[item.key()].orEmpty()
+    }
+}
+
+/**
+ * One immutable revision, created cheaply on Main. The first visible Activity
+ * row/detail requests the index on a worker; subsequent lookups reuse its
+ * bounded day caches. Serialize access because the index caches are mutable.
+ * No global or persisted cache survives a product revision or owner boundary.
+ */
+internal class AsyncCanonicalRunningBalances(
+    private val document: CanonicalFinanceDocument,
+    private val items: List<ActivityItem>,
+    private val pendingChanges: Boolean,
+) {
+    private val gate = Mutex()
+    private var index: CanonicalRunningBalanceIndex? = null
+
+    suspend fun after(item: ActivityItem): Map<String, Double> {
+        if (pendingChanges || item.pendingSync || item.canonicalSourceOrdinal < 0) return emptyMap()
+        return withContext(Dispatchers.Default) {
+            gate.withLock {
+                val current = index ?: CanonicalRunningBalanceIndex(document, items).also { index = it }
+                current.after(item)
+            }
+        }
     }
 }

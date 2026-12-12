@@ -5,6 +5,9 @@ import app.myfinhub.android.feature.activity.ActivityItem
 import app.myfinhub.android.feature.activity.runningBalanceAccountIds
 import app.myfinhub.android.feature.activity.ledgerRowRunningBalance
 import java.time.LocalDate
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -26,6 +29,25 @@ class CanonicalRunningBalanceIndexTest {
 
     private fun rows(data: CanonicalFinanceDocument): List<ActivityItem> =
         projectCanonicalProduct(data,today).activityState.items
+
+    @Test fun asyncVisibleLookupsKeepExactBalancesAndDoNotReusePreviousRevision() = runBlocking {
+        val data = document("$b,$a")
+        val activity = rows(data)
+        val expected = CanonicalRunningBalanceIndex(data, activity)
+        val source = AsyncCanonicalRunningBalances(data, activity, pendingChanges = false)
+        val requests = List(12) { activity[it % activity.size] }
+        val results = requests.map { item -> async { source.after(item) } }.awaitAll()
+        assertEquals(requests.map(expected::after), results)
+        assertTrue(source.after(activity.first().copy(pendingSync = true)).isEmpty())
+
+        val changed = document(b)
+        val changedRows = rows(changed)
+        val fresh = AsyncCanonicalRunningBalances(changed, changedRows, pendingChanges = false)
+        assertEquals(mapOf("cash" to 97.99), fresh.after(changedRows.single()))
+        assertEquals(mapOf("cash" to 102.99), source.after(activity.single { it.id == "b" }))
+        val blocked = AsyncCanonicalRunningBalances(data, activity, pendingChanges = true)
+        assertTrue(blocked.after(activity.first()).isEmpty())
+    }
 
     @Test fun exactAfterRowBalancesReconcileBothTransferLegsAndRecomputeAfterDeletion() {
         val data = document("$b,$a")
