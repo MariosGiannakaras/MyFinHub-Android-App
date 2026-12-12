@@ -6,6 +6,10 @@ import app.myfinhub.android.core.network.ApiFailureKind
 import app.myfinhub.android.core.network.ApiResult
 import app.myfinhub.android.core.network.MyFinHubApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -693,6 +697,54 @@ class FinanceRepositoryTest {
         assertNull(first.await())
         assertEquals(FinanceSyncState.Ready(fresh), repository.state.value)
         assertEquals(1, api.saveCalls)
+    }
+
+    @Test
+    fun supersededValidationNeverStartsStaleMoneyTransport() = runBlocking {
+        withTimeout(10_000) {
+            // Control the validation suspension without sleeps or production data.
+            val queued = Channel<Runnable>(Channel.UNLIMITED)
+            val dispatcher = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    queued.trySend(block).getOrThrow()
+                }
+            }
+            var revision = "7"
+            val api = FakeFinanceApi(
+                load = { ApiResult.Success(CanonicalFinanceEnvelope(document, revision, "saved")) },
+                save = { ApiResult.Success(CanonicalWriteReceipt("10", "saved")) },
+            )
+            val repository = FinanceRepository(api, validationDispatcher = dispatcher)
+            val initial = async { repository.load(session) }
+            queued.receive().run()
+            initial.await()
+            val oldBaseline = (repository.state.value as FinanceSyncState.Ready).envelope
+            val oldWrite = async { repository.save(session, document, expectedBaseline = oldBaseline) }
+            val oldValidation = queued.receive()
+            assertEquals(0, api.saveCalls)
+            // A second mutation cannot reserve the same in-flight revision.
+            assertNull(repository.save(session, document, expectedBaseline = oldBaseline))
+            repository.clear()
+            revision = "9"
+            val freshRead = async { repository.load(session) }
+            queued.receive().run()
+            freshRead.await()
+            oldValidation.run()
+            assertNull(oldWrite.await())
+            assertEquals(0, api.saveCalls)
+            assertEquals("9", (repository.state.value as FinanceSyncState.Ready).envelope.revision)
+
+            // Reservation cleanup must not prevent a later legitimate write.
+            val freshBaseline = (repository.state.value as FinanceSyncState.Ready).envelope
+            val nextWrite = async { repository.save(session, document, expectedBaseline = freshBaseline) }
+            queued.receive().run()
+            queued.receive().run()
+            val result = nextWrite.await() as FinanceSyncState.Ready
+            assertEquals("10", result.envelope.revision)
+            assertEquals(1, api.saveCalls)
+            queued.close()
+            Unit
+        }
     }
 
     private fun repository(api: FakeFinanceApi) = FinanceRepository(
