@@ -43,6 +43,7 @@ import app.myfinhub.android.feature.activity.ActivityAction
 import app.myfinhub.android.feature.activity.ActivityEditScreen
 import app.myfinhub.android.feature.activity.ActivityLedgerScreen
 import app.myfinhub.android.feature.activity.rememberActivityLedgerViewportState
+import app.myfinhub.android.feature.activity.rememberActivityRowBalances
 import app.myfinhub.android.feature.activity.ActivityReadDetailScreen
 import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.feature.activity.ActivityViewModel
@@ -151,6 +152,7 @@ internal fun MyFinHubAppContent(
     activityState: ActivityUiState = ActivityUiState(),
     activityHistoricalBalance: ((app.myfinhub.android.feature.activity.ActivityItem) -> Double?)? = null,
     activityRunningBalances: ((app.myfinhub.android.feature.activity.ActivityItem) -> Map<String, Double>)? = null,
+    activityRunningBalanceLookup: (suspend (app.myfinhub.android.feature.activity.ActivityItem) -> Map<String, Double>)? = null,
     onActivityAction: (ActivityAction) -> Unit = {},
     activityMutationInFlight: Boolean = false,
     activityMutationBlocked: Boolean = false,
@@ -546,6 +548,7 @@ internal fun MyFinHubAppContent(
                             state = activityState,
                             listState = activityLedgerViewportState,
                             runningBalances = activityRunningBalances,
+                            runningBalanceLookup = activityRunningBalanceLookup,
                             financeCacheMode = backupOffline,
                             pendingFinanceChanges = backupPendingChangeCount,
                             categoryIconColors = planState.categoryIconColors,
@@ -564,13 +567,18 @@ internal fun MyFinHubAppContent(
                 }
                 entry<AppRoute.ActivityDetail> { route ->
                     val item = activityState.readItem(route.eventId)
+                    val balances = if (item != null) {
+                        rememberActivityRowBalances(item, activityRunningBalances, activityRunningBalanceLookup)
+                    } else null
                     ActivityReadDetailScreen(
                         item = item,
                         accountOptions = activityState.accountOptions,
                         mutationBlocked = activityMutationBlocked || item?.linkedFeeInvalid == true || item?.sharedPurchaseReadOnly == true || item?.recurringCycleProtected == true || item?.isCanonicalCreditHistory == true || item?.isUnsupportedCanonicalEvent == true ||
                             !activityState.isUniqueMutationTarget(route.eventId),
-                        historicalBalance = item?.let { activityHistoricalBalance?.invoke(it) },
-                        runningBalances = item?.let { activityRunningBalances?.invoke(it) },
+                        historicalBalance = if (activityRunningBalanceLookup == null) {
+                            item?.let { activityHistoricalBalance?.invoke(it) }
+                        } else null,
+                        runningBalances = balances,
                         counterpartyRows = planState.counterpartyDirectory,
                         onChooseCounterparty = onLinkActivityCounterparty?.let { callback ->
                             { selectedId ->
@@ -701,6 +709,7 @@ internal fun MyFinHubAppContent(
                 entry<AppRoute.CategoryActivity> { route ->
                     ActivityLedgerScreen(
                         runningBalances = activityRunningBalances,
+                        runningBalanceLookup = activityRunningBalanceLookup,
                         financeCacheMode = backupOffline,
                         pendingFinanceChanges = backupPendingChangeCount,
                         categoryIconColors = planState.categoryIconColors,

@@ -244,6 +244,27 @@ internal fun rememberActivityLedgerViewportState(state: ActivityUiState): LazyLi
     return listState
 }
 
+/**
+ * Results are scoped to this item and this lookup/revision. A replaced
+ * provider immediately discards the old value, before its new effect runs.
+ * Lazy rows leave composition and cancel their pending lookups on scroll.
+ * The synchronous callback remains only for existing isolated previews/tests.
+ */
+@Composable
+internal fun rememberActivityRowBalances(
+    item: ActivityItem,
+    immediate: ((ActivityItem) -> Map<String, Double>)?,
+    lookup: (suspend (ActivityItem) -> Map<String, Double>)?,
+): Map<String, Double>? {
+    if (item.pendingSync) return emptyMap()
+    if (lookup == null) return immediate?.invoke(item)
+    var balances by remember(item, lookup) { mutableStateOf<Map<String, Double>?>(null) }
+    LaunchedEffect(item, lookup) {
+        balances = lookup(item)
+    }
+    return balances
+}
+
 /** S3 production Activity surface: one dense ledger, one exact filter sheet and no gesture-only actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -262,6 +283,7 @@ fun ActivityLedgerScreen(
     categoryCatalogGlyphOverrides: Map<String, String> = emptyMap(),
     listState: LazyListState = rememberActivityLedgerViewportState(state),
     runningBalances: ((ActivityItem) -> Map<String, Double>)? = null,
+    runningBalanceLookup: (suspend (ActivityItem) -> Map<String, Double>)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -602,6 +624,7 @@ fun ActivityLedgerScreen(
                             // A visible row is not a navigable event unless its source
                             // ID uniquely identifies one canonical ledger transaction.
                             val canOpen = state.isUniqueMutationTarget(item.id)
+                            val balances = rememberActivityRowBalances(item, runningBalances, runningBalanceLookup)
                             ActivityFlatLedgerRow(
                                 item = item,
                                 accountOptions = state.accountOptions,
@@ -609,8 +632,8 @@ fun ActivityLedgerScreen(
                                 canOpen = canOpen,
                                 identityWarning = activityLedgerIdentityWarning(item.id, state.ambiguousIds),
                                 rowTag = "activity_ledger_source_${sectionIndex}_$itemIndex",
-                                runningBalance = runningBalances?.invoke(item)?.let { balances ->
-                                    item.ledgerRowRunningBalance(balances,state.accountFilterId)
+                                runningBalance = balances?.let {
+                                    item.ledgerRowRunningBalance(it, state.accountFilterId)
                                 },
                                 categoryIconColors = categoryIconColors,
                                 subcategoryIconColors = subcategoryIconColors,
