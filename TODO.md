@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate repository and network preparation checkpoint on exact-head Android CI, Tracking, UI and applicable real-stack gates, then integrate. Continue Ready-state and running-balance projections, network measurements and physical S24 latency before any separately guarded release.
+- [ ] Finish #653 exact-head UI rerun and integrate only if all gates pass. Then reconcile tracking and validate the dependent activity running-balance checkpoint on all exact-head gates. Continue Ready-state projection and physical/network measurements before any separately guarded release.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
