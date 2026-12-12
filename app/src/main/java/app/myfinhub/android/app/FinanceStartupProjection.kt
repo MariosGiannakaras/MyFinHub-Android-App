@@ -6,6 +6,8 @@ import app.myfinhub.android.core.data.CanonicalFinanceMutation
 import app.myfinhub.android.core.data.PendingCanonicalMutationIntent
 import app.myfinhub.android.core.data.projectPendingMutationPrefix
 import app.myfinhub.android.core.data.applyValidatedPendingMutations
+import app.myfinhub.android.core.data.PendingMutationSyncState
+import app.myfinhub.android.core.data.reviewedAtomicSaveRecipeOrNull
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -103,4 +105,24 @@ internal suspend fun prepareOfflineFinanceMutation(
     val intent = PendingCanonicalMutationIntent.fromMutation(mutation, intentId)
     val candidate = applyValidatedPendingMutations(prefix, listOf(intent))
     PreparedOfflineFinanceMutation(intent, projectCanonicalProduct(candidate, today, previous))
+}
+
+/** Prepare only the selected causal batch; never stage an unsent successor. */
+internal data class PreparedFinanceReplayBatch(
+    val document: CanonicalFinanceDocument,
+    val reviewedAtomicMutation: CanonicalFinanceMutation?,
+    val stagedQueue: List<PendingCanonicalMutationIntent>,
+)
+
+internal suspend fun prepareFinanceReplayBatch(
+    serverDocument: CanonicalFinanceDocument,
+    queue: List<PendingCanonicalMutationIntent>,
+    eligible: List<PendingCanonicalMutationIntent>,
+): PreparedFinanceReplayBatch = withContext(Dispatchers.Default) {
+    require(eligible.isNotEmpty() && queue.take(eligible.size) == eligible)
+    val candidate = applyValidatedPendingMutations(serverDocument, eligible)
+    val recipe = eligible.singleOrNull()?.asMutation()?.reviewedAtomicSaveRecipeOrNull()
+    val staged = eligible.map { it.copy(syncState = PendingMutationSyncState.NEEDS_REVIEW) } +
+        queue.drop(eligible.size)
+    PreparedFinanceReplayBatch(candidate, recipe, staged)
 }

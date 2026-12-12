@@ -10,7 +10,6 @@ import app.myfinhub.android.core.config.AppConfiguration
 import app.myfinhub.android.core.data.UNSUPPORTED_CANONICAL_EVENT_MESSAGE
 import app.myfinhub.android.core.data.LOAN_PAYMENT_READ_ONLY_MESSAGE
 import app.myfinhub.android.core.data.AtomicSharedPurchaseMutation
-import app.myfinhub.android.core.data.applyValidatedPendingMutations
 import app.myfinhub.android.core.data.nextPendingReplayBatch
 import app.myfinhub.android.core.data.pendingBatchReceiptMatches
 import app.myfinhub.android.core.data.reviewedAtomicSaveRecipeOrNull
@@ -552,22 +551,43 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         }
         if (loadJob?.isActive == true || mutationJob?.isActive == true) return
 
-        viewModelScope.launch {
-            val previous = (mutableState.value as? FinanceProductState.Ready)?.projection
-            pendingMutations = undoLatestNeverSentPendingMutation(pendingMutations)
-            persistLocalSnapshot()
-            renderLocalState(
-                previous = previous,
-                offline = !canUseServer(),
-                issue = reviewIssueOrNull(),
-            )
-            mutableNotices.emit(
-                UserNotice(
-                    message = "Η τελευταία εκκρεμής αλλαγή αναιρέθηκε.",
-                    details = "Ενέργεια: Αναίρεση αλλαγής\nΚατηγορία: LOCAL_PENDING_UNDONE",
-                    diagnosticCode = "MFH-OFFLINE-PENDING-UNDONE",
-                ),
-            )
+        val session = currentSession ?: return
+        val document = lastServerDocument ?: return
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || mutationLaunchInFlight) return
+        val originalQueue = pendingMutations
+        val queue = undoLatestNeverSentPendingMutation(originalQueue)
+        mutationLaunchInFlight = true
+        mutationJob = viewModelScope.launch {
+            try {
+                mutableState.value = ready.copy(saving = true)
+                val encrypted = try {
+                    prepareMutationLocalSnapshot(session, document, queue)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    failUnconfirmedLocalSnapshot(session)
+                    return@launch
+                }
+                if (!matchesSensitiveUiSession(currentSession, session) ||
+                    !productionNativeAppLockAuthority.canPresent(session) ||
+                    lastServerDocument !== document || pendingMutations !== originalQueue) return@launch
+                if (!commitPreparedMutationStage(session, queue, encrypted)) return@launch
+                renderLocalState(
+                    previous = ready.projection,
+                    offline = !canUseServer(),
+                    issue = reviewIssueOrNull(),
+                )
+                mutableNotices.emit(
+                    UserNotice(
+                        message = "Η τελευταία εκκρεμής αλλαγή αναιρέθηκε.",
+                        details = "Ενέργεια: Αναίρεση αλλαγής\nΚατηγορία: LOCAL_PENDING_UNDONE",
+                        diagnosticCode = "MFH-OFFLINE-PENDING-UNDONE",
+                    ),
+                )
+            } finally {
+                if (matchesSensitiveUiSession(currentSession, session)) mutationLaunchInFlight = false
+            }
         }
     }
 
@@ -2174,9 +2194,9 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 val disconnectedDuringRead = connectivityObserver.current() != NetworkStatus.ONLINE ||
                     !automaticSyncAllowed
                 if (disconnectedDuringRead) reloadWhenOnline = true
-                reconcileCommittedPending(loaded.envelope.document)
+                if (!reconcileCommittedPending(session, loaded.envelope.document)) return
                 mutableStartupPhase.value = FinanceStartupPhase.PERSIST
-                persistLocalSnapshot(background = true)
+                if (!persistLocalSnapshot(session)) return
                 if (!matchesSensitiveUiSession(currentSession, session) ||
                     !productionNativeAppLockAuthority.canPresent(session)) return
 
@@ -2222,6 +2242,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             renderLocalState(previousProjection, offline = true)
             return false
         }
+        val originalQueue = pendingMutations
         val eligibleIds = eligible.map(PendingCanonicalMutationIntent::intentId).toSet()
         val baseline = (repository.state.value as? FinanceSyncState.Ready)?.envelope
         if (baseline == null || baseline.document != serverDocument) {
@@ -2233,12 +2254,17 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         }
         // A preflight conflict has not crossed the network boundary. Keep its
         // original NEVER_SENT/NEEDS_REVIEW distinction and the entire suffix.
-        val (candidateDocument, reviewedAtomicMutation) = runCatching {
-            val candidate = applyValidatedPendingMutations(serverDocument, eligible)
-            val recipe = eligible.singleOrNull()?.asMutation()?.reviewedAtomicSaveRecipeOrNull()
-            candidate to recipe
-        }.getOrElse { error ->
-            renderLocalState(previousProjection, offline = false)
+        val (prepared, encryptedStage) = try {
+            val batch = prepareFinanceReplayBatch(serverDocument, originalQueue, eligible)
+            if (!matchesSensitiveUiSession(currentSession, session) ||
+                !productionNativeAppLockAuthority.canPresent(session)) return false
+            batch to prepareMutationLocalSnapshot(session, serverDocument, batch.stagedQueue)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!matchesSensitiveUiSession(currentSession, session) ||
+                !productionNativeAppLockAuthority.canPresent(session)) return false
+            renderLocalState(previousProjection, offline = !canUseServer())
             mutableNotices.emit(
                 unexpectedUserNotice(
                     operation = "Προετοιμασία εκκρεμών αλλαγών",
@@ -2248,13 +2274,28 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             )
             return false
         }
-        // Persist only the next actual write batch as ambiguous before transport.
-        // A failed/disconnected write cannot make unsent successors uncertain.
-        pendingMutations = pendingMutations.map { pending ->
-            if (pending.intentId in eligibleIds) pending.copy(syncState = PendingMutationSyncState.NEEDS_REVIEW) else pending
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session)) return false
+        if (lastServerDocument !== serverDocument || pendingMutations !== originalQueue ||
+            (repository.state.value as? FinanceSyncState.Ready)?.envelope != baseline) {
+            serverReadBlocked = true
+            reloadWhenOnline = true
+            renderLocalState(previousProjection, offline = true, issue = FinanceSyncIssue(
+                FinanceSyncIssueKind.REVISION_CONFLICT,
+                "Η κατάσταση του server άλλαξε. Οι εκκρεμείς αλλαγές διατηρήθηκαν για νέα φόρτωση.",
+            ))
+            return false
         }
-        persistLocalSnapshot()
-        if (!matchesSensitiveUiSession(currentSession, session)) return false
+        // No transport has started. Do not mark the batch ambiguous if we
+        // already lost online authority during background preparation.
+        if (!canUseServer()) {
+            renderLocalState(previousProjection, offline = true)
+            return false
+        }
+        // Persist only the next actual write batch as ambiguous before transport.
+        if (!commitPreparedMutationStage(session, prepared.stagedQueue, encryptedStage)) return false
+        val candidateDocument = prepared.document
+        val reviewedAtomicMutation = prepared.reviewedAtomicMutation
         if (!canUseServer()) {
             renderLocalState(previousProjection, offline = true)
             return false
@@ -2288,17 +2329,17 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 recordSuccessfulSync(saved.envelope.lastSavedAt)
                 val disconnectedDuringWrite = !hasOnlineSession()
                 if (disconnectedDuringWrite) reloadWhenOnline = true
-                reconcileCommittedPending(saved.envelope.document)
-                persistLocalSnapshot()
-                if (!matchesSensitiveUiSession(currentSession, session)) return false
-                if (disconnectedDuringWrite) {
+                if (!reconcileCommittedPending(session, saved.envelope.document)) return false
+                if (!persistLocalSnapshot(session)) return false
+                if (!hasOnlineSession() || disconnectedDuringWrite) {
+                    reloadWhenOnline = true
                     renderLocalState(previousProjection, offline = true)
                     return false
                 }
                 return true
             }
             is FinanceSyncState.Conflict -> {
-                persistLocalSnapshot()
+                // The exact pre-transport stage is already durable; retain it unchanged.
                 if (!matchesSensitiveUiSession(currentSession, session)) return false
                 renderLocalState(
                     previous = previousProjection,
@@ -2310,7 +2351,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
             is FinanceSyncState.Error -> {
-                persistLocalSnapshot()
+                // The exact pre-transport stage is already durable; retain it unchanged.
                 if (!matchesSensitiveUiSession(currentSession, session)) return false
                 if (saved.failure.kind.isAuthRejection()) {
                     mutableNotices.emit(saved.failure.toUserNotice("Συγχρονισμός εκκρεμών αλλαγών"))
@@ -2330,7 +2371,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 }
             }
             else -> {
-                persistLocalSnapshot()
+                // The exact pre-transport stage is already durable; retain it unchanged.
                 if (!matchesSensitiveUiSession(currentSession, session)) return false
                 renderLocalState(
                     previous = previousProjection,
@@ -2517,8 +2558,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 recordSuccessfulSync(saved.envelope.lastSavedAt)
                 val disconnectedDuringWrite = !hasOnlineSession()
                 if (disconnectedDuringWrite) reloadWhenOnline = true
-                persistLocalSnapshot()
-                if (!matchesSensitiveUiSession(currentSession, session)) return
+                if (!persistLocalSnapshot(session)) return
 
                 var committedProjection = acknowledgedFinanceProjection(
                     prepared, saved.envelope.document, LocalDate.now(), previousProjection,
@@ -2544,7 +2584,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
             is FinanceSyncState.Conflict -> {
-                persistLocalSnapshot()
+                // The exact pre-transport stage is already durable; retain it unchanged.
                 if (!matchesSensitiveUiSession(currentSession, session)) return
                 renderLocalState(
                     previous = previousProjection,
@@ -2556,7 +2596,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
             is FinanceSyncState.Error -> {
-                persistLocalSnapshot()
+                // The exact pre-transport stage is already durable; retain it unchanged.
                 if (!matchesSensitiveUiSession(currentSession, session)) return
                 if (saved.failure.kind.isAuthRejection()) {
                     mutableNotices.emit(saved.failure.toUserNotice("Αποθήκευση αλλαγής"))
@@ -2581,7 +2621,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 }
             }
             else -> {
-                persistLocalSnapshot()
+                // The exact pre-transport stage is already durable; retain it unchanged.
                 if (!matchesSensitiveUiSession(currentSession, session)) return
                 renderLocalState(
                     previous = previousProjection,
@@ -2704,10 +2744,20 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         return true
     }
 
-    private suspend fun reconcileCommittedPending(serverDocument: CanonicalFinanceDocument) {
-        if (pendingMutations.isEmpty()) return
-        val remaining = reconcileSatisfiedPendingMutations(serverDocument, pendingMutations)
+    private suspend fun reconcileCommittedPending(
+        session: AuthSession,
+        serverDocument: CanonicalFinanceDocument,
+    ): Boolean {
+        val originalQueue = pendingMutations
+        if (originalQueue.isEmpty()) return true
+        val remaining = withContext(Dispatchers.Default) {
+            reconcileSatisfiedPendingMutations(serverDocument, originalQueue)
+        }
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session) ||
+            lastServerDocument !== serverDocument || pendingMutations !== originalQueue) return false
         pendingMutations = remaining
+        return true
     }
 
     private suspend fun renderLocalState(
@@ -2940,7 +2990,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             )
             mutableNotices.emit(UserNotice(
                 message = message,
-                details = "Ενέργεια: Ασφαλής αποθήκευση\\nΚατηγορία: LOCAL_STAGE_UNCONFIRMED",
+                details = "Ενέργεια: Ασφαλής αποθήκευση\nΚατηγορία: LOCAL_STAGE_UNCONFIRMED",
                 diagnosticCode = "MFH-FINANCE-LOCAL-STAGE-UNCONFIRMED",
             ))
             return false
@@ -2949,17 +2999,57 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             productionNativeAppLockAuthority.canPresent(session)
     }
 
-    private suspend fun persistLocalSnapshot(background: Boolean = false) {
-        val session = currentSession ?: return
-        val serverDocument = lastServerDocument ?: return
-        val snapshot = FinanceLocalSnapshot(
-            userId = session.userId,
-            serverDocument = serverDocument,
-            pendingMutations = pendingMutations,
-            lastSuccessfulSync = mutableLastSuccessfulSync.value,
-        )
-        if (background) withContext(Dispatchers.IO) { localStore.save(snapshot) }
-        else localStore.save(snapshot)
+    /** Post-read/receipt persistence: the previous durable baseline stays
+     * authoritative until the new owner snapshot is committed. Never send
+     * a successor or acknowledge the UI if persistence cannot be confirmed.
+     */
+    private suspend fun persistLocalSnapshot(session: AuthSession): Boolean {
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session)) return false
+        val document = lastServerDocument ?: return false
+        val queue = pendingMutations
+        val timestamp = mutableLastSuccessfulSync.value
+        fun stillCurrent(): Boolean =
+            matchesSensitiveUiSession(currentSession, session) &&
+                productionNativeAppLockAuthority.canPresent(session) &&
+                lastServerDocument === document && pendingMutations === queue &&
+                mutableLastSuccessfulSync.value == timestamp
+        try {
+            val encrypted = localStore.prepareSave(FinanceLocalSnapshot(
+                userId = session.userId,
+                serverDocument = document,
+                pendingMutations = queue,
+                lastSuccessfulSync = timestamp,
+            ))
+            if (!stillCurrent()) return false
+            localStore.savePrepared(encrypted)
+            return stillCurrent()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (stillCurrent()) failUnconfirmedLocalSnapshot(session)
+            return false
+        }
+    }
+
+    private fun failUnconfirmedLocalSnapshot(session: AuthSession) {
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session)) return
+        // Drop only unconfirmed in-memory state, never the encrypted owner
+        // slot. Reload reads its actual durable contents before any new write.
+        serverReadBlocked = true
+        reloadWhenOnline = false
+        repository.clear()
+        lastServerDocument = null
+        pendingMutations = emptyList()
+        mutableLastSuccessfulSync.value = null
+        val message = "Δεν επιβεβαιώθηκε η ασφαλής τοπική αποθήκευση. Απαιτείται νέα φόρτωση πριν από καταχώριση."
+        mutableState.value = FinanceProductState.Failure(message, retryable = true)
+        mutableNotices.tryEmit(UserNotice(
+            message = message,
+            details = "Ενέργεια: Ασφαλής αποθήκευση\nΚατηγορία: LOCAL_SNAPSHOT_UNCONFIRMED",
+            diagnosticCode = "MFH-FINANCE-LOCAL-SNAPSHOT-UNCONFIRMED",
+        ))
     }
 
     private suspend fun handleLoadFailure(failure: ApiResult.Failure, operation: String) {
