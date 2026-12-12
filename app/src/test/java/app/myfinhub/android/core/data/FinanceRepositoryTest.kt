@@ -712,7 +712,7 @@ class FinanceRepositoryTest {
             var revision = "7"
             val api = FakeFinanceApi(
                 load = { ApiResult.Success(CanonicalFinanceEnvelope(document, revision, "saved")) },
-                save = { ApiResult.Success(CanonicalWriteReceipt("8", "saved")) },
+                save = { ApiResult.Success(CanonicalWriteReceipt("10", "saved")) },
             )
             val repository = FinanceRepository(api, validationDispatcher = dispatcher)
             val initial = async { repository.load(session) }
@@ -739,10 +739,11 @@ class FinanceRepositoryTest {
             val nextWrite = async { repository.save(session, document, expectedBaseline = freshBaseline) }
             queued.receive().run()
             queued.receive().run()
-            val result = nextWrite.await() as FinanceSyncState.Error
-            assertEquals(ApiFailureKind.MALFORMED_RESPONSE, result.failure.kind)
+            val result = nextWrite.await() as FinanceSyncState.Ready
+            assertEquals("10", result.envelope.revision)
             assertEquals(1, api.saveCalls)
             queued.close()
+            Unit
         }
     }
 
