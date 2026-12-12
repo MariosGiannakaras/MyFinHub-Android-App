@@ -5,6 +5,7 @@ import app.myfinhub.android.core.data.CanonicalDataIntegrity
 import app.myfinhub.android.core.data.CanonicalFinanceMutation
 import app.myfinhub.android.core.data.PendingCanonicalMutationIntent
 import app.myfinhub.android.core.data.projectPendingMutationPrefix
+import app.myfinhub.android.core.data.applyValidatedPendingMutations
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -79,4 +80,27 @@ internal suspend fun acknowledgedFinanceProjection(
     require(acknowledgedDocument == prepared.document)
     if (today == prepared.date) prepared.projection
     else projectCanonicalProduct(acknowledgedDocument, today, previous)
+}
+
+/** Prepare an offline edit from an immutable queue without replaying its prefix twice. */
+internal data class PreparedOfflineFinanceMutation(
+    val intent: PendingCanonicalMutationIntent,
+    val projection: CanonicalProductProjection,
+)
+
+internal suspend fun prepareOfflineFinanceMutation(
+    serverDocument: CanonicalFinanceDocument,
+    previousQueue: List<PendingCanonicalMutationIntent>,
+    mutation: CanonicalFinanceMutation,
+    intentId: String,
+    today: LocalDate,
+    previous: CanonicalProductProjection,
+): PreparedOfflineFinanceMutation = withContext(Dispatchers.Default) {
+    val prefix = applyValidatedPendingMutations(serverDocument, previousQueue)
+    // Keep both the direct authoring preflight and the validated roundtrip of
+    // the serialized intent; only the roundtripped document is presented.
+    mutation.apply(prefix)
+    val intent = PendingCanonicalMutationIntent.fromMutation(mutation, intentId)
+    val candidate = applyValidatedPendingMutations(prefix, listOf(intent))
+    PreparedOfflineFinanceMutation(intent, projectCanonicalProduct(candidate, today, previous))
 }
