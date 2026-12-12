@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,34 @@ def safe_finance_stages(report: Path) -> list[str]:
                           root.findtext("system-out", ""))[-12:]
     except (OSError, ET.ParseError):
         return []
+
+
+def safe_finance_http_summary(report: Path) -> list[str]:
+    """Only fixed routes and bounded numeric body sizes/timings may leave JUnit."""
+    routes = ("HISTORY_GET", "DATA_PUT", "DATA_GET")
+    samples: dict[str, list[tuple[int, int, int]]] = {route: [] for route in routes}
+    output = ET.parse(report).getroot().findtext("system-out", "")
+    for route, elapsed, sent, received in re.findall(
+        r"(?m)^ISOLATED_FINANCE_HTTP=(HISTORY_GET|DATA_PUT|DATA_GET) "
+        r"([0-9]{1,12}) ([0-9]{1,10}) ([0-9]{1,10})$", output,
+    ):
+        sample = (int(elapsed), int(sent), int(received))
+        if sample[2] == 0 or (route == "DATA_PUT") != (sample[1] > 0):
+            continue
+        samples[route].append(sample)
+    if any(not values for values in samples.values()):
+        raise RuntimeError("Missing complete isolated finance HTTP observations")
+    summary = []
+    for route in routes:
+        values = samples[route]
+        elapsed, sent, received = zip(*values)
+        summary.append(
+            f"{route}: n={len(values)}, call median={statistics.median(elapsed) / 1000:.3f} ms, "
+            f"call max={max(elapsed) / 1000:.3f} ms, "
+            f"request body median/max={statistics.median(sent):.0f}/{max(sent)} bytes, "
+            f"response body median/max={statistics.median(received):.0f}/{max(received)} bytes"
+        )
+    return summary
 
 
 def safe_test_failure(report: Path) -> str | None:
@@ -260,6 +289,9 @@ def main(web: Path, finance_parity: bool = False) -> None:
                 print("Isolated transport categories: " + ", ".join(kinds))
             if finance_parity:
                 print("Isolated finance stages entered: " + ", ".join(safe_finance_stages(report)))
+                print("Isolated finance HTTP diagnostics (successful calls; loopback, not WAN/device timing):")
+                for line in safe_finance_http_summary(report):
+                    print(line)
                 print("PASS: executed actual Kotlin grouped, loan and recurring-cycle finance parity against isolated v1.7.6 source")
             else:
                 print("PASS: executed native independent-lock, device and account loopback proof against isolated Web PR #699 candidate")

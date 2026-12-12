@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from run_shared_pin_real_stack import WEB_SHA, FINANCE_WEB_SHA, local_status, require_test_executed, safe_test_failure, safe_transport_diagnostics, safe_finance_stages
+from run_shared_pin_real_stack import WEB_SHA, FINANCE_WEB_SHA, local_status, require_test_executed, safe_test_failure, safe_transport_diagnostics, safe_finance_stages, safe_finance_http_summary
 
 
 class IsolatedRunnerSafetyTest(unittest.TestCase):
@@ -78,6 +78,34 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
                               "ISOLATED_FINANCE_STAGE=ANALYSIS_RETIRE\n"
                               "ISOLATED_FINANCE_STAGE=ANALYSIS_PRIVATE</system-out></testsuite>")
             self.assertEqual(safe_finance_stages(report), ["GROUPS", "LOAN_CREATE", "GROUP_SPLIT", "CYCLE_DENIAL", "EXPENSE_ANALYSIS", "ANALYSIS_CLEAR", "ANALYSIS_MOVE", "ANALYSIS_RETIRE"])
+
+    def test_finance_http_summary_only_accepts_fixed_routes_and_numeric_observations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "test.xml"
+            report.write_text(
+                "<testsuite><system-out>ISOLATED_FINANCE_HTTP=HISTORY_GET 1000 0 120\n"
+                "ISOLATED_FINANCE_HTTP=HISTORY_GET 3000 0 130\n"
+                "ISOLATED_FINANCE_HTTP=DATA_PUT 5000 2000 100\n"
+                "ISOLATED_FINANCE_HTTP=DATA_GET 7000 0 2500\n"
+                "ISOLATED_FINANCE_HTTP=PRIVATE_TOKEN 1 1 1\n"
+                "ISOLATED_FINANCE_HTTP=DATA_GET 1000 0 120 private material\n"
+                "ISOLATED_FINANCE_HTTP=DATA_GET 1000 10 120\n"
+                "ISOLATED_FINANCE_HTTP=DATA_PUT 1000 0 120\n"
+                "ISOLATED_FINANCE_HTTP=HISTORY_GET 1000 0 0\n"
+                "</system-out></testsuite>"
+            )
+            result = safe_finance_http_summary(report)
+            self.assertEqual(result, [
+                "HISTORY_GET: n=2, call median=2.000 ms, call max=3.000 ms, "
+                "request body median/max=0/0 bytes, response body median/max=125/130 bytes",
+                "DATA_PUT: n=1, call median=5.000 ms, call max=5.000 ms, "
+                "request body median/max=2000/2000 bytes, response body median/max=100/100 bytes",
+                "DATA_GET: n=1, call median=7.000 ms, call max=7.000 ms, "
+                "request body median/max=0/0 bytes, response body median/max=2500/2500 bytes",
+            ])
+            report.write_text("<testsuite><system-out>ISOLATED_FINANCE_HTTP=DATA_GET 1 0 1</system-out></testsuite>")
+            with self.assertRaises(RuntimeError):
+                safe_finance_http_summary(report)
 
     def test_report_must_prove_execution_not_skip_or_empty_suite(self):
         name = "nativeIndependentLockAgainstRealLocalStack"
