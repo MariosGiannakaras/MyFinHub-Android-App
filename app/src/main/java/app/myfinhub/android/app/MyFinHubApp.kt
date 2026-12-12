@@ -709,7 +709,7 @@ internal fun MyFinHubAppContent(
                 entry<AppRoute.CategoryActivity> { route ->
                     ActivityLedgerScreen(
                         runningBalances = activityRunningBalances,
-                            runningBalanceLookup = activityRunningBalanceLookup,
+                        runningBalanceLookup = activityRunningBalanceLookup,
                         financeCacheMode = backupOffline,
                         pendingFinanceChanges = backupPendingChangeCount,
                         categoryIconColors = planState.categoryIconColors,
