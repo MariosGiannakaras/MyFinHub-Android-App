@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
 
 private const val TARGET_PACKAGE = "app.myfinhub.android"
 private const val PRODUCT_ACTIVITY = "app.myfinhub.android.BenchmarkProductActivity"
-private const val HOME_HEADING = "Η οικονομική σου εικόνα"
+private const val HOME_HEADING = "Διαθέσιμα τώρα"
 private const val QUICK_ENTRY_ACTION_DESCRIPTION = "Δημιουργία νέας κίνησης"
 private const val UI_TIMEOUT_MS = 10_000L
 private const val UI_POLL_MS = 100L
@@ -239,7 +239,9 @@ class CriticalJourneyBenchmark {
             "Large ledger did not render the unique oldest matching row."
         }
         device.waitForIdle()
-        search("")
+        requireObject("Large ledger clear-search action missing.") {
+            device.findObject(By.desc("Καθαρισμός αναζήτησης"))
+        }.click()
         check(device.wait(Until.hasObject(By.text("Benchmark first row")), UI_TIMEOUT_MS)) {
             "Large ledger did not restore the full history."
         }

@@ -9,6 +9,7 @@ on:
       - 'benchmark/**'
       - 'app/src/benchmarkRelease/**'
       - 'app/src/nonMinifiedRelease/**'
+      - 'scripts/run-hosted-macrobenchmarks.sh'
 
 permissions:
   contents: read
@@ -110,14 +111,30 @@ jobs:
         shell: bash
         run: bash scripts/install-android-sdk.sh
 
-      - name: Run Macrobenchmarks
+      - name: Prebuild profiling APKs before starting the emulator
         shell: bash
-        run: |
-          args=()
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            args+=('-Pandroid.testInstrumentationRunnerArguments.class=app.myfinhub.android.benchmark.CriticalJourneyBenchmark#smallLedgerSearch,app.myfinhub.android.benchmark.CriticalJourneyBenchmark#largeLedgerSearch')
-          fi
-          bash scripts/run-hosted-api37-emulator.sh ./gradlew :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark "${args[@]}" --stacktrace
+        run: ./gradlew :app:packageBenchmarkRelease :benchmark:packageBenchmarkRelease --stacktrace
+
+      # API37 hosted system crashed during the first paired measurement.
+      # Use the same representative API35 host as the mandatory UI tests,
+      # without changing the app target SDK or claiming S24-specific evidence.
+      - name: Run Macrobenchmarks on representative API 35
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 384M
+          disable-animations: true
+          force-avd-creation: true
+          emulator-options: >-
+            -no-window -no-audio -no-boot-anim
+            -no-snapshot-load -no-snapshot-save
+            -gpu swiftshader_indirect
+            -camera-back none -camera-front none
+          script: bash scripts/run-hosted-macrobenchmarks.sh
 
       - name: Publish Macrobenchmark evidence
         if: always()
@@ -129,5 +146,6 @@ jobs:
             benchmark/build/outputs/**/*.perfetto-trace
             benchmark/build/outputs/**/*.txt
             benchmark/build/reports/**
+            benchmark/build/host-diagnostics/**
           if-no-files-found: warn
           retention-days: 14
