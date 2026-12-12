@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate connected finance performance checkpoint on exact-head Android CI, Tracking, UI and applicable real-stack gates; repair any failure in the same PR before merging. Measure network, remaining local/replay/Compose work and actual S24 latency before any separately guarded release.
+- [ ] Validate offline finance preparation checkpoint on exact-head Android CI, Tracking, UI and applicable real-stack gates, then integrate. Measure network and remaining encrypted persistence/replay/Compose work and actual S24 latency before any separately guarded release.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations

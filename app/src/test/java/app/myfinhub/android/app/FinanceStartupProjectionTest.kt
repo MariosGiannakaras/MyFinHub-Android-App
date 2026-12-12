@@ -4,6 +4,9 @@ import app.myfinhub.android.core.data.CanonicalDataIntegrity
 import app.myfinhub.android.core.data.AppendCanonicalEvent
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.expenseAllocationsBetween
+import app.myfinhub.android.core.data.PendingCanonicalMutationIntent
+import app.myfinhub.android.core.data.PendingMutationSyncState
+import app.myfinhub.android.core.data.applyValidatedPendingMutations
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -106,6 +109,36 @@ class FinanceStartupProjectionTest {
         val nextDay = acknowledgedFinanceProjection(connected, connected.document, today.plusDays(1), prepared.projection)
         assertNotSame(connected.projection, nextDay)
         assertEquals(3_001, nextDay.activityState.items.size)
+
+        val firstIntent = PendingCanonicalMutationIntent.fromMutation(
+            mutation, "synthetic-pending-first", PendingMutationSyncState.NEEDS_REVIEW,
+        )
+        val secondMutation = mutation.copy(event = buildJsonObject {
+            put("id", "synthetic-offline-expense")
+            put("date", today.toString())
+            put("kind", "expense")
+            put("accountId", "acc-main")
+            put("amount", 7)
+            put("category", "Old groceries")
+        })
+        val originalQueue = listOf(firstIntent)
+        val offline = prepareOfflineFinanceMutation(
+            document, originalQueue, secondMutation, "synthetic-pending-second", today, connected.projection,
+        )
+        assertEquals(PendingMutationSyncState.NEVER_SENT, offline.intent.syncState)
+        assertEquals(PendingMutationSyncState.NEEDS_REVIEW, originalQueue.single().syncState)
+        assertEquals(
+            applyValidatedPendingMutations(document, originalQueue + offline.intent),
+            offline.projection.document,
+        )
+        assertEquals(3_002, offline.projection.activityState.items.size)
+        assertEquals(expectedCurrentExpense + 12.0, offline.projection.homeState.monthFlow.expense, 0.001)
+        val malformed = firstIntent.copy(payload = JsonObject(emptyMap()))
+        assertTrue(runCatching {
+            prepareOfflineFinanceMutation(
+                document, listOf(malformed), secondMutation, "blocked-suffix", today, prepared.projection,
+            )
+        }.isFailure)
     }
 
     @Test

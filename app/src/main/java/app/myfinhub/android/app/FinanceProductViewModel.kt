@@ -315,7 +315,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     private var serverReadBlocked = false
     private var mutationLaunchInFlight = false
     // Preparation has neither persisted an intent nor started a network write.
-    private var connectedPreparationInFlight = false
+    private var mutationPreparationInFlight = false
     private var expenseCorrectionCompletion = 0L
     private var loadJob: Job? = null
     private var initialReadJob: Job? = null
@@ -458,7 +458,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             lockedPresentation = LockedProductPresentation.capture(
                 owner, ready.projection,
                 writeInFlight = (mutationLaunchInFlight || mutationJob?.isActive == true) &&
-                    !connectedPreparationInFlight,
+                    !mutationPreparationInFlight,
             )
         }
         clearController()
@@ -2437,7 +2437,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         val initialReady = mutableState.value as? FinanceProductState.Ready ?: return
         // Block additional edits while immutable preparation runs off Main. No intent
         // is persisted, and no transport is started, until preparation succeeds.
-        connectedPreparationInFlight = true
+        mutationPreparationInFlight = true
         mutableState.value = initialReady.copy(saving = true)
         val prepared = try {
             prepareConnectedFinanceMutation(serverDocument, mutation, LocalDate.now(), previousProjection)
@@ -2446,7 +2446,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         } catch (error: Exception) {
             if (!matchesSensitiveUiSession(currentSession, session) ||
                 !productionNativeAppLockAuthority.canPresent(session)) return
-            connectedPreparationInFlight = false
+            mutationPreparationInFlight = false
             val current = mutableState.value as? FinanceProductState.Ready
             if (current != null) mutableState.value = current.copy(saving = false)
             mutableNotices.emit(
@@ -2463,7 +2463,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             !productionNativeAppLockAuthority.canPresent(session)) return
         if (lastServerDocument !== serverDocument || pendingMutations !== pendingBeforePreparation ||
             (repository.state.value as? FinanceSyncState.Ready)?.envelope != baseline) {
-            connectedPreparationInFlight = false
+            mutationPreparationInFlight = false
             reloadWhenOnline = true
             serverReadBlocked = true
             renderLocalState(previousProjection, offline = true, issue = FinanceSyncIssue(
@@ -2472,7 +2472,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             ))
             return
         }
-        connectedPreparationInFlight = false
+        mutationPreparationInFlight = false
         val candidateDocument = prepared.document
         val optimisticProjection = prepared.projection
         val inFlightIntent = PendingCanonicalMutationIntent.fromMutation(
@@ -2617,65 +2617,58 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             )
             return false
         }
-        if (!productionNativeAppLockAuthority.canPresent(session)) return false
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session)) return false
         lastServerDocument = serverDocument
 
-        val currentOptimisticDocument = runCatching { applyAllPending(serverDocument) }.getOrElse { error ->
-            mutableNotices.emit(
-                unexpectedUserNotice(
-                    operation = "Ανάκτηση τοπικών αλλαγών",
-                    throwable = error,
-                    message = "Οι υπάρχουσες τοπικές αλλαγές δεν μπόρεσαν να εφαρμοστούν με ασφάλεια.",
-                ),
-            )
-            return false
-        }
-        runCatching { mutation.apply(currentOptimisticDocument) }.getOrElse { error ->
-            mutableNotices.emit(
-                unexpectedUserNotice(
-                    operation = "Προετοιμασία αλλαγής",
-                    throwable = error,
-                    message = "Η αλλαγή δεν μπόρεσε να εφαρμοστεί με ασφάλεια.",
-                ),
-            )
-            return false
-        }
-
-        val intent = PendingCanonicalMutationIntent.fromMutation(
-            mutation = mutation,
-            intentId = "mutation-android-${UUID.randomUUID()}",
-        )
         val previousQueue = pendingMutations
-        // Preserve each user action until server confirmation so Undo can reverse the latest
-        // action causally instead of losing intermediate edits/budget changes to compaction.
-        pendingMutations = pendingMutations + intent
-        val optimisticDocument = runCatching { applyAllPending(serverDocument) }.getOrElse { error ->
-            pendingMutations = previousQueue
+        val initialReady = mutableState.value as? FinanceProductState.Ready ?: return false
+        // No queue mutation or persistence until the entire causal prefix, the
+        // new serialized recipe and its presentation have been prepared.
+        mutationPreparationInFlight = true
+        mutableState.value = initialReady.copy(saving = true)
+        val prepared = try {
+            prepareOfflineFinanceMutation(
+                serverDocument, previousQueue, mutation,
+                "mutation-android-${UUID.randomUUID()}", LocalDate.now(), previousProjection,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!matchesSensitiveUiSession(currentSession, session) ||
+                !productionNativeAppLockAuthority.canPresent(session)) return false
+            mutationPreparationInFlight = false
+            val current = mutableState.value as? FinanceProductState.Ready
+            if (current != null) mutableState.value = current.copy(saving = false)
             mutableNotices.emit(
                 unexpectedUserNotice(
-                    operation = "Προεπισκόπηση τοπικής αλλαγής",
+                    operation = "Προετοιμασία τοπικής αλλαγής",
                     throwable = error,
-                    message = "Η αλλαγή ακυρώθηκε επειδή δεν μπόρεσε να εμφανιστεί με ασφάλεια.",
+                    message = "Η αλλαγή δεν μπόρεσε να εφαρμοστεί με ασφάλεια. Οι προηγούμενες αλλαγές διατηρήθηκαν.",
                 ),
             )
             return false
         }
-        persistLocalSnapshot()
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session)) return false
+        if (lastServerDocument !== serverDocument || pendingMutations !== previousQueue) {
+            mutationPreparationInFlight = false
+            renderLocalState(previousProjection, offline = !canUseServer(), issue = FinanceSyncIssue(
+                FinanceSyncIssueKind.REVISION_CONFLICT,
+                "Η τοπική κατάσταση άλλαξε. Απαιτείται νέα φόρτωση πριν από καταχώριση.",
+            ))
+            return false
+        }
 
-        var projection = runCatching {
-            projectCanonicalProduct(optimisticDocument, LocalDate.now(), previousProjection)
-        }.getOrElse { error ->
-            pendingMutations = previousQueue
-            persistLocalSnapshot()
-            mutableNotices.emit(
-                unexpectedUserNotice(
-                    operation = "Προεπισκόπηση τοπικής αλλαγής",
-                    throwable = error,
-                    message = "Η αλλαγή ακυρώθηκε επειδή δεν μπόρεσε να εμφανιστεί με ασφάλεια.",
-                ),
-            )
-            return false
-        }
+        // Preserve each user action, order and original delivery state until
+        // confirmation. No successful UI state before durable persistence.
+        mutationPreparationInFlight = false
+        pendingMutations = previousQueue + prepared.intent
+        persistLocalSnapshot()
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session)) return false
+
+        var projection = prepared.projection
         if (mutation is AppendCanonicalEvent || (mutation is AtomicSharedPurchaseMutation && mutation.isNewPurchase)) {
             projection = projection.copy(
                 quickEntryState = projection.quickEntryState.copy(
@@ -2797,9 +2790,6 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             appliedPendingCount = appliedPendingCount,
         )
     }
-
-    private fun applyAllPending(serverDocument: CanonicalFinanceDocument): CanonicalFinanceDocument =
-        applyValidatedPendingMutations(serverDocument, pendingMutations)
 
     private fun markPendingTransactions(
         projection: CanonicalProductProjection,
@@ -2971,7 +2961,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         loadJob = null
         mutationJob = null
         mutationLaunchInFlight = false
-        connectedPreparationInFlight = false
+        mutationPreparationInFlight = false
     }
 
     private fun recordSuccessfulSync(serverTimestamp: String) {
