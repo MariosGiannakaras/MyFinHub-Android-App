@@ -7,6 +7,45 @@ import org.junit.Test
 
 class ActivityReducerTest {
     @Test
+    fun largeLedgerRepeatedSearchAndCopiedRowsKeepExactSourceIdentity() {
+        val rows = List(3_000) { index ->
+            ActivityItem(
+                id = "row-$index", dateLabel = "1 Οκτ", kind = ActivityKind.EXPENSE,
+                title = "private display fallback", subtitle = "", amount = -1.0,
+                accountLabel = "Private account", category = "Τρόφιμα",
+                rawDate = "2026-10-01", note = if (index == 2_999) "Καφές παλιός" else "Αγορά",
+                canonicalSourceOrdinal = index,
+            )
+        }
+        val state = ActivityUiState(items = rows)
+        val noMatch = reduceActivity(state, ActivityAction.QueryChanged("private"))
+        assertTrue(noMatch.visibleItems.isEmpty())
+        val found = reduceActivity(noMatch, ActivityAction.QueryChanged("ΚΑΦΈΣ ΠΑΛΙΌΣ"))
+        assertEquals(listOf("row-2999"), found.visibleItems.map { it.id })
+        assertEquals(-1.0, found.visibleNet, 0.0)
+        val cleared = reduceActivity(found, ActivityAction.QueryChanged(""))
+        assertEquals(rows, cleared.visibleItems)
+        assertEquals(3_000.0, cleared.visibleExpense, 0.0)
+
+        // Exercise already-read indexes before replacing a row with the same ID.
+        assertEquals(rows.last(), cleared.uniqueItem("row-2999"))
+        assertTrue(cleared.ambiguousIds.isEmpty())
+        val corrected = rows.last().copy(note = "Νέα περιγραφή", category = "Υγεία")
+        val refreshed = found.copy(items = rows.dropLast(1) + corrected)
+        assertTrue(refreshed.visibleItems.isEmpty())
+        assertEquals(listOf(corrected), refreshed.copy(query = "ΝΈΑ ΠΕΡΙΓΡΑΦΉ ΥΓΕΊΑ").visibleItems)
+        assertEquals(corrected, refreshed.uniqueItem(corrected.id))
+        assertTrue("Υγεία" in refreshed.availableCategories)
+        assertEquals(listOf("expense"), refreshed.typeOptions.map { it.id })
+
+        val collision = refreshed.copy(items = refreshed.items + corrected.copy(note = "duplicate"))
+        assertEquals(setOf(corrected.id), collision.ambiguousIds)
+        assertFalse(collision.isUniqueMutationTarget(corrected.id))
+        assertEquals(null, collision.uniqueItem(corrected.id))
+        assertEquals(corrected, refreshed.uniqueItem(corrected.id))
+    }
+
+    @Test
     fun currentActivityActionPermissionRevokesOnPendingCollisionDeletionAndGlobalBlock() {
         val row = ActivityItem(
             "source", "30 Οκτ", ActivityKind.EXPENSE, "Καφές", "", -6.0,
