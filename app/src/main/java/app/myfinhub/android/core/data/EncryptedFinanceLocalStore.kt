@@ -12,6 +12,8 @@ import app.myfinhub.android.core.security.AndroidKeystoreCipher
 import app.myfinhub.android.core.security.EncryptedPayload
 import app.myfinhub.android.core.security.SecureValueCipher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.security.MessageDigest
@@ -109,7 +111,7 @@ class EncryptedFinanceLocalStore(
                 initializationVector = Base64.decode(iv, Base64.NO_WRAP),
                 ciphertext = Base64.decode(ciphertext, Base64.NO_WRAP),
             )
-            val plaintext = cipher.decrypt(encrypted)
+            val plaintext = synchronized(CIPHER_LOCK) { cipher.decrypt(encrypted) }
             try {
                 val stored = json.decodeFromString<StoredFinanceLocalSnapshot>(plaintext.decodeToString())
                 if (stored.userId != userId) {
@@ -195,7 +197,21 @@ class EncryptedFinanceLocalStore(
         }
     }
 
+    /** Encrypted-only, owner-bound preparation; no DataStore write has started. */
+    internal class PreparedSave internal constructor(
+        internal val owner: String,
+        internal val iv: String,
+        internal val ciphertext: String,
+    )
+
+    internal suspend fun prepareSave(snapshot: FinanceLocalSnapshot): PreparedSave =
+        withContext(Dispatchers.IO) { encodeSnapshot(snapshot) }
+
     suspend fun save(snapshot: FinanceLocalSnapshot) {
+        savePrepared(encodeSnapshot(snapshot))
+    }
+
+    private fun encodeSnapshot(snapshot: FinanceLocalSnapshot): PreparedSave {
         require(snapshot.userId.isNotBlank()) { "Finance cache requires an owner id." }
         require(CanonicalDataIntegrity.validateDocument(snapshot.serverDocument) == null) {
             "Finance cache cannot persist an invalid canonical document."
@@ -227,22 +243,33 @@ class EncryptedFinanceLocalStore(
         )
         val plaintext = json.encodeToString(stored).encodeToByteArray()
         val encrypted = try {
-            cipher.encrypt(plaintext)
+            synchronized(CIPHER_LOCK) { cipher.encrypt(plaintext) }
         } finally {
             plaintext.fill(0)
         }
-        // A superseded startup can finish blocking encryption after cancellation.
-        // Do not enqueue its stale encrypted snapshot into DataStore.
-        currentCoroutineContext().ensureActive()
-        val ownerSlot = ownerFinanceCacheSlot(snapshot.userId)
+        return PreparedSave(
+            owner = snapshot.userId,
+            iv = Base64.encodeToString(encrypted.initializationVector, Base64.NO_WRAP),
+            ciphertext = Base64.encodeToString(encrypted.ciphertext, Base64.NO_WRAP),
+        )
+    }
+
+    /** The caller must revalidate its owner/session and snapshot before this durable boundary. */
+    internal suspend fun savePrepared(prepared: PreparedSave) {
+        // A superseded coroutine may finish blocking encryption after cancellation.
+        // Check the original caller again inside the queued DataStore transform.
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        val ownerSlot = ownerFinanceCacheSlot(prepared.owner)
         preferencesStore.edit { preferences ->
+            caller.ensureActive()
             if (preferences[RECOVERY_HOLD_KEY] == true ||
                 preferences[ownerSlot.hold] == true
             ) throw FinanceLocalRestoreException()
             // Installed v1 owner bytes deliberately remain in place. The
             // source is superseded only for its own owner after a valid save.
-            preferences[ownerSlot.iv] = Base64.encodeToString(encrypted.initializationVector, Base64.NO_WRAP)
-            preferences[ownerSlot.ciphertext] = Base64.encodeToString(encrypted.ciphertext, Base64.NO_WRAP)
+            preferences[ownerSlot.iv] = prepared.iv
+            preferences[ownerSlot.ciphertext] = prepared.ciphertext
         }
     }
 
@@ -283,6 +310,9 @@ class EncryptedFinanceLocalStore(
     }
 
     private companion object {
+        // One finance alias across owners/instances; a cancelled worker and a
+        // new login must not race first-use Keystore key creation.
+        val CIPHER_LOCK = Any()
         val RECOVERY_HOLD_KEY = booleanPreferencesKey("finance_recovery_hold")
         val IV_KEY = stringPreferencesKey("finance_iv")
         val CIPHERTEXT_KEY = stringPreferencesKey("finance_ciphertext")
