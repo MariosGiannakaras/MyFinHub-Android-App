@@ -133,6 +133,18 @@ class FinanceStartupProjectionTest {
         )
         assertEquals(3_002, offline.projection.activityState.items.size)
         assertEquals(expectedCurrentExpense + 12.0, offline.projection.homeState.monthFlow.expense, 0.001)
+        val refreshed = prepareFinanceStartupProjection(
+            document, originalQueue + offline.intent, today, offline.projection, null,
+        )
+        assertEquals(offline.projection.document, refreshed.projection.document)
+        assertEquals(2, refreshed.appliedCount)
+        assertEquals(refreshed.projection.document, refreshed.pendingProjection.document)
+        assertEquals(refreshed.projection.homeState, refreshed.pendingProjection.homeState)
+        assertTrue(refreshed.projection.activityState.items.none { it.pendingSync })
+        assertEquals(
+            setOf("synthetic-new-expense", "synthetic-offline-expense"),
+            refreshed.pendingProjection.activityState.items.filter { it.pendingSync }.map { it.id }.toSet(),
+        )
         val replay = prepareFinanceReplayBatch(
             document, originalQueue + offline.intent, originalQueue,
         )

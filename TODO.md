@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate activity running-balance optimization on all exact-head hosted gates, then integrate. Continue guarded Ready-state projections and physical/network measurements before any separately guarded release.
+- [ ] Validate Ready-state projection checkpoint on all exact-head hosted gates, then integrate. Review remaining UI hotspots by evidence and quantify network/physical latency before separate release audit; preserve current server contract.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
