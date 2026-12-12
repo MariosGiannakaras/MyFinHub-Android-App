@@ -580,7 +580,13 @@ data class ActivityUiState(
         val selectedAnalyticsCategories = categoryFilterIds.orEmpty()
         val effectiveDateFrom = if (isAnalyticsScope) dateFrom else ledgerDateFrom
         val effectiveDateTo = if (isAnalyticsScope) dateTo else ledgerDateTo
-        val matching = scopeSourceItems.filter { item ->
+        // The unfiltered view already has the correct source and canonical order.
+        // In particular, clearing a search need not allocate another full ledger.
+        val unfiltered = !isAnalyticsScope && needle.isEmpty() &&
+            typeFilterId == null && filter == ActivityFilter.ALL &&
+            accountFilterId == null && ledgerCategoryFilter == null &&
+            effectiveDateFrom == null && effectiveDateTo == null
+        val matching = if (unfiltered) scopeSourceItems else scopeSourceItems.filter { item ->
             val personalExpense = (item.sharedPurchase?.personalCents ?: 0L) > 0L
             val matchesFilter = typeFilterId?.let { item.ledgerKind == it || (it == "expense" && personalExpense) } ?: when (filter) {
                 ActivityFilter.ALL -> true
@@ -588,6 +594,7 @@ data class ActivityUiState(
                 ActivityFilter.INCOME -> item.ledgerBroadKind == ActivityKind.INCOME
                 ActivityFilter.TRANSFER -> item.ledgerBroadKind == ActivityKind.TRANSFER
             }
+            if (!matchesFilter) return@filter false
             // Web TransactionsPage: an imported row filters on its persisted
             // account endpoints; a canonical event filters EXCLUSIVELY on
             // non-credit ledger legs. Endpoint hints can be stale after review,
@@ -610,7 +617,13 @@ data class ActivityUiState(
                         item.legAccountIds.contains(accountFilterId)
                 else -> item.legAccountIds.contains(accountFilterId)
             }
-            val matchesQuery = item.matchesLedgerSearch(needle, loweredQuery)
+            if (!matchesAccount) return@filter false
+            val matchesDate = (effectiveDateFrom == null && effectiveDateTo == null) ||
+                (item.rawDate.length >= 10 &&
+                    (effectiveDateFrom == null || item.rawDate.take(10) >= effectiveDateFrom) &&
+                    (effectiveDateTo == null || item.rawDate.take(10) <= effectiveDateTo))
+            if (!matchesDate) return@filter false
+            if (!item.matchesLedgerSearch(needle, loweredQuery)) return@filter false
             val matchesCategory = when {
                 !isAnalyticsScope -> ledgerCategoryFilter == null ||
                     ledgerCategoryFilter in item.ledgerCategoryPaths()
@@ -624,11 +637,7 @@ data class ActivityUiState(
                 else -> (item.category?.takeIf(String::isNotBlank) ?: "Άλλο") in
                     selectedAnalyticsCategories
             }
-            val matchesDate = (effectiveDateFrom == null && effectiveDateTo == null) ||
-                (item.rawDate.length >= 10 &&
-                    (effectiveDateFrom == null || item.rawDate.take(10) >= effectiveDateFrom) &&
-                    (effectiveDateTo == null || item.rawDate.take(10) <= effectiveDateTo))
-            matchesFilter && matchesAccount && matchesQuery && matchesCategory && matchesDate
+            matchesCategory
         }
         // Current Web sorting uses (date, id), ascending or descending. Keep the
         // canonical newest-first ledger unchanged by default and never reorder
@@ -654,31 +663,43 @@ data class ActivityUiState(
     // make a narrowly filtered expense total negative); card repayments/transfers
     // are not spending. Real canonical rows carry explicit signed contributions,
     // while the kind-aware fallback also keeps isolated UI fixtures faithful.
-    val visibleIncome: Double = visibleItems.sumOf { item ->
-        item.financeIncomeContribution ?: if (item.canonicalKind == "income")
-            item.amount.coerceAtLeast(0.0) else 0.0
-    }
+    private data class VisibleFlowSummary(
+        val income: Double,
+        val expense: Double,
+        val hasInvalidAmounts: Boolean,
+    )
 
-    val visibleExpense: Double = visibleItems.sumOf { item ->
-        item.financeExpenseContribution ?: when (item.canonicalKind) {
-            "expense", "card_purchase", "split" -> kotlin.math.abs(item.amount)
-            "refund" -> -kotlin.math.abs(item.amount)
-            else -> 0.0
+    // The full-history view does not render filtered totals. If a consumer
+    // needs them, calculate both ordered sums and the validity flag once.
+    private val visibleFlowSummary: VisibleFlowSummary by lazy {
+        var income = 0.0
+        var expense = 0.0
+        var invalid = false
+        for (item in visibleItems) {
+            income += item.financeIncomeContribution ?: if (item.canonicalKind == "income")
+                item.amount.coerceAtLeast(0.0) else 0.0
+            expense += item.financeExpenseContribution ?: when (item.canonicalKind) {
+                "expense", "card_purchase", "split" -> kotlin.math.abs(item.amount)
+                "refund" -> -kotlin.math.abs(item.amount)
+                else -> 0.0
+            }
+            if (!item.amount.isFinite() ||
+                (item.financeIncomeContribution != null && !item.financeIncomeContribution.isFinite()) ||
+                (item.financeExpenseContribution != null && !item.financeExpenseContribution.isFinite())
+            ) invalid = true
         }
+        VisibleFlowSummary(income, expense,
+            invalid || !income.isFinite() || !expense.isFinite() || !(income - expense).isFinite())
     }
 
-    val visibleNet: Double = visibleIncome - visibleExpense
+    val visibleIncome: Double get() = visibleFlowSummary.income
+    val visibleExpense: Double get() = visibleFlowSummary.expense
+    val visibleNet: Double get() = visibleIncome - visibleExpense
 
-    /** Even a single malformed imported money field invalidates a financial total.
-     * Retain every historic row; do not silently drop it and display a plausible subtotal.
-     */
-    val hasInvalidVisibleAmounts: Boolean = visibleItems.any { item ->
-        !item.amount.isFinite() ||
-            (item.financeIncomeContribution != null && !item.financeIncomeContribution.isFinite()) ||
-            (item.financeExpenseContribution != null && !item.financeExpenseContribution.isFinite())
-    } || !visibleIncome.isFinite() || !visibleExpense.isFinite() || !visibleNet.isFinite()
+    /** A malformed or overflowing total must never be shown as trustworthy. */
+    val hasInvalidVisibleAmounts: Boolean get() = visibleFlowSummary.hasInvalidAmounts
 
-    val visiblePendingCount: Int = visibleItems.count(ActivityItem::pendingSync)
+    val visiblePendingCount: Int by lazy { visibleItems.count(ActivityItem::pendingSync) }
 
     /**
      * Keep the original canonical newest-first row order and *contiguous* day
