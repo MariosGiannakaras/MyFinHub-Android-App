@@ -7,6 +7,61 @@ import org.junit.Test
 
 class ActivityReducerTest {
     @Test
+    fun unfilteredSourceReuseStillHonorsSortAndCombinedFilters() {
+        val expense = ActivityItem(
+            id = "new", dateLabel = "2 Οκτ", kind = ActivityKind.EXPENSE,
+            title = "Καφές", subtitle = "", amount = -5.0,
+            accountLabel = "Cash", category = "Τρόφιμα", rawDate = "2026-10-02",
+            note = "Καφές", canonicalSourceOrdinal = 0, legAccountIds = setOf("cash"),
+        )
+        val old = expense.copy(id = "old", rawDate = "2026-10-01", canonicalSourceOrdinal = 1)
+        val income = expense.copy(id = "income", kind = ActivityKind.INCOME,
+            canonicalKind = "income", amount = 8.0, canonicalSourceOrdinal = 2,
+            legAccountIds = setOf("bank"))
+        val rows = listOf(expense, income, old)
+        val state = ActivityUiState(items = rows)
+        org.junit.Assert.assertSame(rows, state.visibleItems)
+        val sorted = reduceActivity(state, ActivityAction.ToggleSortDirection)
+        assertEquals("old", sorted.visibleItems.first().id)
+        val filtered = state.copy(query = "ΚΑΦΈΣ", accountFilterId = "cash",
+            filter = ActivityFilter.EXPENSE, ledgerDateFrom = "2026-10-02",
+            ledgerCategoryFilter = "Τρόφιμα")
+        assertEquals(listOf(expense), filtered.visibleItems)
+        assertEquals(5.0, filtered.visibleExpense, 0.0)
+        val cleared = reduceActivity(filtered, ActivityAction.ClearSearchAndFilters)
+        org.junit.Assert.assertSame(rows, cleared.visibleItems)
+        assertEquals(8.0, cleared.visibleIncome, 0.0)
+        assertEquals(10.0, cleared.visibleExpense, 0.0)
+        assertEquals(-2.0, cleared.visibleNet, 0.0)
+    }
+
+    @Test
+    fun lazyFlowSummaryRetainsSignedTotalsInvalidityAndFreshCopies() {
+        val base = ActivityItem(
+            id = "expense", dateLabel = "1 Οκτ", kind = ActivityKind.EXPENSE,
+            title = "Test", subtitle = "", amount = -5.0, accountLabel = "Cash",
+            category = "Test", rawDate = "2026-10-01", financeExpenseContribution = 5.0,
+        )
+        val refund = base.copy(id = "refund", canonicalKind = "refund", amount = 8.0,
+            financeExpenseContribution = -8.0, pendingSync = true)
+        val state = ActivityUiState(items = listOf(base, refund))
+        assertEquals(-3.0, state.visibleExpense, 0.0)
+        assertEquals(3.0, state.visibleNet, 0.0)
+        assertFalse(state.hasInvalidVisibleAmounts)
+        assertEquals(1, state.visiblePendingCount)
+        val invalid = state.copy(items = listOf(base.copy(amount = Double.NaN), refund))
+        assertTrue(invalid.hasInvalidVisibleAmounts)
+        assertEquals(-3.0, invalid.visibleExpense, 0.0)
+        val overflow = state.copy(items = listOf(
+            base.copy(financeExpenseContribution = Double.MAX_VALUE),
+            base.copy(id = "another", financeExpenseContribution = Double.MAX_VALUE),
+        ))
+        assertTrue(overflow.hasInvalidVisibleAmounts)
+        assertFalse(overflow.visibleExpense.isFinite())
+        assertFalse(state.hasInvalidVisibleAmounts)
+    }
+
+    @Test
     fun largeLedgerRepeatedSearchAndCopiedRowsKeepExactSourceIdentity() {
         val rows = List(3_000) { index ->
             ActivityItem(
