@@ -105,6 +105,25 @@ class OkHttpMyFinHubApiTest {
         assertTrue(sent.containsKey("updatedAt"))
         assertFalse(sent.containsKey("seed"))
         assertTrue(sent["state"]!!.jsonObject.containsKey("unknownMutable"))
+        assertEquals(setOf("state", "updatedAt"), sent.keys)
+        assertEquals(raw["state"], sent["state"])
+        assertEquals(raw["updatedAt"], sent["updatedAt"])
+    }
+
+    @Test
+    fun staleHistoryRevisionNeverReachesMutablePut() = runBlocking {
+        val interceptor = SequencedRecordingInterceptor(
+            listOf(SyntheticResponse(200, """{"available":true,"generation":"41","financeRevision":"18"}""")),
+        )
+        val api = OkHttpMyFinHubApi(config, OkHttpClient.Builder().addInterceptor(interceptor).build())
+        val document = CanonicalFinanceDocument(
+            Json.parseToJsonElement("""{"updatedAt":"2026-08-22T00:00:00Z","state":{},"seed":{}}""").jsonObject,
+        )
+        val result = api.saveMutableState(session, document, "17") as ApiResult.Failure
+        assertEquals(ApiFailureKind.REVISION_CONFLICT, result.kind)
+        assertEquals(1, interceptor.requests.size)
+        assertEquals("/api/history", interceptor.requests.single().url.encodedPath)
+        assertEquals("GET", interceptor.requests.single().method)
     }
 
     @Test

@@ -5,6 +5,9 @@ import app.myfinhub.android.core.network.ApiFailureKind
 import app.myfinhub.android.core.network.ApiResult
 import app.myfinhub.android.core.network.MyFinHubApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +44,7 @@ data class FinanceRetryPolicy(
 class FinanceRepository(
     private val api: MyFinHubApi,
     private val retryPolicy: FinanceRetryPolicy = FinanceRetryPolicy(),
+    private val validationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val retryDelay: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val mutableState = MutableStateFlow<FinanceSyncState>(FinanceSyncState.Empty)
@@ -67,7 +71,7 @@ class FinanceRepository(
         val result = withTimeoutOrNull(retryPolicy.maxReadDurationMillis) { loadWithRetry(session) }
             ?: ApiResult.Failure(ApiFailureKind.NETWORK, retryable = true)
         val nextState = when (result) {
-            is ApiResult.Success -> {
+            is ApiResult.Success -> withContext(validationDispatcher) {
                 if (CanonicalDataIntegrity.validateEnvelope(result.value) == null) {
                     FinanceSyncState.Ready(result.value)
                 } else {
@@ -104,9 +108,11 @@ class FinanceRepository(
         } ?: return null
         val (epoch, baseline) = started
         try {
-            val nextState: FinanceSyncState =
-                if (CanonicalDataIntegrity.validateDocument(document) != null ||
-                    !runCatching {
+            // All canonical validation uses immutable inputs from the reserved
+            // revision. It can be expensive even for a single new transaction.
+            val valid = withContext(validationDispatcher) {
+                CanonicalDataIntegrity.validateDocument(document) == null &&
+                    runCatching {
                         // The mutable API sends only state + updatedAt. Recheck against the
                         // actual authoritative baseline, including candidates that bypassed
                         // an ordinary mutation helper or were rebuilt during reconnect.
@@ -146,7 +152,13 @@ class FinanceRepository(
                             }
                             else -> error("Only a dedicated atomic finance recipe can authorize protected changes.")
                         }
-                    }.isSuccess) {
+                    }.isSuccess
+            }
+            // Clear/reload may have superseded the reservation while validation
+            // was running. Never start a stale transport in that case.
+            if (!synchronized(stateGate) { stateEpoch == epoch && activeWriteEpoch == epoch }) return null
+            val nextState: FinanceSyncState =
+                if (!valid) {
                     FinanceSyncState.Error(
                         failure = ApiResult.Failure(ApiFailureKind.INVALID_DATA),
                         recoverableEnvelope = baseline,
@@ -163,14 +175,16 @@ class FinanceRepository(
                                 revision = result.value.revision,
                                 lastSavedAt = result.value.lastSavedAt,
                             )
-                            if (CanonicalDataIntegrity.validateEnvelope(envelope) == null &&
-                                pendingBatchReceiptMatches(baseline, document, envelope)) {
-                                FinanceSyncState.Ready(envelope)
-                            } else {
-                                FinanceSyncState.Error(
-                                    failure = ApiResult.Failure(ApiFailureKind.MALFORMED_RESPONSE),
-                                    recoverableEnvelope = baseline,
-                                )
+                            withContext(validationDispatcher) {
+                                if (CanonicalDataIntegrity.validateEnvelope(envelope) == null &&
+                                    pendingBatchReceiptMatches(baseline, document, envelope)) {
+                                    FinanceSyncState.Ready(envelope)
+                                } else {
+                                    FinanceSyncState.Error(
+                                        failure = ApiResult.Failure(ApiFailureKind.MALFORMED_RESPONSE),
+                                        recoverableEnvelope = baseline,
+                                    )
+                                }
                             }
                         }
                         is ApiResult.Failure -> {

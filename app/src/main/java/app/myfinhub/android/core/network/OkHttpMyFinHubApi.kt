@@ -305,14 +305,18 @@ class OkHttpMyFinHubApi internal constructor(
             is ApiResult.Failure -> return history
         }
 
-        val body = buildJsonObject {
-            put("state", document.state)
-            put("updatedAt", JsonPrimitive(document.updatedAt))
-        }.toString()
+        // Encode the entire mutable state on a worker; keep the exact history
+        // precondition and captured native unlock grant for the ensuing PUT.
+        val body = withContext(Dispatchers.Default) {
+            buildJsonObject {
+                put("state", document.state)
+                put("updatedAt", JsonPrimitive(document.updatedAt))
+            }.toString().toRequestBody(JSON_MEDIA_TYPE)
+        }
         val request = authenticatedRequest(session, "/api/data", writeGrant)
             .header("If-Match", expectedRevision)
             .header(HISTORY_GENERATION_HEADER, historyGeneration)
-            .put(body.toRequestBody(JSON_MEDIA_TYPE))
+            .put(body)
             .build()
 
         return execute(request) { responseBody ->
