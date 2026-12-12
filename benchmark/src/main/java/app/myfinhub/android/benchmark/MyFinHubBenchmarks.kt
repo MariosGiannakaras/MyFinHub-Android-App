@@ -28,7 +28,8 @@ private const val QUICK_ENTRY_ACTION_DESCRIPTION = "Δημιουργία νέα�
 private const val UI_TIMEOUT_MS = 10_000L
 private const val UI_POLL_MS = 100L
 
-private fun benchmarkProductIntent(): Intent = Intent(Intent.ACTION_MAIN).apply {
+private fun benchmarkProductIntent(largeLedger: Boolean = false): Intent = Intent(Intent.ACTION_MAIN).apply {
+    putExtra("app.myfinhub.android.benchmark.LARGE_LEDGER", largeLedger)
     component = ComponentName(TARGET_PACKAGE, PRODUCT_ACTIVITY)
     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 }
@@ -191,6 +192,44 @@ class CriticalJourneyBenchmark {
         scrollable.fling(Direction.DOWN)
         device.waitForIdle()
         scrollable.fling(Direction.UP)
+        device.waitForIdle()
+    }
+
+    @Test
+    fun largeLedgerSearch() = benchmarkRule.measureRepeated(
+        packageName = TARGET_PACKAGE,
+        metrics = journeyMetrics,
+        compilationMode = baselineProfileCompilation,
+        iterations = 3,
+        setupBlock = {
+            pressHome()
+            startActivityAndWait(benchmarkProductIntent(largeLedger = true))
+            awaitProductHome("Large ledger benchmark")
+            openActivityFromHome("Large ledger benchmark setup")
+        },
+    ) {
+        fun search(value: String) {
+            requireObject("Large ledger search field missing.") {
+                device.findObject(By.clazz("android.widget.EditText"))
+            }.text = value
+        }
+
+        // Exercise the real reducer and derived visible ledger for zero,
+        // one (oldest row), and all 3,000 matches, rather than a no-op callback.
+        search("benchmark-no-such-row")
+        check(device.wait(Until.hasObject(By.textContains("Δεν βρέθηκαν κινήσεις")), UI_TIMEOUT_MS)) {
+            "Large ledger did not reach the no-match state."
+        }
+        device.waitForIdle()
+        search("result row")
+        check(device.wait(Until.hasObject(By.text("Benchmark result row")), UI_TIMEOUT_MS)) {
+            "Large ledger did not render the unique oldest matching row."
+        }
+        device.waitForIdle()
+        search("")
+        check(device.wait(Until.hasObject(By.text("Benchmark first row")), UI_TIMEOUT_MS)) {
+            "Large ledger did not restore the full history."
+        }
         device.waitForIdle()
     }
 
