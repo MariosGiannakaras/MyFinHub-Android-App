@@ -1,6 +1,8 @@
 package app.myfinhub.android.app
 
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.CanonicalDataIntegrity
+import app.myfinhub.android.core.data.CanonicalFinanceMutation
 import app.myfinhub.android.core.data.PendingCanonicalMutationIntent
 import app.myfinhub.android.core.data.projectPendingMutationPrefix
 import java.time.LocalDate
@@ -45,4 +47,36 @@ internal suspend fun prepareFinanceStartupProjection(
     continuation: LockedProductPresentation?,
 ): PreparedFinanceStartupProjection = withContext(Dispatchers.Default) {
     buildFinanceStartupProjection(document, pending, today, previous, continuation)
+}
+
+/** Pure preparation of a connected write; no transport, queue or presentation side effects. */
+internal data class PreparedConnectedFinanceMutation(
+    val document: CanonicalFinanceDocument,
+    val projection: CanonicalProductProjection,
+    val date: LocalDate,
+)
+
+internal suspend fun prepareConnectedFinanceMutation(
+    serverDocument: CanonicalFinanceDocument,
+    mutation: CanonicalFinanceMutation,
+    today: LocalDate,
+    previous: CanonicalProductProjection,
+): PreparedConnectedFinanceMutation = withContext(Dispatchers.Default) {
+    val candidate = mutation.apply(serverDocument)
+    require(CanonicalDataIntegrity.validateDocument(candidate) == null) {
+        "Μη έγκυρη οικονομική αλλαγή."
+    }
+    PreparedConnectedFinanceMutation(candidate, projectCanonicalProduct(candidate, today, previous), today)
+}
+
+/** Called only after the repository's exact next-revision receipt has been checked. */
+internal suspend fun acknowledgedFinanceProjection(
+    prepared: PreparedConnectedFinanceMutation,
+    acknowledgedDocument: CanonicalFinanceDocument,
+    today: LocalDate,
+    previous: CanonicalProductProjection,
+): CanonicalProductProjection = withContext(Dispatchers.Default) {
+    require(acknowledgedDocument == prepared.document)
+    if (today == prepared.date) prepared.projection
+    else projectCanonicalProduct(acknowledgedDocument, today, previous)
 }

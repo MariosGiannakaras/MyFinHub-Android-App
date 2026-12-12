@@ -1,6 +1,9 @@
 package app.myfinhub.android
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -62,17 +65,39 @@ class ActivityQuickEntryTest {
         composeRule.onNodeWithText("Κινήσεις").performClick()
         composeRule.onNodeWithTag("activity_header_new_entry").performClick()
         val amount = composeRule.onNodeWithTag("quick_entry_amount")
-        amount.performScrollTo().assertIsDisplayed().performClick()
-        composeRule.runOnIdle {
-            val window = composeRule.activity.window
-            WindowCompat.getInsetsController(window, window.decorView)
-                .show(WindowInsetsCompat.Type.ime())
-        }
+        val launcherRecovery = HostedLauncherAnrRecovery()
+        // Wait for the real host window before touching the actual editable field.
         composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.runOnIdle {
-                ViewCompat.getRootWindowInsets(composeRule.activity.window.decorView)
-                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            val focused = composeRule.runOnIdle { composeRule.activity.window.decorView.hasWindowFocus() }
+            if (!focused) launcherRecovery.recoverIfBlocking(composeRule.activity)
+            focused
+        }
+        amount.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        amount.assertIsFocused()
+        fun requestIme() = composeRule.runOnIdle {
+            val window = composeRule.activity.window
+            if (window.decorView.hasWindowFocus()) {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.ime())
             }
+        }
+        requestIme()
+        val retryAt = android.os.SystemClock.elapsedRealtime() + 1_000L
+        var requestedAgain = false
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            val (visible, focused) = composeRule.runOnIdle {
+                val decor = composeRule.activity.window.decorView
+                (ViewCompat.getRootWindowInsets(decor)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true) to decor.hasWindowFocus()
+            }
+            if (!visible) {
+                if (!focused) launcherRecovery.recoverIfBlocking(composeRule.activity)
+                else if (!requestedAgain && android.os.SystemClock.elapsedRealtime() >= retryAt) {
+                    requestedAgain = true
+                    requestIme()
+                }
+            }
+            visible
         }
         amount.performTextReplacement("12,34")
         composeRule.onNodeWithText("Καταχώριση").assertIsDisplayed()

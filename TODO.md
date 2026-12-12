@@ -5,8 +5,8 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Complete independent actual published 1.0.2/10038 APK audit and version-only preflight on new exact head; merge after required green checks and record final evidence. No new release request.
-- [ ] Owner device startup acceptance remains open: install signed 1.0.2 over existing app without deleting data and verify Home or report the displayed startup phase/diagnostic. Do not claim physical PASS, mutate production finances or backend, or bypass security. #594 remains physical follow-up.
+- [ ] Validate connected finance performance checkpoint on exact-head Android CI, Tracking, UI and applicable real-stack gates; repair any failure in the same PR before merging. Measure network, remaining local/replay/Compose work and actual S24 latency before any separately guarded release.
+- [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
 
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; corrective 1.0.2/10038 published and updater readback verified. Independent published APK audit and actual device startup retest pending.
+Next: D8 stable deployment complete; 1.0.2/10038 updater and independent published APK audit verified. Owner video shows Home reached; full physical acceptance remains incomplete. Connected performance source checkpoint pending CI.
 
 
 ## Active Web parity progress
