@@ -35,6 +35,13 @@ if [[ -n "${MYFINHUB_EXPECTED_ANDROID_API:-}" ]]; then
   if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == "1" ]]; then
     adb shell svc power stayon true
     adb shell input keyevent KEYCODE_WAKEUP
+    # Hosted image keyboards can be detected as hardware input even on a
+    # virtual phone. Require the system software keyboard for real IME tests.
+    adb shell settings put secure show_ime_with_hard_keyboard 1
+    if [[ "$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r\n')" != "1" ]]; then
+      echo 'Hosted emulator did not retain the software keyboard setting.' >&2
+      exit 1
+    fi
   fi
 fi
 

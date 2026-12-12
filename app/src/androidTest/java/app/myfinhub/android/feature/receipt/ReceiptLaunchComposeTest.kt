@@ -38,6 +38,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.myfinhub.android.AuthTestActivity
+import app.myfinhub.android.HostedLauncherAnrRecovery
 import app.myfinhub.android.app.MyFinHubAppContent
 import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.AuthSession
@@ -74,6 +75,7 @@ class ReceiptLaunchComposeTest {
     @get:Rule(order = 1) val composeRule = createAndroidComposeRule<AuthTestActivity>()
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val launcherRecovery = HostedLauncherAnrRecovery()
 
     private fun showHost(copyBeforeOpening: (() -> Unit)? = null) {
         val owner = AuthSession("synthetic-access", "synthetic-refresh", Long.MAX_VALUE, "test-owner", AssuranceLevel.AAL2)
@@ -198,6 +200,9 @@ class ReceiptLaunchComposeTest {
                         return@runOnIdle null
                     }
                     window
+                }
+                if (matched == null && requireFocus) {
+                    launcherRecovery.recoverIfBlocking(composeRule.activity)
                 }
                 matched != null
             }
