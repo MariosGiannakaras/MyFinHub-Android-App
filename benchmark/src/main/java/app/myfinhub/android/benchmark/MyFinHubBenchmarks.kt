@@ -211,9 +211,17 @@ class CriticalJourneyBenchmark {
         metrics = journeyMetrics + listOf(
             TraceSectionMetric("MyFinHubBenchmarkActivityReduce", TraceSectionMetric.Mode.Sum, label = "activityReduceTotal"),
             TraceSectionMetric("MyFinHubBenchmarkActivityReduce", TraceSectionMetric.Mode.Count, label = "activityReduceCalls"),
-        ),
+        ) + listOf("First", "Repeat").flatMap { phase ->
+            listOf("NoMatch", "Unique", "Clear").map { operation ->
+                TraceSectionMetric(
+                    "MyFinHubBenchmark${phase}${operation}",
+                    TraceSectionMetric.Mode.Sum,
+                    label = "activity${phase}${operation}",
+                )
+            }
+        },
         compilationMode = baselineProfileCompilation,
-        iterations = 3,
+        iterations = 7,
         setupBlock = {
             pressHome()
             startActivityAndWait(benchmarkProductIntent(largeLedger = largeLedger, searchLedger = true))
@@ -227,25 +235,27 @@ class CriticalJourneyBenchmark {
             }.text = value
         }
 
-        // Exercise the real reducer and derived visible ledger for zero,
-        // one (oldest row), and the entire 500- or 3,000-row history.
-        search("benchmark-no-such-row")
-        check(device.wait(Until.hasObject(By.textContains("Δεν βρέθηκαν κινήσεις")), UI_TIMEOUT_MS)) {
-            "Large ledger did not reach the no-match state."
+        // First search includes lazy index preparation; the second trip
+        // exercises the same immutable rows with their search indexes populated.
+        repeat(2) {
+            search("benchmark-no-such-row")
+            check(device.wait(Until.hasObject(By.textContains("Δεν βρέθηκαν κινήσεις")), UI_TIMEOUT_MS)) {
+                "Ledger did not reach the no-match state."
+            }
+            device.waitForIdle()
+            search("result row")
+            check(device.wait(Until.hasObject(By.text("Benchmark result row")), UI_TIMEOUT_MS)) {
+                "Ledger did not render the unique oldest matching row."
+            }
+            device.waitForIdle()
+            requireObject("Ledger clear-search action missing.") {
+                device.findObject(By.desc("Καθαρισμός αναζήτησης"))
+            }.click()
+            check(device.wait(Until.hasObject(By.text("Benchmark first row")), UI_TIMEOUT_MS)) {
+                "Ledger did not restore the full history."
+            }
+            device.waitForIdle()
         }
-        device.waitForIdle()
-        search("result row")
-        check(device.wait(Until.hasObject(By.text("Benchmark result row")), UI_TIMEOUT_MS)) {
-            "Large ledger did not render the unique oldest matching row."
-        }
-        device.waitForIdle()
-        requireObject("Large ledger clear-search action missing.") {
-            device.findObject(By.desc("Καθαρισμός αναζήτησης"))
-        }.click()
-        check(device.wait(Until.hasObject(By.text("Benchmark first row")), UI_TIMEOUT_MS)) {
-            "Large ledger did not restore the full history."
-        }
-        device.waitForIdle()
     }
 
     @Test

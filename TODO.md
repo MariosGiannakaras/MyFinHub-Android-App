@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate the unfiltered/filtered Activity projection optimization on exact-head mandatory CI and paired diagnostics against #658; ensure search and financial summary semantics remain unchanged and assess total frame/CPU as well as reducer times. Network/physical measurements remain separate.
+- [ ] Validate protocol-v2 Activity search benchmark on exact head: seven repetitions, first/repeat action trace counts and per-action samples, frames and memory. Use the resulting diagnostic baseline for further evidence-driven work; do not compare six-action totals to three-action v1 totals. Network/physical measurements remain separate.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #658 measured Activity search improvement integrated; further Activity projection optimization pending CI. Full physical acceptance remains incomplete.
+Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #659 integrated with all gates green; no reproducible slowdown, added speedup unproven. Improved diagnostic repeatability candidate pending CI. Full physical acceptance remains incomplete.
 
 
 ## Active Web parity progress

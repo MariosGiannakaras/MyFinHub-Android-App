@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import app.myfinhub.android.app.MyFinHubAppContent
 import app.myfinhub.android.designsystem.MyFinHubTheme
+import app.myfinhub.android.feature.activity.ActivityAction
 import app.myfinhub.android.feature.activity.ActivityUiState
 import app.myfinhub.android.feature.activity.reduceActivity
 import app.myfinhub.android.feature.activity.syntheticActivityItems
@@ -31,6 +32,7 @@ class BenchmarkProductActivity : FragmentActivity() {
         val largeLedger = intent.getBooleanExtra("app.myfinhub.android.benchmark.LARGE_LEDGER", false)
         val searchLedger = largeLedger || intent.getBooleanExtra("app.myfinhub.android.benchmark.SEARCH_LEDGER", false)
         val initialActivityState = ActivityUiState(items = representativeActivityItems(largeLedger, searchLedger))
+        var searchActionCount = 0
         setContent {
             var activityState by remember { mutableStateOf(initialActivityState) }
             var quickEntryState by remember { mutableStateOf(QuickEntryUiState()) }
@@ -41,9 +43,24 @@ class BenchmarkProductActivity : FragmentActivity() {
                     activityState = activityState,
                     onActivityAction = { action ->
                         if (searchLedger) {
+                            val step = if (action is ActivityAction.QueryChanged) {
+                                val phase = if (searchActionCount++ < 3) "First" else "Repeat"
+                                val operation = when (action.value) {
+                                    "benchmark-no-such-row" -> "NoMatch"
+                                    "result row" -> "Unique"
+                                    "" -> "Clear"
+                                    else -> "Unexpected"
+                                }
+                                "MyFinHubBenchmark${phase}${operation}"
+                            } else "MyFinHubBenchmarkUnexpectedAction"
                             Trace.beginSection("MyFinHubBenchmarkActivityReduce")
                             try {
-                                activityState = reduceActivity(activityState, action)
+                                Trace.beginSection(step)
+                                try {
+                                    activityState = reduceActivity(activityState, action)
+                                } finally {
+                                    Trace.endSection()
+                                }
                             } finally {
                                 Trace.endSection()
                             }
