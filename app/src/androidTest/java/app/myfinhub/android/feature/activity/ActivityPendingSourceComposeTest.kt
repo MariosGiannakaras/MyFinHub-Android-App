@@ -12,6 +12,31 @@ import org.junit.Test
 class ActivityPendingSourceComposeTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun sameRowIdentityRefreshUpdatesMemoizedNoteAndPendingSource() {
+        val initial = ActivityItem(
+            id = "refreshed-row", rawDate = "2026-10-19", dateLabel = "19 Οκτ",
+            kind = ActivityKind.EXPENSE, title = "Αρχική", subtitle = "",
+            amount = -5.0, accountLabel = "Μετρητά", category = "Τρόφιμα",
+            canonicalSourceOrdinal = 0, note = "Αρχική περιγραφή",
+        )
+        val state = androidx.compose.runtime.mutableStateOf(ActivityUiState(items = listOf(initial)))
+        rule.setContent { MyFinHubTheme {
+            ActivityLedgerScreen(
+                state = state.value, onAction = {}, onOpenDetail = {}, onOpenQuickEntry = {},
+            )
+        } }
+        rule.onNodeWithText("Αρχική περιγραφή").assertExists()
+        rule.runOnIdle {
+            state.value = state.value.copy(items = listOf(initial.copy(
+                note = "Διορθωμένη περιγραφή", accountLabel = "Μισθοδοσία",
+                pendingSync = true, pendingLabel = "Εκκρεμεί επεξεργασία",
+            )))
+        }
+        rule.onNodeWithText("Αρχική περιγραφή").assertDoesNotExist()
+        rule.onNodeWithText("Διορθωμένη περιγραφή").assertExists()
+        rule.onNodeWithText("Εκκρεμεί επεξεργασία\nΜισθοδοσία").assertExists()
+    }
+
     @Test fun malformedPaddedActivityIdentityShowsWarningAndCannotNavigate() {
         var opens = 0
         val malformed = ActivityItem(

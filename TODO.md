@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate protocol-v2 Activity search benchmark on exact head: seven repetitions, first/repeat action trace counts and per-action samples, frames and memory. Use the resulting diagnostic baseline for further evidence-driven work; do not compare six-action totals to three-action v1 totals. Network/physical measurements remain separate.
+- [ ] Validate Activity row presentation reuse on exact-head mandatory CI and protocol-v2 diagnostic comparison, including refresh/pending regression and unchanged screenshot/viewport/identity/privacy behavior. No physical speedup claim; network and physical acceptance remain separate.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #659 integrated with all gates green; no reproducible slowdown, added speedup unproven. Improved diagnostic repeatability candidate pending CI. Full physical acceptance remains incomplete.
+Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #660 seven-iteration diagnostic baseline integrated; Activity row rendering candidate pending CI. Full physical acceptance remains incomplete.
 
 
 ## Active Web parity progress
