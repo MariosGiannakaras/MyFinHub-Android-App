@@ -137,6 +137,28 @@ data class ActivityItem(
     val hasReviewedClassification: Boolean get() = isLegacyTransaction && legacyDescriptionKind != null &&
         (ledgerKind != canonicalKind || ledgerCategory != (category?.takeIf(String::isNotEmpty) ?: "Άλλο") ||
             ledgerSubcategory != subcategory)
+
+    // Bound to this immutable row, not its ID: copies after classification,
+    // correction or refresh cannot reuse stale search text.
+    private val ledgerSearchIndex by lazy { buildLedgerSearchIndex() }
+
+    internal fun matchesLedgerSearch(needle: String, loweredQuery: String): Boolean {
+        if (needle.isEmpty()) return true
+        val index = ledgerSearchIndex
+        val sourceMatch = index.identities.any { it.contains(loweredQuery) } ||
+            index.web.contains(loweredQuery) ||
+            (index.group.isNotEmpty() && index.group.contains(loweredQuery))
+        // Preserve the deliberately broader, case-insensitive synthetic fixture search.
+        return sourceMatch || (canonicalSourceOrdinal < 0 && (
+            title.contains(needle, ignoreCase = true) ||
+                subtitle.contains(needle, ignoreCase = true) ||
+                typeLabel.contains(needle, ignoreCase = true) ||
+                kind.label.contains(needle, ignoreCase = true) ||
+                accountLabel.contains(needle, ignoreCase = true) ||
+                dateLabel.contains(needle, ignoreCase = true) ||
+                rawDate.contains(needle, ignoreCase = true)
+        ))
+    }
 }
 
 /** Only physical posting identities; never infer a ledger account from a card label.
@@ -289,12 +311,18 @@ internal fun cleanLegacyActivityNote(note: String): String {
 
 private val greekLedgerSearchLocale = Locale.forLanguageTag("el-GR")
 
-internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
-    // Web TransactionsPage searches user input without trimming.
-    // Leading and trailing spaces are meaningful substring boundaries.
-    if (needle.isEmpty()) return true
-    // TransactionsPage searches a single space-separated string, allowing
-    // phrases spanning fields. Locale case-folding must preserve accents.
+private data class LedgerSearchIndex(
+    val web: String,
+    val group: String,
+    val identities: List<String>,
+)
+
+internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean =
+    matchesLedgerSearch(needle, needle.lowercase(greekLedgerSearchLocale))
+
+private fun ActivityItem.buildLedgerSearchIndex(): LedgerSearchIndex {
+    // Web searches a single space-separated string without trimming.
+    // Preserve phrase boundaries, accents and the exact separate provenance indexes.
     val webCategory = when {
         !isLegacyTransaction && ledgerKind == "split" -> "Διαχωρισμός"
         !ledgerCategory.isNullOrEmpty() -> ledgerCategory.orEmpty()
@@ -305,27 +333,16 @@ internal fun ActivityItem.matchesWebLedgerSearch(needle: String): Boolean {
         part.label + " " + part.category + " " + part.subcategory.orEmpty()
     }
     val webIndex = listOf(note, webCategory, ledgerSubcategory.orEmpty(), ledgerKind, parts).joinToString(" ")
-    val loweredQuery = needle.lowercase(greekLedgerSearchLocale)
-    // Keep the Web substring index byte-for-byte unchanged for ordinary rows.
-    // New provenance is an independent index, not empty suffix fields that
-    // manufacture whitespace matches or change existing query boundaries.
     val groupIndex = listOfNotNull(sharedPurchase?.searchText(), sharedAdvanceRootId, sharedPartyName,
         counterpartyId.takeIf { sharedPurchase != null }).filter(String::isNotBlank).joinToString(" ")
-    val identityMatch = listOfNotNull(counterpartyName, creditContextLabel, creditContextCardId,
+    val identities = listOfNotNull(counterpartyName, creditContextLabel, creditContextCardId,
         ledgerTypeLabel.takeIf { hasReviewedClassification })
-        .filter(String::isNotBlank).any { it.lowercase(greekLedgerSearchLocale).contains(loweredQuery) }
-    val sourceMatch = identityMatch || webIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery) ||
-        (groupIndex.isNotEmpty() && groupIndex.lowercase(greekLedgerSearchLocale).contains(loweredQuery))
-    // Synthetic screenshot fixtures intentionally retain their preview search.
-    return sourceMatch || (canonicalSourceOrdinal < 0 && (
-        title.contains(needle, ignoreCase = true) ||
-            subtitle.contains(needle, ignoreCase = true) ||
-            typeLabel.contains(needle, ignoreCase = true) ||
-            kind.label.contains(needle, ignoreCase = true) ||
-            accountLabel.contains(needle, ignoreCase = true) ||
-            dateLabel.contains(needle, ignoreCase = true) ||
-            rawDate.contains(needle, ignoreCase = true)
-    ))
+        .filter(String::isNotBlank).map { it.lowercase(greekLedgerSearchLocale) }
+    return LedgerSearchIndex(
+        webIndex.lowercase(greekLedgerSearchLocale),
+        groupIndex.lowercase(greekLedgerSearchLocale),
+        identities,
+    )
 }
 /** Analytics aliases use the same normalized keys as the shared expense totals.
  * Historical ledger filters keep their existing exact display paths. */
@@ -432,15 +449,23 @@ data class ActivityUiState(
     val isAnalyticsScope: Boolean = categoryFilter != null || !categoryFilterIds.isNullOrEmpty()
 
     /** Fail closed when a historic import collides with any other transaction ID. */
-    val ambiguousIds: Set<String> = items.groupingBy(ActivityItem::id)
-        .eachCount().filterValues { it > 1 }.keys
+    private val itemsByUniqueId: Map<String, ActivityItem?> by lazy {
+        buildMap {
+            for (item in items) {
+                put(item.id, if (containsKey(item.id)) null else item)
+            }
+        }
+    }
+
+    val ambiguousIds: Set<String> by lazy {
+        itemsByUniqueId.filterValues { it == null }.keys
+    }
 
     /** The same exact target check is required at the navigation and durable mutation boundaries. */
-    fun isUniqueMutationTarget(id: String): Boolean = id.isNotBlank() &&
-        id == id.trim() && id !in ambiguousIds && items.any { it.id == id }
+    fun isUniqueMutationTarget(id: String): Boolean = uniqueItem(id) != null
 
-    fun uniqueItem(id: String?): ActivityItem? = id?.takeIf(::isUniqueMutationTarget)
-        ?.let { exact -> items.firstOrNull { it.id == exact } }
+    fun uniqueItem(id: String?): ActivityItem? =
+        id?.takeIf { it.isNotBlank() && it == it.trim() }?.let(itemsByUniqueId::get)
 
     /** A pre-existing read route to a now-collapsed own member resolves to its
      * verified root. Never use this alias resolution for any mutation. */
@@ -458,9 +483,11 @@ data class ActivityUiState(
      * Historical pre-#701 Web ledger comparator for existing regression vectors.
      * The current all-source native ledger below, like accepted #701, includes credit events.
      */
-    val webLedgerItems: List<ActivityItem> = items.filter { item ->
-        item.isLegacyTransaction || item.canonicalSourceOrdinal < 0 ||
-            item.canonicalKind !in setOf("card_purchase", "card_payment")
+    val webLedgerItems: List<ActivityItem> by lazy {
+        items.filter { item ->
+            item.isLegacyTransaction || item.canonicalSourceOrdinal < 0 ||
+                item.canonicalKind !in setOf("card_purchase", "card_payment")
+        }
     }
 
     /** Native-only all-source ledger. Card purchases and repayments appear once,
@@ -491,12 +518,11 @@ data class ActivityUiState(
     private val sourceRowsForFilterChoices: List<ActivityItem> =
         if (showingOverviewMonth) scopeSourceItems else mobileLedgerItems
 
-    private val greekLabelOrder = greekActivityLabelOrder()
-
     // Web TransactionsPage: available taxonomy paths plus historic *display*
     // labels. The main ledger is different from category analytics contribution
     // drill-downs: a split belongs under "Επιμέρους κατηγορίες" in the ledger.
-    val availableCategories: List<String> = buildList {
+    val availableCategories: List<String> by lazy {
+        buildList {
         (expenseCategories + incomeCategories).forEach { option ->
             add(option.name)
             option.subcategories.forEach { subcategory ->
@@ -504,9 +530,12 @@ data class ActivityUiState(
             }
         }
         sourceRowsForFilterChoices.forEach { item -> addAll(item.ledgerCategoryPaths()) }
-    }.distinct().sortedWith(greekLabelOrder)
+        }.distinct().sortedWith(greekActivityLabelOrder())
+    }
 
-    val typeOptions: List<ActivityTypeOption> = buildList {
+    val typeOptions: List<ActivityTypeOption> by lazy {
+        val greekLabelOrder = greekActivityLabelOrder()
+        buildList {
         sourceRowsForFilterChoices.forEach { item ->
             add(ActivityTypeOption(item.ledgerKind, item.ledgerTypeLabel))
             if ((item.sharedPurchase?.personalCents ?: 0L) > 0L) add(ActivityTypeOption("expense", activityTypeLabel("expense")))
@@ -519,6 +548,7 @@ data class ActivityUiState(
     }.filter { it.id.isNotBlank() }
         .distinctBy(ActivityTypeOption::id)
         .sortedWith { left, right -> greekLabelOrder.compare(left.label, right.label) }
+    }
 
     /** Web TransactionsPage uses the first/last day of the selected month as
      * its DEFAULT date controls, not as an active extra filter. Date clearing
@@ -546,6 +576,7 @@ data class ActivityUiState(
     val visibleItems: List<ActivityItem> = run {
         // Preserve verbatim Web query.toLocaleLowerCase('el-GR') semantics.
         val needle = query
+        val loweredQuery = needle.lowercase(greekLedgerSearchLocale)
         val selectedAnalyticsCategories = categoryFilterIds.orEmpty()
         val effectiveDateFrom = if (isAnalyticsScope) dateFrom else ledgerDateFrom
         val effectiveDateTo = if (isAnalyticsScope) dateTo else ledgerDateTo
@@ -579,7 +610,7 @@ data class ActivityUiState(
                         item.legAccountIds.contains(accountFilterId)
                 else -> item.legAccountIds.contains(accountFilterId)
             }
-            val matchesQuery = item.matchesWebLedgerSearch(needle)
+            val matchesQuery = item.matchesLedgerSearch(needle, loweredQuery)
             val matchesCategory = when {
                 !isAnalyticsScope -> ledgerCategoryFilter == null ||
                     ledgerCategoryFilter in item.ledgerCategoryPaths()
@@ -605,6 +636,7 @@ data class ActivityUiState(
         if (sortOldestFirst && !isAnalyticsScope) {
             // Web ascending ledger sort also uses id.localeCompare, rather
             // than raw Unicode ordering, and keeps equal-ID rows stable.
+            val greekLabelOrder = greekActivityLabelOrder()
             matching.sortedWith(
                 compareBy<ActivityItem> { it.rawDate.take(10).ifBlank { "9999-12-31" } }
                     .thenComparator { left, right -> greekLabelOrder.compare(left.id, right.id) },
@@ -669,7 +701,7 @@ data class ActivityUiState(
         if (currentDate != null) add(ActivitySection(currentDate, currentItems.toList()))
     }
 
-    val selectedItem: ActivityItem? = uniqueItem(selectedId)
+    val selectedItem: ActivityItem? by lazy { uniqueItem(selectedId) }
 
     fun categoryOptionsFor(item: ActivityItem): List<ActivityCategoryOption> = when {
         item.isLegacyTransaction && item.canonicalKind == "income" -> incomeCategories

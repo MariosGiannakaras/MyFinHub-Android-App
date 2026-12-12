@@ -9,6 +9,7 @@ on:
       - 'benchmark/**'
       - 'app/src/benchmarkRelease/**'
       - 'app/src/nonMinifiedRelease/**'
+      - 'app/src/main/java/app/myfinhub/android/feature/activity/ActivityUiState.kt'
       - 'scripts/run-hosted-macrobenchmarks.sh'
 
 permissions:
