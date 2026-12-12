@@ -2439,8 +2439,19 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         // is persisted, and no transport is started, until preparation succeeds.
         mutationPreparationInFlight = true
         mutableState.value = initialReady.copy(saving = true)
-        val prepared = try {
-            prepareConnectedFinanceMutation(serverDocument, mutation, LocalDate.now(), previousProjection)
+        val inFlightIntent = PendingCanonicalMutationIntent.fromMutation(
+            mutation = mutation,
+            intentId = "mutation-online-${UUID.randomUUID()}",
+            syncState = PendingMutationSyncState.NEEDS_REVIEW,
+        )
+        val stagedQueue = pendingBeforePreparation + inFlightIntent
+        val (prepared, encryptedStage) = try {
+            val candidate = prepareConnectedFinanceMutation(
+                serverDocument, mutation, LocalDate.now(), previousProjection,
+            )
+            if (!matchesSensitiveUiSession(currentSession, session) ||
+                !productionNativeAppLockAuthority.canPresent(session)) return
+            candidate to prepareMutationLocalSnapshot(session, serverDocument, stagedQueue)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -2472,16 +2483,9 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             ))
             return
         }
-        mutationPreparationInFlight = false
         val candidateDocument = prepared.document
         val optimisticProjection = prepared.projection
-        val inFlightIntent = PendingCanonicalMutationIntent.fromMutation(
-            mutation = mutation,
-            intentId = "mutation-online-${UUID.randomUUID()}",
-            syncState = PendingMutationSyncState.NEEDS_REVIEW,
-        )
-        pendingMutations = pendingMutations + inFlightIntent
-        persistLocalSnapshot()
+        if (!commitPreparedMutationStage(session, stagedQueue, encryptedStage)) return
 
         if (!matchesSensitiveUiSession(currentSession, session)) return
         if (!canUseServer()) {
@@ -2627,10 +2631,15 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         // new serialized recipe and its presentation have been prepared.
         mutationPreparationInFlight = true
         mutableState.value = initialReady.copy(saving = true)
-        val prepared = try {
-            prepareOfflineFinanceMutation(
+        val (prepared, encryptedStage) = try {
+            val candidate = prepareOfflineFinanceMutation(
                 serverDocument, previousQueue, mutation,
                 "mutation-android-${UUID.randomUUID()}", LocalDate.now(), previousProjection,
+            )
+            if (!matchesSensitiveUiSession(currentSession, session) ||
+                !productionNativeAppLockAuthority.canPresent(session)) return false
+            candidate to prepareMutationLocalSnapshot(
+                session, serverDocument, previousQueue + candidate.intent,
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -2662,9 +2671,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
 
         // Preserve each user action, order and original delivery state until
         // confirmation. No successful UI state before durable persistence.
-        mutationPreparationInFlight = false
-        pendingMutations = previousQueue + prepared.intent
-        persistLocalSnapshot()
+        if (!commitPreparedMutationStage(session, previousQueue + prepared.intent, encryptedStage)) return false
         if (!matchesSensitiveUiSession(currentSession, session) ||
             !productionNativeAppLockAuthority.canPresent(session)) return false
 
@@ -2880,6 +2887,67 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         } else {
             null
         }
+
+    private suspend fun prepareMutationLocalSnapshot(
+        session: AuthSession,
+        serverDocument: CanonicalFinanceDocument,
+        queue: List<PendingCanonicalMutationIntent>,
+    ): EncryptedFinanceLocalStore.PreparedSave = localStore.prepareSave(
+        FinanceLocalSnapshot(
+            userId = session.userId,
+            serverDocument = serverDocument,
+            pendingMutations = queue,
+            lastSuccessfulSync = mutableLastSuccessfulSync.value,
+        ),
+    )
+
+    /**
+     * Called on Main after the session/baseline/queue guards. Keep draft
+     * continuation until encryption completes; after this boundary the
+     * existing ambiguous-durability semantics apply. Do not send or report
+     * success when DataStore cannot confirm the write.
+     */
+    private suspend fun commitPreparedMutationStage(
+        session: AuthSession,
+        queue: List<PendingCanonicalMutationIntent>,
+        encrypted: EncryptedFinanceLocalStore.PreparedSave,
+    ): Boolean {
+        if (!matchesSensitiveUiSession(currentSession, session) ||
+            !productionNativeAppLockAuthority.canPresent(session) ||
+            encrypted.owner != session.userId) return false
+        val previousQueue = pendingMutations
+        mutationPreparationInFlight = false
+        pendingMutations = queue
+        try {
+            localStore.savePrepared(encrypted)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (!matchesSensitiveUiSession(currentSession, session) ||
+                !productionNativeAppLockAuthority.canPresent(session)) return false
+            // Disk remains the recovery authority; never render an intent that
+            // has not been confirmed durable or send it to the server.
+            pendingMutations = previousQueue
+            serverReadBlocked = true
+            reloadWhenOnline = false
+            repository.clear()
+            val current = mutableState.value as? FinanceProductState.Ready
+            val message = "Δεν επιβεβαιώθηκε η ασφαλής τοπική αποθήκευση. Απαιτείται νέα φόρτωση πριν από καταχώριση."
+            if (current != null) mutableState.value = current.copy(
+                saving = false,
+                offline = true,
+                issue = FinanceSyncIssue(FinanceSyncIssueKind.SAVE_FAILED, message),
+            )
+            mutableNotices.emit(UserNotice(
+                message = message,
+                details = "Ενέργεια: Ασφαλής αποθήκευση\\nΚατηγορία: LOCAL_STAGE_UNCONFIRMED",
+                diagnosticCode = "MFH-FINANCE-LOCAL-STAGE-UNCONFIRMED",
+            ))
+            return false
+        }
+        return matchesSensitiveUiSession(currentSession, session) &&
+            productionNativeAppLockAuthority.canPresent(session)
+    }
 
     private suspend fun persistLocalSnapshot(background: Boolean = false) {
         val session = currentSession ?: return

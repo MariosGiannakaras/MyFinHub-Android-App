@@ -16,6 +16,12 @@ import app.myfinhub.android.core.security.SecureValueCipher
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -440,6 +446,61 @@ class EncryptedFinanceLocalStoreTest {
 
         assertNull(EncryptedFinanceLocalStore(context).load("different-user"))
         assertEquals("owner-user", EncryptedFinanceLocalStore(context).load("owner-user")?.userId)
+    }
+
+    @Test
+    fun preparedCiphertextDoesNotReplaceOwnerSnapshotUntilExplicitDurableCommit() = runBlocking {
+        val old = ownerSnapshot("prepared-owner", "OLD", "evt-old")
+        val next = ownerSnapshot("prepared-owner", "NEW", "evt-new")
+        val other = ownerSnapshot("other-owner", "OTHER", "evt-other")
+        store.save(old)
+        store.save(other)
+
+        val prepared = store.prepareSave(next)
+        assertEquals(old, store.load(old.userId))
+        assertEquals(other, store.load(other.userId))
+        store.savePrepared(prepared)
+        assertEquals(next, EncryptedFinanceLocalStore(context).load(next.userId))
+        assertEquals(other, store.load(other.userId))
+
+        // A recovery hold set AFTER encryption must still reject the commit.
+        val blocked = store.prepareSave(old)
+        val holdKey = booleanPreferencesKey("finance_recovery_hold_owner_${financeCacheOwnerSlotHash(old.userId)}")
+        context.financeOfflineDataStore.edit { it[holdKey] = true }
+        val before = context.financeOfflineDataStore.data.first()
+        assertTrue(runCatching { store.savePrepared(blocked) }
+            .exceptionOrNull() is FinanceLocalRestoreException)
+        assertEquals(before, context.financeOfflineDataStore.data.first())
+    }
+
+    @Test
+    fun cancelledBackgroundEncryptionCannotCommitOrReplaceExistingQueue() = runBlocking {
+        val old = ownerSnapshot("cancel-owner", "OLD", "evt-old")
+        val next = ownerSnapshot("cancel-owner", "NEW", "evt-new")
+        store.save(old)
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val realCipher = AndroidKeystoreCipher("myfinhub.finance-offline.aes.v1")
+        val blockingStore = EncryptedFinanceLocalStore(context, cipher = object : SecureValueCipher {
+            override fun encrypt(plaintext: ByteArray): EncryptedPayload {
+                entered.complete(Unit)
+                check(release.await(10, TimeUnit.SECONDS))
+                return realCipher.encrypt(plaintext)
+            }
+            override fun decrypt(payload: EncryptedPayload): ByteArray = realCipher.decrypt(payload)
+        })
+        val write = launch {
+            val prepared = blockingStore.prepareSave(next)
+            blockingStore.savePrepared(prepared)
+        }
+        try {
+            withTimeout(10_000) { entered.await() }
+            write.cancel()
+        } finally {
+            release.countDown()
+            write.cancelAndJoin()
+        }
+        assertEquals(old, EncryptedFinanceLocalStore(context).load(old.userId))
     }
 
     private fun ownerSnapshot(owner: String, marker: String, eventId: String) =
