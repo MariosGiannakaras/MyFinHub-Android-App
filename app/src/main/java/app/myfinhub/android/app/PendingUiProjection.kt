@@ -49,15 +49,22 @@ internal fun projectPendingUi(
             )
         } ?: item
     }
+    // No deletion source can be restored if the applied prefix contains no
+    // deletion recipe. Avoid replaying an entire ordinary append/edit queue.
     val tombstones = serverDocument
+        ?.takeIf { applied.any { intent -> intent.hasPendingDeletionProjection() } }
         ?.let { pendingDeletionTombstones(it, applied, today) }
         .orEmpty()
     val visibleIds = markedActivity.map(ActivityItem::id).toSet()
     val activityItems = tombstones.asReversed().filterNot { it.id in visibleIds } + markedActivity
 
-    val cardMessage = serverDocument?.let {
-        pendingCardChangeMessage(it, projection.moneyState.cards, applied, today)
-    }
+    val cardMessage = serverDocument
+        ?.takeIf { applied.any { intent ->
+            intent.kind == PendingMutationKind.CREATE_CARD ||
+                intent.kind == PendingMutationKind.DEACTIVATE_CARD ||
+                intent.kind == PendingMutationKind.RESTORE_CARD
+        } }
+        ?.let { pendingCardChangeMessage(it, projection.moneyState.cards, applied, today) }
     val budgetMessage = applied.lastOrNull { it.kind == PendingMutationKind.UPSERT_OVERALL_BUDGET }
         ?.let { intent -> "Αλλαγή budget · ${intent.syncState.pendingStatusLabel()}" }
 
@@ -72,6 +79,12 @@ internal fun projectPendingUi(
     )
 }
 
+private fun PendingCanonicalMutationIntent.hasPendingDeletionProjection(): Boolean =
+    (kind == PendingMutationKind.DELETE_ACTIVITY ||
+        kind == PendingMutationKind.SHARED_PURCHASE ||
+        kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT ||
+        kind == PendingMutationKind.RECURRING_CYCLE_PAYMENT) && deletedTransactionIds.isNotEmpty()
+
 private fun pendingDeletionTombstones(
     serverDocument: CanonicalFinanceDocument,
     pending: List<PendingCanonicalMutationIntent>,
@@ -84,7 +97,7 @@ private fun pendingDeletionTombstones(
         val isAtomic = intent.kind == PendingMutationKind.SHARED_PURCHASE ||
             intent.kind == PendingMutationKind.LOAN_LIABILITY_PAYMENT ||
             intent.kind == PendingMutationKind.RECURRING_CYCLE_PAYMENT
-        if (intent.kind == PendingMutationKind.DELETE_ACTIVITY || isAtomic) {
+        if (intent.hasPendingDeletionProjection()) {
             // Collapsed own members are not separate rows. A removed root or
             // linked repayment is shown once while its durable intent awaits acknowledgement.
             val transactionIds = intent.deletedTransactionIds

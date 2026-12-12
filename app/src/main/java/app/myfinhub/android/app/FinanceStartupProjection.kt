@@ -25,6 +25,7 @@ internal data class PreparedFinanceStartupProjection(
     val projection: CanonicalProductProjection,
     val appliedCount: Int,
     val blockedIntentId: String?,
+    val pendingProjection: CanonicalProductProjection,
 )
 
 internal fun buildFinanceStartupProjection(
@@ -35,10 +36,14 @@ internal fun buildFinanceStartupProjection(
     continuation: LockedProductPresentation?,
 ): PreparedFinanceStartupProjection {
     val result = projectPendingMutationPrefix(document, pending)
+    val projection = projectCanonicalProduct(result.document, today, previous, continuation)
     return PreparedFinanceStartupProjection(
-        projectCanonicalProduct(result.document, today, previous, continuation),
+        projection,
         result.appliedCount,
         result.blockedIntentId,
+        // Prepare both presentation variants on the worker. Connectivity may
+        // change while suspended; select the appropriate one on Main later.
+        projectPendingUi(projection, document, pending, today, result.appliedCount),
     )
 }
 

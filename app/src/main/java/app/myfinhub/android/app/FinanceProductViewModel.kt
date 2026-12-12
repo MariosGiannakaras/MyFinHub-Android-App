@@ -2073,7 +2073,10 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
 
         loadJob = viewModelScope.launch {
             if (mutableState.value == FinanceProductState.AuthRejected) return@launch
-            if (mutableState.value !is FinanceProductState.Ready) mutableState.value = FinanceProductState.Loading
+            // Preserve the reviewed UI inputs while cache/worker preparation is
+            // suspended. No editable intermediate frame may overwrite the draft.
+            val existing = mutableState.value as? FinanceProductState.Ready
+            mutableState.value = existing?.copy(saving = true) ?: FinanceProductState.Loading
             mutableStartupPhase.value = FinanceStartupPhase.RESTORE
             try {
                 val cached = try {
@@ -2789,17 +2792,19 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         val pending = pendingMutations
         val continuation = lockedPresentation?.forOwner(session.userId)
         val today = LocalDate.now()
-        // The large initial document (including every historical report) must not
-        // occupy the UI thread. Only immutable captured inputs cross the dispatcher.
-        // Existing Ready-state mutation/replay paths retain their synchronous semantics.
-        val initial = mutableState.value == FinanceProductState.Loading ||
-            mutableState.value == FinanceProductState.Idle
-        if (initial) mutableStartupPhase.value = FinanceStartupPhase.PROJECT
-        val prepared = if (initial) {
-            prepareFinanceStartupProjection(serverDocument, pending, today, previous, continuation)
-        } else {
-            buildFinanceStartupProjection(serverDocument, pending, today, previous, continuation)
+        // Initial and already-visible refresh/replay projections use the same
+        // immutable worker inputs. Block draft edits across the new suspension.
+        val existing = mutableState.value as? FinanceProductState.Ready
+        if (existing != null && !existing.saving) {
+            mutableState.value = existing.copy(saving = true)
         }
+        if (mutableState.value == FinanceProductState.Loading ||
+            mutableState.value == FinanceProductState.Idle) {
+            mutableStartupPhase.value = FinanceStartupPhase.PROJECT
+        }
+        val prepared = prepareFinanceStartupProjection(
+            serverDocument, pending, today, previous, continuation,
+        )
         // Cancellation/owner change while the worker was running cannot publish a
         // stale document or restore a previously revoked native lock.
         if (!matchesSensitiveUiSession(currentSession, session) ||
@@ -2814,9 +2819,12 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         return readyForProjection(
             projection = prepared.projection,
             saving = saving,
-            offline = offline || (initial && !canUseServer()),
+            // A disconnect/reconnect during worker preparation cannot turn
+            // the old snapshot into a freshly validated server read.
+            offline = offline || !canUseServer() || reloadWhenOnline,
             issue = effectiveIssue,
             appliedPendingCount = prepared.appliedCount,
+            preparedPendingProjection = prepared.pendingProjection,
         )
     }
 
@@ -2826,6 +2834,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         offline: Boolean = false,
         issue: FinanceSyncIssue? = null,
         appliedPendingCount: Int = pendingMutations.size,
+        preparedPendingProjection: CanonicalProductProjection? = null,
     ): FinanceProductState.Ready {
         val exposePending = offline || issue != null
         val counts = financePendingCounts(
@@ -2834,7 +2843,9 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
             exposePending = exposePending,
         )
         return FinanceProductState.Ready(
-            projection = if (exposePending) markPendingTransactions(projection, appliedPendingCount) else projection,
+            projection = if (exposePending) {
+                preparedPendingProjection ?: markPendingTransactions(projection, appliedPendingCount)
+            } else projection,
             saving = saving,
             issue = issue,
             offline = offline,
