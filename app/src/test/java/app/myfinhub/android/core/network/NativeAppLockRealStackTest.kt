@@ -36,6 +36,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,23 +69,24 @@ class NativeAppLockRealStackTest {
             val password = input("MYFINHUB_ISOLATED_PASSWORD")
             check(ownerEmail.endsWith("@example.test") && outsiderEmail.endsWith("@example.test"))
             val fixture = File(input("MYFINHUB_ISOLATED_FIXTURE")).readText()
+            val transportListener = object : EventListener() {
+                override fun callFailed(call: Call, ioe: IOException) {
+                    // Fixed categories only. Never print request, URL, exception message or headers.
+                    val causes = generateSequence<Throwable>(ioe) { it.cause }.take(8).toList()
+                    val kind = when {
+                        causes.any { it is SocketTimeoutException } -> "TIMEOUT"
+                        causes.any { it is EOFException } -> "EOF"
+                        causes.any { it is ProtocolException } -> "PROTOCOL"
+                        causes.any { it is SocketException } -> "SOCKET"
+                        else -> "OTHER_IO"
+                    }
+                    println("ISOLATED_HTTP_TRANSPORT=$kind")
+                }
+            }
             client = NetworkClientFactory.create().newBuilder()
                 .proxy(Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES)
                 .followRedirects(false).followSslRedirects(false)
-                .eventListener(object : EventListener() {
-                    override fun callFailed(call: Call, ioe: IOException) {
-                        // Fixed categories only. Never print request, URL, exception message or headers.
-                        val causes = generateSequence<Throwable>(ioe) { it.cause }.take(8).toList()
-                        val kind = when {
-                            causes.any { it is SocketTimeoutException } -> "TIMEOUT"
-                            causes.any { it is EOFException } -> "EOF"
-                            causes.any { it is ProtocolException } -> "PROTOCOL"
-                            causes.any { it is SocketException } -> "SOCKET"
-                            else -> "OTHER_IO"
-                        }
-                        println("ISOLATED_HTTP_TRANSPORT=$kind")
-                    }
-                }).build()
+                .eventListener(transportListener).build()
             // Raw HTTP setup/negative probes are test harness traffic, not the
             // native API. Keep them on fresh loopback connections: the TOTP
             // wait can outlive the local Node server's idle keep-alive window.
@@ -190,7 +192,13 @@ class NativeAppLockRealStackTest {
             val readbackNames = readback.document.state["settings"]!!.jsonObject["accountNames"]!!.jsonObject
             assertTrue("Synthetic account label persisted", readbackNames["qa-cash"]!!.jsonPrimitive.content == label)
             if (System.getenv("MYFINHUB_RUN_ISOLATED_FINANCE_PARITY") == "1") {
-                runDisposableFinanceParity(finance, owner, readback)
+                // Reuse the production client's connection/timeout/retry policy.
+                // Observe existing synthetic parity traffic only; do not make extra writes.
+                val measuredClient = client.newBuilder()
+                    .eventListenerFactory { call -> isolatedFinanceHttpListener(call, transportListener) }
+                    .build()
+                val measuredFinance = OkHttpMyFinHubApi(configuration, measuredClient, authority)
+                runDisposableFinanceParity(measuredFinance, owner, readback)
                 println("ISOLATED_FINANCE_PARITY=PASS")
             }
             lockSuccess("real touch", lock.touch(owner, verified))
@@ -376,3 +384,54 @@ class NativeAppLockRealStackTest {
     }
 }
 
+
+
+/**
+ * Test-only call metrics on the exact disposable loopback finance routes.
+ * Body byte counts are reported by OkHttp, not TCP/TLS wire totals.
+ * No headers, payloads, URLs, identifiers or failure details leave the listener.
+ */
+private fun isolatedFinanceHttpListener(call: Call, transport: EventListener): EventListener {
+    val request = call.request()
+    val url = request.url
+    if (url.scheme != "http" || url.host != "127.0.0.1" || url.port != 4317 ||
+        url.encodedQuery != null) return transport
+    val route = when {
+        request.method == "GET" && url.encodedPath == "/api/history" -> "HISTORY_GET"
+        request.method == "GET" && url.encodedPath == "/api/data" -> "DATA_GET"
+        request.method == "PUT" && url.encodedPath == "/api/data" -> "DATA_PUT"
+        else -> return transport
+    }
+    return object : EventListener() {
+        private var started = 0L
+        private var status = 0
+        private var sent = 0L
+        private var received = 0L
+
+        override fun callStart(call: Call) {
+            started = System.nanoTime()
+        }
+
+        override fun requestBodyEnd(call: Call, byteCount: Long) {
+            sent += byteCount
+        }
+
+        override fun responseHeadersEnd(call: Call, response: Response) {
+            status = response.code
+        }
+
+        override fun responseBodyEnd(call: Call, byteCount: Long) {
+            received += byteCount
+        }
+
+        override fun callEnd(call: Call) {
+            if (status !in 200..299) return
+            val micros = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - started)
+            println("ISOLATED_FINANCE_HTTP=$route $micros $sent $received")
+        }
+
+        override fun callFailed(call: Call, ioe: IOException) {
+            transport.callFailed(call, ioe)
+        }
+    }
+}
