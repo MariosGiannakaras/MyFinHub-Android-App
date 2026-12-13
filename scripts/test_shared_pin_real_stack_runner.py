@@ -24,6 +24,10 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 require_test_executed(report, finance_parity=True)
             report.write_text(f"<testsuite>{body}<system-out>ISOLATED_FINANCE_PARITY=PASS</system-out></testsuite>")
+            with self.assertRaises(RuntimeError):
+                require_test_executed(report, finance_parity=True)
+            markers = "ISOLATED_FINANCE_PARITY=PASS\nISOLATED_LENDING_ARCHIVE=PASS"
+            report.write_text(f"<testsuite>{body}<system-out>{markers}</system-out></testsuite>")
             require_test_executed(report, finance_parity=True)
 
     def test_only_exact_loopback_and_distinct_keys(self):

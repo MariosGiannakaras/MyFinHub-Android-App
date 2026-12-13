@@ -18,8 +18,8 @@ from pathlib import Path
 
 # Exact Android-owned Web PR #699 isolated candidate (not merged); do not treat isolated proof as deployment.
 WEB_SHA = "315095e5d4bc34f788fcb71cbe7a1b4d74b94abc"
-# Deployed v1.7.6 source (#702, including #713); never a production endpoint.
-FINANCE_WEB_SHA = "f0441fd31fb60b0b8bd82a83ef9588c86489c876"
+# Accepted main v1.7.8 source (#725); never a production endpoint.
+FINANCE_WEB_SHA = "9fd3bbf833bcae8bf76d0ca64ee5f98aeaaa131a"
 CLI = ["npx", "--yes", "supabase@2.119.0"]
 SUPABASE = "http://127.0.0.1:54321"
 WEB = "http://127.0.0.1:4317"
@@ -90,8 +90,12 @@ def require_test_executed(report: Path, finance_parity: bool = False) -> None:
         raise RuntimeError("The isolated native test did not execute successfully")
     if cases[0].get("name") != "nativeIndependentLockAgainstRealLocalStack":
         raise RuntimeError("Unexpected isolated test case")
-    if finance_parity and (root.findtext("system-out", "").splitlines().count("ISOLATED_FINANCE_PARITY=PASS") != 1):
-        raise RuntimeError("The isolated finance parity scenarios did not execute successfully")
+    if finance_parity:
+        markers = root.findtext("system-out", "").splitlines()
+        if markers.count("ISOLATED_FINANCE_PARITY=PASS") != 1:
+            raise RuntimeError("The isolated finance parity scenarios did not execute successfully")
+        if markers.count("ISOLATED_LENDING_ARCHIVE=PASS") != 1:
+            raise RuntimeError("The isolated lending archive scenario did not execute successfully")
 
 
 def safe_transport_diagnostics(report: Path) -> list[str]:
@@ -108,7 +112,7 @@ def safe_finance_stages(report: Path) -> list[str]:
     """Only fixed scenario stage names may leave the test result."""
     try:
         root = ET.parse(report).getroot()
-        return re.findall(r"(?m)^ISOLATED_FINANCE_STAGE=(GROUPS|LOAN_FIXTURE|LOAN_CREATE|LOAN_DENIAL|LOAN_EDIT|LOAN_REMOVE|GROUP_SPLIT|CYCLE_FIXTURE|CYCLE_CREATE|CYCLE_DENIAL|CYCLE_EDIT|CYCLE_REMOVE|EXPENSE_ANALYSIS|ANALYSIS_TAXONOMY|ANALYSIS_DEFAULT|ANALYSIS_OVERRIDE|ANALYSIS_RENAME|ANALYSIS_CLEAR|ANALYSIS_MOVE|ANALYSIS_RETIRE)$",
+        return re.findall(r"(?m)^ISOLATED_FINANCE_STAGE=(GROUPS|LOAN_FIXTURE|LOAN_CREATE|LOAN_DENIAL|LOAN_EDIT|LOAN_REMOVE|GROUP_SPLIT|CYCLE_FIXTURE|CYCLE_CREATE|CYCLE_DENIAL|CYCLE_EDIT|CYCLE_REMOVE|EXPENSE_ANALYSIS|ANALYSIS_TAXONOMY|ANALYSIS_DEFAULT|ANALYSIS_OVERRIDE|ANALYSIS_RENAME|ANALYSIS_CLEAR|ANALYSIS_MOVE|ANALYSIS_RETIRE|LENDING_ARCHIVE)$",
                           root.findtext("system-out", ""))[-12:]
     except (OSError, ET.ParseError):
         return []
@@ -300,7 +304,7 @@ def main(web: Path, finance_parity: bool = False) -> None:
                 print("Isolated large finance HTTP diagnostics (3000 added mutable events; three metadata saves):")
                 for line in safe_finance_http_summary(report, large=True):
                     print(line)
-                print("PASS: executed actual Kotlin grouped, loan and recurring-cycle finance parity against isolated v1.7.6 source")
+                print("PASS: executed actual Kotlin finance parity against isolated v1.7.8 source, including lending archive compatibility")
             else:
                 print("PASS: executed native independent-lock, device and account loopback proof against isolated Web PR #699 candidate")
         finally:

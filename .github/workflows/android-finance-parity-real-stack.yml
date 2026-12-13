@@ -37,12 +37,12 @@ jobs:
           persist-credentials: false
       - name: Check runner safety contract
         run: python3 -m unittest discover -s scripts -p test_shared_pin_real_stack_runner.py
-      # Exact deployed v1.7.6 source (#702, including #713); disposable local stack only.
+      # Exact accepted main v1.7.8 source (#725); disposable local stack only.
       - name: Checkout accepted immutable Web integration SHA (read only)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: MariosGiannakaras/MyFinHub
-          ref: f0441fd31fb60b0b8bd82a83ef9588c86489c876
+          ref: 9fd3bbf833bcae8bf76d0ca64ee5f98aeaaa131a
           path: isolated-web
           persist-credentials: false
       - name: Set up Node

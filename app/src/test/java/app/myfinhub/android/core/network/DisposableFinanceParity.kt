@@ -468,6 +468,51 @@ internal suspend fun runDisposableFinanceParity(
         CanonicalExpenseClass.WANTS,null,now()))
     assertEquals(CanonicalExpenseClass.UNCLASSIFIED,childAllocation().classification)
     checkFlow(430,-430,0)
+
+    // Web v1.7.7+ archives a person only for presentation. An Android
+    // metadata save must preserve that field and the underlying receivable.
+    println("ISOLATED_FINANCE_STAGE=LENDING_ARCHIVE")
+    val archivedName = "Synthetic QA Receivable"
+    val unarchived = current.document
+    val originalPeople = unarchived.canonicalLendingPersonRows()
+    assertTrue("Fixture must contain the archived person", originalPeople.any { it.person == archivedName })
+    val originalDatedPeople = unarchived.canonicalLendingPersonRows(asOf)
+    val originalEvents = requireNotNull(unarchived.state["events"])
+    val originalSeed = requireNotNull(unarchived.raw["seed"])
+    val originalArchive = unarchived.settingsObject()["archivedLendingPeople"]
+    fun archiveCandidate(value: kotlinx.serialization.json.JsonElement?): CanonicalFinanceDocument {
+        val document = current.document
+        val settings = document.settingsObject().updated("archivedLendingPeople", value)
+        return document.withMutableState(document.state.updated("settings", settings), now())
+    }
+    fun assertArchiveAccounting() {
+        assertEquals(originalPeople, current.document.canonicalLendingPersonRows())
+        assertEquals(originalDatedPeople, current.document.canonicalLendingPersonRows(asOf))
+        assertTrue("Archive metadata must not change events",
+            sameExpenseSnapshot(originalEvents, requireNotNull(current.document.state["events"])))
+        assertTrue("Archive metadata must not change seed",
+            sameExpenseSnapshot(originalSeed, requireNotNull(current.document.raw["seed"])))
+        checkFlow(430,-430,0)
+    }
+    val archive = JsonArray(listOf(JsonPrimitive(archivedName)))
+    write("lending archive fixture", archiveCandidate(archive))
+    assertEquals(archive, current.document.settingsObject()["archivedLendingPeople"])
+    assertArchiveAccounting()
+    val settings = current.document.settingsObject()
+    val names = settings.obj("accountNames")
+    val unrelated = settings.updated("accountNames", names.updated(cash, JsonPrimitive("Synthetic archive check")))
+    write("unrelated metadata with archive", current.document.withMutableState(
+        current.document.state.updated("settings", unrelated), now()))
+    assertEquals(archive, current.document.settingsObject()["archivedLendingPeople"])
+    assertArchiveAccounting()
+    // Direct native API probes the accepted Web validation boundary; a malformed
+    // archive must not advance revision or history or alter persisted data.
+    reject(archiveCandidate(JsonPrimitive(archivedName)), current.revision, ApiFailureKind.INVALID_DATA)
+    reject(archiveCandidate(JsonArray(listOf(JsonPrimitive(123)))), current.revision, ApiFailureKind.INVALID_DATA)
+    write("restore archive fixture", archiveCandidate(originalArchive))
+    assertEquals(originalArchive, current.document.settingsObject()["archivedLendingPeople"])
+    assertArchiveAccounting()
+    println("ISOLATED_LENDING_ARCHIVE=PASS")
 }
  
 
