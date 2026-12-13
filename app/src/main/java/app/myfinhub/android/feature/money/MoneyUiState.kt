@@ -205,6 +205,8 @@ data class MoneyUiState(
     val accountSourceIdCounts: Map<String, Int>? = null,
     /** Null for old isolated previews; production supplies even an invalid/partial result. */
     val financialPosition: CanonicalFinancialPosition? = null,
+    /** Presentation only: known canonical people archived on Web; never filter receivables or mutation limits. */
+    val archivedLendingPeople: Set<String> = emptySet(),
 )
 
 /**

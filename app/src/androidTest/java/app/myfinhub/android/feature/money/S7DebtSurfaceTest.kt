@@ -1,6 +1,10 @@
 package app.myfinhub.android.feature.money
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -111,5 +115,92 @@ class S7DebtSurfaceTest {
         composeRule.onNodeWithText("Ιστορικό δανεικών").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Επιστροφή λογαριασμού").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Ιστορική διαγραφή").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun archivedPeopleRemainAccessibleWithHistoryAndRepaymentWithoutChangingAggregate() {
+        val active = LendingItem("active", "Άννα", 30.0, "")
+        val archived = LendingItem("archive", "Νίκος", 80.0, "")
+        var recorded: LendingItem? = null
+        composeRule.setContent {
+            MyFinHubTheme {
+                CanonicalLendingScreen(
+                    state = MoneyUiState(
+                        lendingReceivable = 110.0,
+                        lendingItems = listOf(active, archived),
+                        archivedLendingPeople = setOf("Νίκος"),
+                        lendingHistory = listOf(
+                            LendingHistoryItem("a", "Άννα", "2026-10-11", "lent", 30.0,
+                                "Ενεργή κίνηση", 30.0),
+                            LendingHistoryItem("b", "Νίκος", "2026-10-09", "lent", 80.0,
+                                "Αρχειοθετημένη κίνηση", 80.0),
+                        ),
+                    ),
+                    onBack = {},
+                    onRecordRepayment = { recorded = it },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("lending_totals").assertIsDisplayed()
+        composeRule.onNodeWithText("Το σύνολο περιλαμβάνει και τις αρχειοθετημένες απαιτήσεις.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasText("Άννα"))
+        composeRule.onNodeWithText("Άννα").assertIsDisplayed()
+        composeRule.onNodeWithText("Νίκος").assertDoesNotExist()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasTestTag("lending_archive_toggle"))
+        composeRule.onNodeWithTag("lending_archive_toggle").performClick()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasText("Αρχείο προσώπων"))
+        composeRule.onNodeWithText("Αρχείο προσώπων").assertIsDisplayed()
+        composeRule.onNodeWithText("Άννα").assertDoesNotExist()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasText("Νίκος"))
+        composeRule.onNodeWithText("Νίκος").assertIsDisplayed()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasTestTag("lending_select_person"))
+        composeRule.onNodeWithTag("lending_select_person").performClick()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasTestTag("lending_record_repayment"))
+        composeRule.onNodeWithTag("lending_record_repayment").performClick()
+        composeRule.runOnIdle { assertEquals("archive", recorded?.id) }
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasText("Αρχειοθετημένη κίνηση"))
+        composeRule.onNodeWithText("Αρχειοθετημένη κίνηση").assertIsDisplayed()
+        composeRule.onNodeWithText("Ενεργή κίνηση").assertDoesNotExist()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasTestTag("lending_archive_toggle"))
+        composeRule.onNodeWithTag("lending_archive_toggle").performClick()
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasText("Άννα"))
+        composeRule.onNodeWithText("Άννα").assertIsDisplayed()
+        composeRule.onNodeWithTag("lending_record_repayment").assertDoesNotExist()
+    }
+
+
+    @Test
+    fun synchronizedArchiveChangeClearsSelectedPersonAndKeepsExplicitEntryAvailableInArchive() {
+        val person = LendingItem("active", "Νίκος", 80.0, "")
+        val state = mutableStateOf(MoneyUiState(
+            lendingReceivable = 80.0, lendingItems = listOf(person),
+        ))
+        composeRule.setContent {
+            MyFinHubTheme {
+                CanonicalLendingScreen(state = state.value, onBack = {})
+            }
+        }
+        composeRule.onNodeWithTag("lending_archive_list")
+            .performScrollToNode(hasTestTag("lending_select_person"))
+        composeRule.onNodeWithTag("lending_select_person").performClick()
+        composeRule.onNodeWithTag("lending_archive_list")
+            .performScrollToNode(hasTestTag("lending_record_repayment"))
+        composeRule.onNodeWithTag("lending_record_repayment").assertIsDisplayed()
+        composeRule.runOnIdle {
+            state.value = state.value.copy(archivedLendingPeople = setOf("Νίκος"))
+        }
+        composeRule.onNodeWithTag("lending_record_repayment").assertDoesNotExist()
+        composeRule.onNodeWithTag("lending_archive_list")
+            .performScrollToNode(hasTestTag("lending_archive_toggle"))
+        composeRule.onNodeWithTag("lending_archive_toggle").performClick()
+        composeRule.onNodeWithTag("lending_archive_list")
+            .performScrollToNode(hasTestTag("lending_select_person"))
+        // Selection must not resurrect when the user explicitly opens the archive.
+        composeRule.onNodeWithTag("lending_record_repayment").assertDoesNotExist()
+        composeRule.onNodeWithTag("lending_select_person").performClick()
+        composeRule.onNodeWithTag("lending_archive_list")
+            .performScrollToNode(hasTestTag("lending_record_repayment"))
+        composeRule.onNodeWithTag("lending_record_repayment").assertIsDisplayed()
     }
 }

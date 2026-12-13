@@ -42,3 +42,34 @@ fun S7DebtsDark() = DebtFixture(true)
 @Preview(name = "s7_debts_large", widthDp = 412, heightDp = 1100, fontScale = 1.5f, showBackground = true)
 @Composable
 fun S7DebtsLarge() = DebtFixture(false)
+
+@Composable
+private fun LendingArchiveFixture(dark: Boolean) {
+    MyFinHubTheme(dark) {
+        CanonicalLendingScreen(
+            state = MoneyUiState(
+                lendingReceivable = 110.0,
+                lendingItems = listOf(
+                    LendingItem("active", "Άννα", 30.0, ""),
+                    LendingItem("archived", "Νίκος", 80.0, ""),
+                ),
+                archivedLendingPeople = setOf("Νίκος"),
+                lendingHistory = listOf(
+                    LendingHistoryItem("a", "Άννα", "2026-10-11", "lent", 30.0,
+                        "Καταχώριση δανεικών", 30.0),
+                ),
+            ),
+            onBack = {},
+        )
+    }
+}
+
+@PreviewTest
+@Preview(name = "s7_lending_archive_light", widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun S7LendingArchiveLight() = LendingArchiveFixture(false)
+
+@PreviewTest
+@Preview(name = "s7_lending_archive_large", widthDp = 412, heightDp = 1100, fontScale = 1.5f, showBackground = true)
+@Composable
+fun S7LendingArchiveLarge() = LendingArchiveFixture(true)
