@@ -4,9 +4,19 @@ import app.myfinhub.android.core.auth.AssuranceLevel
 import app.myfinhub.android.core.auth.AuthSession
 import app.myfinhub.android.core.config.AppConfiguration
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -60,6 +70,72 @@ class OkHttpMyFinHubApiTest {
         assertTrue(result.value.document.state.containsKey("futureState"))
         assertEquals("Bearer synthetic-bearer", interceptor.request?.header("Authorization"))
         assertFalse(interceptor.request?.headers?.names()?.contains("Cookie") ?: true)
+    }
+
+    @Test
+    fun cancelledFinanceReadCancelsTransportAndFreshReadCanComplete() = runBlocking {
+        val interceptor = BlockingFinanceInterceptor("/api/data", "GET")
+        val api = OkHttpMyFinHubApi(config, OkHttpClient.Builder().addInterceptor(interceptor).build())
+        val pending = async { api.loadFinanceData(session) }
+        try {
+            val call = withTimeout(5_000) { interceptor.entered.await() }
+            pending.cancel()
+            withTimeout(5_000) { pending.join() }
+            assertTrue(call.isCanceled())
+            assertTrue(pending.isCancelled)
+            val fresh = api.loadFinanceData(session) as ApiResult.Success
+            assertEquals("17", fresh.value.revision)
+            assertEquals(2, interceptor.getCount.get())
+            assertEquals(0, interceptor.putCount.get())
+        } finally {
+            interceptor.release.countDown()
+            pending.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun cancelledHistoryPreflightCancelsReadAndNeverSendsPut() = runBlocking {
+        val interceptor = BlockingFinanceInterceptor("/api/history", "GET")
+        val api = OkHttpMyFinHubApi(config, OkHttpClient.Builder().addInterceptor(interceptor).build())
+        val document = CanonicalFinanceDocument(Json.parseToJsonElement(
+            """{"updatedAt":"2026-08-22T00:00:00Z","state":{},"seed":{}}""",
+        ).jsonObject)
+        val pending = async { api.saveMutableState(session, document, "17") }
+        try {
+            val call = withTimeout(5_000) { interceptor.entered.await() }
+            pending.cancel()
+            withTimeout(5_000) { pending.join() }
+            assertTrue(call.isCanceled())
+            assertEquals(1, interceptor.getCount.get())
+            assertEquals(0, interceptor.putCount.get())
+        } finally {
+            interceptor.release.countDown()
+            pending.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun cancellationOfDispatchedPutDoesNotCancelOrReplayMoneyTransport() = runBlocking {
+        val interceptor = BlockingFinanceInterceptor("/api/data", "PUT")
+        val api = OkHttpMyFinHubApi(config, OkHttpClient.Builder().addInterceptor(interceptor).build())
+        val document = CanonicalFinanceDocument(Json.parseToJsonElement(
+            """{"updatedAt":"2026-08-22T00:00:00Z","state":{},"seed":{}}""",
+        ).jsonObject)
+        val pending = async { api.saveMutableState(session, document, "17") }
+        try {
+            val call = withTimeout(5_000) { interceptor.entered.await() }
+            pending.cancel()
+            assertFalse(call.isCanceled())
+            interceptor.release.countDown()
+            withTimeout(5_000) { pending.join() }
+            assertTrue(pending.isCancelled)
+            assertFalse(call.isCanceled())
+            assertEquals(1, interceptor.getCount.get())
+            assertEquals(1, interceptor.putCount.get())
+        } finally {
+            interceptor.release.countDown()
+            pending.cancelAndJoin()
+        }
     }
 
     @Test
@@ -287,6 +363,43 @@ class OkHttpMyFinHubApiTest {
         assertEquals(400, result.statusCode)
     }
 
+}
+
+/** No real network. The first matching call stays in flight until cancelled
+ * or explicitly released; a later GET can succeed without reusing the call. */
+private class BlockingFinanceInterceptor(
+    private val blockedPath: String,
+    private val blockedMethod: String,
+) : Interceptor {
+    val entered = CompletableDeferred<Call>()
+    val release = CountDownLatch(1)
+    val getCount = AtomicInteger()
+    val putCount = AtomicInteger()
+    private val didBlock = AtomicBoolean()
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.method == "GET") getCount.incrementAndGet()
+        if (request.method == "PUT") putCount.incrementAndGet()
+        if (request.url.encodedPath == blockedPath && request.method == blockedMethod &&
+            didBlock.compareAndSet(false, true)) {
+            val call = chain.call()
+            entered.complete(call)
+            while (!call.isCanceled() && !release.await(10, TimeUnit.MILLISECONDS)) {
+                // A cancelled read must wake without requiring the test to release it.
+            }
+            if (call.isCanceled()) throw IOException("Synthetic cancelled read")
+        }
+        val body = when {
+            request.url.encodedPath == "/api/history" ->
+                """{"available":true,"generation":"41","financeRevision":"17"}"""
+            request.method == "PUT" ->
+                """{"revision":"18","lastSavedAt":"2026-08-22T00:01:00Z"}"""
+            else ->
+                """{"data":{"state":{},"seed":{},"updatedAt":"2026-08-22T00:00:00Z"},"revision":"17","lastSavedAt":"2026-08-22T00:00:00Z"}"""
+        }
+        return syntheticHttpResponse(request, 200, body)
+    }
 }
 
 private class RecordingInterceptor(
