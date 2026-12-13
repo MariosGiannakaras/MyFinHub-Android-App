@@ -71,4 +71,32 @@ class WebLoanLendingSavingsMoneyProjectionTest {
         assertEquals(5.27, product.moneyState.loanPaymentsById.getValue("loan").single().loanAllocation!!.spending, .00001)
     }
 
+
+    @Test fun archivedLendingPeopleAreExactKnownPresentationIdentitiesWithoutChangingAccounting() {
+        val raw = """
+          {"seed":{"accounts":[{"id":"cash","kind":"cash","name":"Μετρητά"}],
+            "lending":[{"person":"Άννα","outstanding":60,"entries":[]},
+              {"person":"Μάρκος","outstanding":0,"entries":[]},
+              {"person":"7","outstanding":5,"entries":[]}]},
+           "state":{"settings":{"archivedLendingPeople":["Άννα","Μάρκος","ΑΝΝΑ","Ghost","Future",7]},
+             "events":[{"id":"return","kind":"repayment","date":"2026-10-11","person":"Άννα",
+               "amount":20,"receivableDelta":-20},
+               {"id":"future","kind":"lending","date":"2026-10-25","person":"Future",
+                 "amount":10,"receivableDelta":10}]}}
+        """.trimIndent()
+        val date = LocalDate.parse("2026-10-15")
+        val archived = CanonicalFinanceDocument(Json.parseToJsonElement(raw).jsonObject)
+        val ordinary = CanonicalFinanceDocument(Json.parseToJsonElement(
+            raw.replace("archivedLendingPeople", "unrelatedPresentationField")
+        ).jsonObject)
+        val actual = projectCanonicalProduct(archived, date).moneyState
+        val expected = projectCanonicalProduct(ordinary, date).moneyState
+        assertEquals(setOf("Άννα", "Μάρκος"), actual.archivedLendingPeople)
+        assertTrue(expected.archivedLendingPeople.isEmpty())
+        assertEquals(expected.lendingItems, actual.lendingItems)
+        assertEquals(expected.lendingHistory, actual.lendingHistory)
+        assertEquals(expected.lendingReceivable, actual.lendingReceivable, 0.001)
+        assertEquals(40.0, actual.lendingItems.single { it.personLabel == "Άννα" }.amount, 0.001)
+    }
+
 }

@@ -1046,7 +1046,8 @@ internal fun MyFinHubAppContent(
                             if (!planMutationInFlight && !planMutationBlocked &&
                                 person.isNotBlank() && (
                                     moneyState.lendingItems.any { it.personLabel == person } ||
-                                    moneyState.lendingHistory.any { it.personLabel == person }
+                                    moneyState.lendingHistory.any { it.personLabel == person } ||
+                                    person in moneyState.archivedLendingPeople
                                 )
                             ) {
                                 onQuickEntryAction(QuickEntryAction.Reset)

@@ -104,6 +104,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import app.myfinhub.android.core.data.sharedPurchaseProtectedEventIds
 import app.myfinhub.android.core.data.correctableExpenseSnapshots
 import app.myfinhub.android.core.data.correctableEventSnapshots
@@ -584,6 +585,18 @@ val physicalActivityItems = buildActivityItems(
             )
         }
     }
+    val lendingRows = document.canonicalLendingPersonRows(asOf)
+    val lendingHistoryRows = document.canonicalLendingHistoryRows(asOf)
+    // Web archive membership matches the exact canonical name, not a fuzzy
+    // alias or a numeric coercion. Ignore stale preferences with no source row.
+    val archivedLendingNames = document.settingsObject().array("archivedLendingPeople")
+        .filterIsInstance<JsonPrimitive>()
+        .filter { it.isString }
+        .map { it.content }
+        .toSet()
+    val archivedLendingPeople = if (archivedLendingNames.isEmpty()) emptySet() else
+        (lendingRows.map { it.person } + lendingHistoryRows.map { it.person })
+            .filter { it in archivedLendingNames }.toSet()
     val money = MoneyUiState(
         // Count all original rows, including credit-kind rows hidden from the account UI.
         accountSourceIdCounts = accounts.groupingBy(CanonicalAccount::id).eachCount(),
@@ -744,7 +757,7 @@ val physicalActivityItems = buildActivityItems(
                     )
                 }
             },
-        lendingItems = document.canonicalLendingPersonRows(asOf)
+        lendingItems = lendingRows
             .filter { it.outstanding > 0.005 }
             .map { row ->
                 LendingItem(
@@ -756,7 +769,8 @@ val physicalActivityItems = buildActivityItems(
             },
         confirmedLendingPlans = document.canonicalConfirmedLendingPlanRows(),
         // Web lending history includes settled people and survives zero balances.
-        lendingHistory = document.canonicalLendingHistoryRows(asOf).map { row ->
+        archivedLendingPeople = archivedLendingPeople,
+        lendingHistory = lendingHistoryRows.map { row ->
             LendingHistoryItem(
                 id = row.id,
                 personLabel = row.person,

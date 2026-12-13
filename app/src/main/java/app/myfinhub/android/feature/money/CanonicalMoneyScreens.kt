@@ -1576,6 +1576,7 @@ fun CanonicalLendingScreen(
     var selectedPerson by rememberSaveable { mutableStateOf<String?>(null) }
     var settlementPerson by rememberSaveable { mutableStateOf<String?>(null) }
     var writeOffPerson by rememberSaveable { mutableStateOf<String?>(null) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     var actionFilter by rememberSaveable { mutableStateOf("all") }
     var peopleLimit by rememberSaveable { mutableStateOf(24) }
     var historyLimit by rememberSaveable { mutableStateOf(30) }
@@ -1583,22 +1584,36 @@ fun CanonicalLendingScreen(
     // rows only provide independently auditable movements, never synthetic balances.
     val allPeople = (
         state.lendingItems.map { it.personLabel } +
-            state.lendingHistory.map { it.personLabel }
+            state.lendingHistory.map { it.personLabel } + state.archivedLendingPeople
     ).filter { it.isNotBlank() }.distinct().sortedBy {
         it.lowercase(Locale.forLanguageTag("el-GR"))
     }
-    val displayedPeople = allPeople.filter {
+    val archivedPeople = allPeople.filter { it in state.archivedLendingPeople }
+    val viewingArchive = showArchived && archivedPeople.isNotEmpty()
+    val scopedPeople = allPeople.filter { (it in state.archivedLendingPeople) == viewingArchive }
+    val displayedPeople = scopedPeople.filter {
         query.isBlank() || it.contains(query.trim(), ignoreCase = true)
     }
-    val focusPerson = selectedPerson?.takeIf { it in allPeople }
-    val currentRow = state.lendingItems.singleOrNull { it.personLabel == focusPerson }
+    val focusPerson = selectedPerson?.takeIf { it in scopedPeople }
+    // A synchronized archive change must not leave a previously selected
+    // person, settlement panel or destructive dialog active in the wrong list.
+    LaunchedEffect(viewingArchive, focusPerson) {
+        if (showArchived && !viewingArchive) showArchived = false
+        if (selectedPerson != null && focusPerson == null) {
+            selectedPerson = null
+            settlementPerson = null
+            writeOffPerson = null
+        }
+    }
     val visibleHistory = state.lendingHistory.filter { entry ->
-        (focusPerson == null || entry.personLabel == focusPerson) &&
+        ((entry.personLabel in state.archivedLendingPeople) == viewingArchive) &&
+            (focusPerson == null || entry.personLabel == focusPerson) &&
             (actionFilter == "all" || entry.action == actionFilter)
     }
     val displayedTotal = state.lendingReceivable
     val writeOffTarget = writeOffPerson?.takeIf { person ->
-        state.lendingItems.count { it.personLabel == person && it.amount > 0.005 } == 1
+        person == focusPerson &&
+            state.lendingItems.count { it.personLabel == person && it.amount > 0.005 } == 1
     }
     if (writeOffTarget != null && lendingDocument != null && onWriteOff != null && !state.asOfDate.isNullOrEmpty()) {
         CanonicalLendingWriteOffDialog(
@@ -1618,7 +1633,7 @@ fun CanonicalLendingScreen(
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize().padding(padding).testTag("lending_archive_list"),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(MyFinHubSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.sm),
         ) {
@@ -1639,6 +1654,13 @@ fun CanonicalLendingScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (archivedPeople.isNotEmpty()) {
+                            Text(
+                                "Το σύνολο περιλαμβάνει και τις αρχειοθετημένες απαιτήσεις.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -1657,7 +1679,31 @@ fun CanonicalLendingScreen(
                         modifier = Modifier.fillMaxWidth().testTag("lending_person_selector"),
                         verticalArrangement = Arrangement.spacedBy(MyFinHubSpacing.xs),
                     ) {
-                        Text("Πρόσωπα", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (viewingArchive) "Αρχείο προσώπων" else "Πρόσωπα",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (archivedPeople.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    showArchived = !viewingArchive
+                                    query = ""
+                                    selectedPerson = null
+                                    settlementPerson = null
+                                    writeOffPerson = null
+                                    actionFilter = "all"
+                                    peopleLimit = 24
+                                    historyLimit = 30
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                    .testTag("lending_archive_toggle"),
+                            ) {
+                                Text(if (viewingArchive)
+                                    "Ενεργά πρόσωπα (${allPeople.size - archivedPeople.size})"
+                                else "Αρχείο (${archivedPeople.size})")
+                            }
+                        }
                         MyFinHubSearchField(
                             value = query,
                             onValueChange = { query = it; peopleLimit = 24 },
@@ -1670,6 +1716,14 @@ fun CanonicalLendingScreen(
                                 modifier = Modifier.testTag("lending_all_people"),
                             ) { Text("Προβολή όλων των προσώπων") }
                         }
+                    }
+                }
+                if (archivedPeople.isNotEmpty() && displayedPeople.isEmpty()) {
+                    item {
+                        Text(
+                            "Δεν υπάρχουν πρόσωπα σε αυτή τη λίστα με την τρέχουσα αναζήτηση.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 itemsIndexed(
