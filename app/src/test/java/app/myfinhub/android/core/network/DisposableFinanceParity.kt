@@ -502,8 +502,15 @@ internal suspend fun runDisposableLargeFinanceTransport(
     val seedReceipt = success("large fixture seed", setupApi.saveMutableState(session, staged, initial.revision))
     var current = success("large fixture readback", setupApi.loadFinanceData(session))
     assertEquals(seedReceipt.revision, current.revision)
-    assertEquals(expectedEvents, current.document.state["events"])
-    assertEquals(original.raw["seed"], current.document.raw["seed"])
+    // The pinned Web JSON serializer may represent Kotlin's 0.0 as 0.
+    // Reuse the production receipt comparator: exact numeric equality, same
+    // object fields, ordered arrays, and identical strings/booleans/nulls.
+    val persistedEvents = requireNotNull(current.document.state["events"])
+    assertTrue("Seeded events must preserve every field and ordered entry",
+        sameExpenseSnapshot(expectedEvents, persistedEvents))
+    val persistedSeed = requireNotNull(current.document.raw["seed"])
+    assertTrue("Immutable seed must remain unchanged",
+        sameExpenseSnapshot(requireNotNull(original.raw["seed"]), persistedSeed))
 
     repeat(3) { index ->
         val before = current.document
@@ -516,8 +523,12 @@ internal suspend fun runDisposableLargeFinanceTransport(
         assertEquals(current.revision.toBigInteger() + java.math.BigInteger.ONE, receipt.revision.toBigInteger())
         current = success("large metadata readback", measuredApi.loadFinanceData(session))
         assertEquals(receipt.revision, current.revision)
-        assertEquals(expectedEvents, current.document.state["events"])
-        assertEquals(original.raw["seed"], current.document.raw["seed"])
+        // Subsequent reads come from the same server serialization path:
+        // demand strict equality with the validated server-side baseline.
+        assertTrue("Metadata save changed the persisted event array",
+            persistedEvents == current.document.state["events"])
+        assertTrue("Metadata save changed the immutable seed",
+            persistedSeed == current.document.raw["seed"])
         assertEquals(label, current.document.settingsObject().obj("accountNames").string("qa-cash"))
     }
 }

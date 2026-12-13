@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate isolated 3000-added-event finance transport scenario at exact head and compare full-state body sizes and call durations separately from small parity workload. Retain revision/history preconditions and no implicit retry; no production network or physical acceptance claim.
+- [ ] Verify repaired large-fixture seed equality and three exact server readbacks at new #663 head; compare isolated call times/body sizes only after complete evidence. If still mismatched, diagnose actual data difference without relaxing invariants.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #662 isolated small-fixture HTTP evidence integrated; large-history transport diagnostic candidate pending CI. Full physical acceptance remains incomplete.
+Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #662 small-fixture HTTP evidence integrated; #663 large-history initial equality assertion failed and test repair pending CI. Full physical acceptance remains incomplete.
 
 
 ## Active Web parity progress
