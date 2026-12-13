@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Verify repaired large-fixture seed equality and three exact server readbacks at new #663 head; compare isolated call times/body sizes only after complete evidence. If still mismatched, diagnose actual data difference without relaxing invariants.
+- [ ] Validate native HTTP read cancellation and preserved write-preflight/ambiguous-write semantics on exact head. Large fixture transport evidence is integrated; backend optimization requires separate authorization/contract and physical S24 remains unverified.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #662 small-fixture HTTP evidence integrated; #663 large-history initial equality assertion failed and test repair pending CI. Full physical acceptance remains incomplete.
+Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #663 large-fixture transport proof integrated, all postmerge gates green. Cancellable native HTTP GET candidate pending CI; full physical acceptance remains incomplete.
 
 
 ## Active Web parity progress

@@ -7,8 +7,12 @@ import app.myfinhub.android.core.data.CanonicalFinanceDocument
 import app.myfinhub.android.core.data.CanonicalFinanceEnvelope
 import app.myfinhub.android.core.data.CanonicalWriteReceipt
 import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -20,10 +24,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 private val ACCOUNT_METADATA_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
 
@@ -518,16 +524,19 @@ class OkHttpMyFinHubApi internal constructor(
                         grant.headerValue()?.let { header("X-MyFinHub-Android-Unlock", it) }
                     }.build()
                 } else request
-                client.newCall(outbound).execute().use { response ->
+                val call = client.newCall(outbound)
+                val readOnly = request.method == "GET"
+                val consume: (Response) -> ApiResult<T> = consume@{ response ->
                     val status = response.code
                     val body = response.body.string()
+                    if (readOnly) coroutineContext.ensureActive()
                     if (appLockAuthority != null && (grant == null || !appLockAuthority.isCurrent(grant))) {
-                        return@withContext appLockRequired()
+                        return@consume appLockRequired()
                     }
                     val lockCode = if (status == 423 || status == 503) safeFinanceErrorMetadata(body).first else null
                     if (status == 423 || (status == 503 && lockCode in setOf("APP_LOCK_UNAVAILABLE", "APP_LOCK_NOT_MIGRATED", "APP_LOCK_INVALID_RESPONSE"))) {
                         if (grant != null) appLockAuthority?.reject(grant)
-                        return@withContext appLockRequired(status, lockCode ?: "APP_LOCK_REQUIRED")
+                        return@consume appLockRequired(status, lockCode ?: "APP_LOCK_REQUIRED")
                     }
                     when {
                         response.isSuccessful -> safeParse(status, body, parse)
@@ -591,6 +600,11 @@ class OkHttpMyFinHubApi internal constructor(
                         else -> ApiResult.Failure(ApiFailureKind.SERVER, statusCode = status)
                     }
                 }
+                // Cancel only read transport (including write-preflight GET).
+                // A dispatched money write must keep its existing one-attempt,
+                // ambiguous-receipt recovery semantics.
+                if (readOnly) executeCancellableRead(call, consume)
+                else call.execute().use { consume(it) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: IOException) {
@@ -605,6 +619,26 @@ class OkHttpMyFinHubApi internal constructor(
         if (result is ApiResult.Failure && result.kind == ApiFailureKind.APP_LOCK_REQUIRED) return result
         if (appLockAuthority != null && (grant == null || !appLockAuthority.isCurrent(grant))) return appLockRequired()
         return result
+    }
+
+    /**
+     * Called on IO. Keep the synchronous OkHttp path and register cancellation
+     * before executing, through response consumption and parsing. Cancellation
+     * can close an in-flight socket instead of waiting for the call timeout.
+     */
+    private suspend fun <T> executeCancellableRead(
+        call: Call,
+        consume: (Response) -> ApiResult<T>,
+    ): ApiResult<T> = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { call.cancel() }
+        if (!continuation.isActive) return@suspendCancellableCoroutine
+        val result = try {
+            call.execute().use { consume(it) }
+        } catch (failure: Exception) {
+            continuation.resumeWithException(failure)
+            return@suspendCancellableCoroutine
+        }
+        continuation.resume(result)
     }
 
     /** Bounded response metadata only; never display the raw server error or finance payload. */
