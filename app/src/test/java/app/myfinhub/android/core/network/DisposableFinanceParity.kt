@@ -469,3 +469,55 @@ internal suspend fun runDisposableFinanceParity(
     assertEquals(CanonicalExpenseClass.UNCLASSIFIED,childAllocation().classification)
     checkFlow(430,-430,0)
 }
+ 
+
+/** Three measured metadata-only saves of a large, entirely synthetic mutable
+ * ledger, after the existing parity proof. Fixture setup uses the unmeasured
+ * client; never call this from production or a developer's real account.
+ */
+internal suspend fun runDisposableLargeFinanceTransport(
+    setupApi: MyFinHubApi, measuredApi: MyFinHubApi, session: AuthSession,
+) {
+    check(System.getenv("RUNNER_ENVIRONMENT") == "github-hosted" &&
+        System.getenv("GITHUB_ACTIONS") == "true" &&
+        System.getenv("MYFINHUB_RUN_ISOLATED_FINANCE_PARITY") == "1")
+    fun <T> success(label: String, result: ApiResult<T>): T =
+        (result as? ApiResult.Success<T>)?.value ?: error(
+            "$label: finance request failed (${(result as? ApiResult.Failure)?.kind}, HTTP ${(result as? ApiResult.Failure)?.statusCode})")
+    val initial = success("large fixture baseline", setupApi.loadFinanceData(session))
+    val original = initial.document
+    val existing = original.state.array("events")
+    val templateId = "qa-scale-0"
+    val now = Instant.now().toString()
+    val templateDocument = createCanonicalTransactionEntryMutation(original,
+        CanonicalTransactionEntryDraft(kind = "expense", date = "2026-10-28", amount = 0.01,
+            note = "Synthetic scale expense", category = "Synthetic expense", accountId = "qa-cash"),
+        templateId, now).apply(original)
+    val template = templateDocument.state.array("events").filterIsInstance<JsonObject>()
+        .single { it.string("id") == templateId }
+    val added = List(3_000) { index -> template.updated("id", JsonPrimitive("qa-scale-$index")) }
+    check(existing.filterIsInstance<JsonObject>().none { it.string("id")?.startsWith("qa-scale-") == true })
+    val expectedEvents = JsonArray(existing + added)
+    val staged = original.withMutableState(original.state.updated("events", expectedEvents), now)
+    val seedReceipt = success("large fixture seed", setupApi.saveMutableState(session, staged, initial.revision))
+    var current = success("large fixture readback", setupApi.loadFinanceData(session))
+    assertEquals(seedReceipt.revision, current.revision)
+    assertEquals(expectedEvents, current.document.state["events"])
+    assertEquals(original.raw["seed"], current.document.raw["seed"])
+
+    repeat(3) { index ->
+        val before = current.document
+        val settings = before.settingsObject()
+        val accountNames = settings.obj("accountNames")
+        val label = "Synthetic scale metadata ${index + 1}"
+        val nextSettings = settings.updated("accountNames", accountNames.updated("qa-cash", JsonPrimitive(label)))
+        val candidate = before.withMutableState(before.state.updated("settings", nextSettings), Instant.now().toString())
+        val receipt = success("large metadata save", measuredApi.saveMutableState(session, candidate, current.revision))
+        assertEquals(current.revision.toBigInteger() + java.math.BigInteger.ONE, receipt.revision.toBigInteger())
+        current = success("large metadata readback", measuredApi.loadFinanceData(session))
+        assertEquals(receipt.revision, current.revision)
+        assertEquals(expectedEvents, current.document.state["events"])
+        assertEquals(original.raw["seed"], current.document.raw["seed"])
+        assertEquals(label, current.document.settingsObject().obj("accountNames").string("qa-cash"))
+    }
+}
