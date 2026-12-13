@@ -114,13 +114,16 @@ def safe_finance_stages(report: Path) -> list[str]:
         return []
 
 
-def safe_finance_http_summary(report: Path) -> list[str]:
+def safe_finance_http_summary(report: Path, large: bool = False) -> list[str]:
     """Only fixed routes and bounded numeric body sizes/timings may leave JUnit."""
     routes = ("HISTORY_GET", "DATA_PUT", "DATA_GET")
     samples: dict[str, list[tuple[int, int, int]]] = {route: [] for route in routes}
     output = ET.parse(report).getroot().findtext("system-out", "")
+    marker = "ISOLATED_FINANCE_HTTP_LARGE" if large else "ISOLATED_FINANCE_HTTP"
+    if large and output.splitlines().count("ISOLATED_FINANCE_LARGE=PASS") != 1:
+        raise RuntimeError("The isolated large finance scenario did not execute successfully")
     for route, elapsed, sent, received in re.findall(
-        r"(?m)^ISOLATED_FINANCE_HTTP=(HISTORY_GET|DATA_PUT|DATA_GET) "
+        rf"(?m)^{marker}=(HISTORY_GET|DATA_PUT|DATA_GET) "
         r"([0-9]{1,12}) ([0-9]{1,10}) ([0-9]{1,10})$", output,
     ):
         sample = (int(elapsed), int(sent), int(received))
@@ -129,6 +132,8 @@ def safe_finance_http_summary(report: Path) -> list[str]:
         samples[route].append(sample)
     if any(not values for values in samples.values()):
         raise RuntimeError("Missing complete isolated finance HTTP observations")
+    if large and any(len(values) != 3 for values in samples.values()):
+        raise RuntimeError("Expected three complete large finance call observations per route")
     summary = []
     for route in routes:
         values = samples[route]
@@ -291,6 +296,9 @@ def main(web: Path, finance_parity: bool = False) -> None:
                 print("Isolated finance stages entered: " + ", ".join(safe_finance_stages(report)))
                 print("Isolated finance HTTP diagnostics (successful calls; loopback, not WAN/device timing):")
                 for line in safe_finance_http_summary(report):
+                    print(line)
+                print("Isolated large finance HTTP diagnostics (3000 added mutable events; three metadata saves):")
+                for line in safe_finance_http_summary(report, large=True):
                     print(line)
                 print("PASS: executed actual Kotlin grouped, loan and recurring-cycle finance parity against isolated v1.7.6 source")
             else:

@@ -107,6 +107,28 @@ class IsolatedRunnerSafetyTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 safe_finance_http_summary(report)
 
+    def test_large_http_summary_separates_fixture_sizes_and_requires_complete_proof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "test.xml"
+            samples = (
+                "ISOLATED_FINANCE_HTTP_LARGE=HISTORY_GET 1000 0 120\n"
+                "ISOLATED_FINANCE_HTTP_LARGE=DATA_PUT 5000 200000 100\n"
+                "ISOLATED_FINANCE_HTTP_LARGE=DATA_GET 7000 0 250000\n"
+            )
+            small = (
+                "ISOLATED_FINANCE_HTTP=HISTORY_GET 1000 0 120\n"
+                "ISOLATED_FINANCE_HTTP=DATA_PUT 5000 2000 100\n"
+                "ISOLATED_FINANCE_HTTP=DATA_GET 7000 0 2500\n"
+            )
+            marker = "ISOLATED_FINANCE_LARGE=PASS\n"
+            report.write_text("<testsuite><system-out>" + small + samples * 3 + marker + "</system-out></testsuite>")
+            self.assertTrue(all("n=3," in line for line in safe_finance_http_summary(report, large=True)))
+            self.assertTrue(all("n=1," in line for line in safe_finance_http_summary(report)))
+            for invalid in (samples * 3, samples * 2 + marker, samples * 4 + marker):
+                report.write_text("<testsuite><system-out>" + small + invalid + "</system-out></testsuite>")
+                with self.assertRaises(RuntimeError):
+                    safe_finance_http_summary(report, large=True)
+
     def test_report_must_prove_execution_not_skip_or_empty_suite(self):
         name = "nativeIndependentLockAgainstRealLocalStack"
         with tempfile.TemporaryDirectory() as tmp:

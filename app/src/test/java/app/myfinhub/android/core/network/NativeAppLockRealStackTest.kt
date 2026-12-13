@@ -200,6 +200,12 @@ class NativeAppLockRealStackTest {
                 val measuredFinance = OkHttpMyFinHubApi(configuration, measuredClient, authority)
                 runDisposableFinanceParity(measuredFinance, owner, readback)
                 println("ISOLATED_FINANCE_PARITY=PASS")
+                val largeClient = client.newBuilder()
+                    .eventListenerFactory { call -> isolatedFinanceHttpListener(call, transportListener, large = true) }
+                    .build()
+                val largeFinance = OkHttpMyFinHubApi(configuration, largeClient, authority)
+                runDisposableLargeFinanceTransport(finance, largeFinance, owner)
+                println("ISOLATED_FINANCE_LARGE=PASS")
             }
             lockSuccess("real touch", lock.touch(owner, verified))
             lockSuccess("real lock", lock.revoke(owner, verified))
@@ -391,7 +397,9 @@ class NativeAppLockRealStackTest {
  * Body byte counts are reported by OkHttp, not TCP/TLS wire totals.
  * No headers, payloads, URLs, identifiers or failure details leave the listener.
  */
-private fun isolatedFinanceHttpListener(call: Call, transport: EventListener): EventListener {
+private fun isolatedFinanceHttpListener(
+    call: Call, transport: EventListener, large: Boolean = false,
+): EventListener {
     val request = call.request()
     val url = request.url
     if (url.scheme != "http" || url.host != "127.0.0.1" || url.port != 4317 ||
@@ -427,7 +435,8 @@ private fun isolatedFinanceHttpListener(call: Call, transport: EventListener): E
         override fun callEnd(call: Call) {
             if (status !in 200..299) return
             val micros = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - started)
-            println("ISOLATED_FINANCE_HTTP=$route $micros $sent $received")
+            val marker = if (large) "ISOLATED_FINANCE_HTTP_LARGE" else "ISOLATED_FINANCE_HTTP"
+            println("$marker=$route $micros $sent $received")
         }
 
         override fun callFailed(call: Call, ioe: IOException) {
