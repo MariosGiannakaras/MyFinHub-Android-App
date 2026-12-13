@@ -3,6 +3,8 @@ package app.myfinhub.android.feature.money
 import app.myfinhub.android.core.data.UNSUPPORTED_GENERIC_LOAN_SETTLEMENT_MESSAGE
 import app.myfinhub.android.core.data.CanonicalLoanPrincipalProjection
 import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.CanonicalLendingArchiveReview
+import app.myfinhub.android.core.data.reviewLendingArchive
 import app.myfinhub.android.core.data.string
 import app.myfinhub.android.app.LoanLiabilityEditorReview
 import app.myfinhub.android.app.LoanLiabilityEditorAction
@@ -1570,6 +1572,7 @@ fun CanonicalLendingScreen(
     lendingDocument: app.myfinhub.android.core.data.CanonicalFinanceDocument? = null,
     onConfirmLendingPlan: ((app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit)? = null,
     onWriteOff: ((app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit)? = null,
+    onSetArchive: ((CanonicalLendingArchiveReview) -> Unit)? = null,
 ) {
     val amountsVisible = rememberAmountVisibilityPreference()
     var query by rememberSaveable { mutableStateOf("") }
@@ -1577,6 +1580,7 @@ fun CanonicalLendingScreen(
     var settlementPerson by rememberSaveable { mutableStateOf<String?>(null) }
     var writeOffPerson by rememberSaveable { mutableStateOf<String?>(null) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    var archiveReview by remember { mutableStateOf<CanonicalLendingArchiveReview?>(null) }
     var actionFilter by rememberSaveable { mutableStateOf("all") }
     var peopleLimit by rememberSaveable { mutableStateOf(24) }
     var historyLimit by rememberSaveable { mutableStateOf(30) }
@@ -1595,6 +1599,14 @@ fun CanonicalLendingScreen(
         query.isBlank() || it.contains(query.trim(), ignoreCase = true)
     }
     val focusPerson = selectedPerson?.takeIf { it in scopedPeople }
+    val availableArchiveReview = remember(lendingDocument, focusPerson, viewingArchive, onSetArchive != null) {
+        if (onSetArchive == null || lendingDocument == null || focusPerson == null) null
+        else runCatching { lendingDocument.reviewLendingArchive(focusPerson, !viewingArchive) }.getOrNull()
+    }
+    // Never silently recapture a changed source after opening confirmation.
+    LaunchedEffect(availableArchiveReview) {
+        if (archiveReview != availableArchiveReview) archiveReview = null
+    }
     // A synchronized archive change must not leave a previously selected
     // person, settlement panel or destructive dialog active in the wrong list.
     LaunchedEffect(viewingArchive, focusPerson) {
@@ -1797,6 +1809,28 @@ fun CanonicalLendingScreen(
                                 )
                             }
                             if (person == focusPerson) {
+                                if (availableArchiveReview != null && onSetArchive != null) {
+                                    if (archiveReview == availableArchiveReview) {
+                                        CanonicalLendingArchiveConfirmation(
+                                            person = person,
+                                            archiving = availableArchiveReview.archived,
+                                            enabled = !mutationBlocked,
+                                            onCancel = { archiveReview = null },
+                                            onConfirm = {
+                                                archiveReview = null
+                                                onSetArchive(availableArchiveReview)
+                                            },
+                                        )
+                                    } else {
+                                        TextButton(
+                                            onClick = { archiveReview = availableArchiveReview },
+                                            enabled = !mutationBlocked,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .heightIn(min = MyFinHubDesignMetrics.minimumTouchTarget)
+                                                .testTag("lending_archive_open"),
+                                        ) { Text(if (viewingArchive) "Επαναφορά προσώπου" else "Αρχειοθέτηση προσώπου") }
+                                    }
+                                }
                                 state.confirmedLendingPlans.filter { it.person == person }
                                     .forEach { confirmedPlan ->
                                         CanonicalConfirmedLendingPlanDetails(

@@ -2,6 +2,14 @@ package app.myfinhub.android.feature.money
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import app.myfinhub.android.core.data.CanonicalFinanceDocument
+import app.myfinhub.android.core.data.CanonicalLendingArchiveReview
+import app.myfinhub.android.core.data.SetCanonicalLendingArchive
+import app.myfinhub.android.app.projectCanonicalProduct
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
@@ -203,4 +211,55 @@ class S7DebtSurfaceTest {
             .performScrollToNode(hasTestTag("lending_record_repayment"))
         composeRule.onNodeWithTag("lending_record_repayment").assertIsDisplayed()
     }
+
+    @Test
+    fun archiveAndRestoreRequireExplicitConfirmationAndPreserveRepayment() {
+        val initial = CanonicalFinanceDocument(Json.parseToJsonElement(
+            """{"seed":{"lending":[{"person":"Νίκος","outstanding":80,"entries":[]}]},"state":{"events":[]}}"""
+        ).jsonObject)
+        val document = mutableStateOf(initial)
+        val blocked = mutableStateOf(false)
+        val date = LocalDate.parse("2026-12-13")
+        val actions = mutableListOf<CanonicalLendingArchiveReview>()
+        var repaid: LendingItem? = null
+        composeRule.setContent {
+            MyFinHubTheme {
+                val money = projectCanonicalProduct(document.value, date).moneyState
+                CanonicalLendingScreen(
+                    state = money, onBack = {}, lendingDocument = document.value,
+                    mutationBlocked = blocked.value, onRecordRepayment = { repaid = it },
+                    onSetArchive = {
+                        actions.add(it)
+                        document.value = SetCanonicalLendingArchive(it, "2026-12-13T10:00:00Z").apply(document.value)
+                    },
+                )
+            }
+        }
+        fun tap(tag: String) {
+            composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).performClick()
+        }
+        tap("lending_select_person")
+        tap("lending_archive_open")
+        tap("lending_archive_cancel")
+        composeRule.runOnIdle { assertEquals(0, actions.size) }
+        tap("lending_archive_open")
+        composeRule.runOnIdle { blocked.value = true }
+        composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasTestTag("lending_archive_confirm"))
+        composeRule.onNodeWithTag("lending_archive_confirm").assertIsNotEnabled()
+        composeRule.runOnIdle { blocked.value = false }
+        tap("lending_archive_confirm")
+        composeRule.runOnIdle { assertEquals(true, actions.single().archived) }
+        tap("lending_archive_toggle")
+        tap("lending_select_person")
+        tap("lending_record_repayment")
+        composeRule.runOnIdle { assertEquals(80.0, repaid?.amount ?: -1.0, 0.001) }
+        tap("lending_archive_open")
+        tap("lending_archive_confirm")
+        composeRule.runOnIdle {
+            assertEquals(listOf(true, false), actions.map { it.archived })
+            assertEquals(80.0, projectCanonicalProduct(document.value, date).moneyState.lendingReceivable, 0.001)
+        }
+    }
+
 }

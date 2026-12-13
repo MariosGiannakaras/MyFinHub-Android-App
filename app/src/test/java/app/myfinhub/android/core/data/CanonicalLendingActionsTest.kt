@@ -104,4 +104,57 @@ class CanonicalLendingActionsTest {
         assertTrue(runCatching { doc.reviewLendingPlan("Alex",today,"2026-08-16",1000,3,1) }.isFailure)
         assertTrue(runCatching { doc.reviewLendingPlan("Alex",today,today,2,3,1) }.isFailure)
     }
+
+    @Test fun archiveAndRestoreAreNonPostingExactAndDurablyReplayable() {
+        val doc = finance()
+        val reviewed = SetCanonicalLendingArchive(doc.reviewLendingArchive("Alex", true), now)
+        val intent = PendingCanonicalMutationIntent.fromMutation(reviewed, "archive")
+        val saved = applyValidatedPendingMutations(doc, listOf(intent))
+        assertEquals(JsonArray(listOf(JsonPrimitive("Alex"))), saved.settingsObject()["archivedLendingPeople"])
+        assertEquals(doc.seed, saved.seed)
+        assertEquals(doc.state, saved.state.updated("settings", doc.state["settings"]))
+        assertEquals(doc.canonicalLendingPersonRows(), saved.canonicalLendingPersonRows())
+        assertEquals(doc.canonicalLendingHistoryRows(today), saved.canonicalLendingHistoryRows(today))
+        assertEquals(doc.accountBalances(today), saved.accountBalances(today))
+        assertEquals(doc.monthlyFlow("2026-08"), saved.monthlyFlow("2026-08"))
+        assertTrue(intent.isSatisfiedBy(saved))
+        assertEquals(saved, intent.asMutation().apply(saved))
+        val restore = PendingCanonicalMutationIntent.fromMutation(
+            SetCanonicalLendingArchive(saved.reviewLendingArchive("Alex", false), now), "restore")
+        val queue = compactPendingMutationIntents(listOf(intent), restore)
+        assertEquals(listOf(intent, restore), queue)
+        assertEquals(listOf(intent), nextPendingReplayBatch(queue, false))
+        assertEquals(listOf(restore), reconcileSatisfiedPendingMutations(saved, queue))
+        assertEquals(listOf(intent), undoLatestNeverSentPendingMutation(queue))
+        val restored = restore.asMutation().apply(saved)
+        assertEquals(JsonArray(emptyList()), restored.settingsObject()["archivedLendingPeople"])
+        assertTrue(restore.isSatisfiedBy(restored))
+        assertFalse(intent.isSatisfiedBy(restored))
+        assertEquals(doc.canonicalLendingPersonRows(), restored.canonicalLendingPersonRows())
+    }
+
+    @Test fun archiveRejectsStaleMalformedOrUnknownTargetAndPreservesConcurrentUnrelatedSettings() {
+        val doc = finance()
+        val mutation = SetCanonicalLendingArchive(doc.reviewLendingArchive("Alex", true), now)
+        fun withArchive(value: kotlinx.serialization.json.JsonElement) =
+            doc.withMutableState(doc.state.updated("settings",
+                doc.settingsObject().updated("archivedLendingPeople", value)), now)
+        assertTrue(runCatching { doc.reviewLendingArchive("alex", true) }.isFailure)
+        assertTrue(runCatching { doc.reviewLendingArchive("Ghost", true) }.isFailure)
+        assertTrue(runCatching { doc.reviewLendingArchive("Alex", false) }.isFailure)
+        val conflict = withArchive(JsonArray(listOf(JsonPrimitive("Another"))))
+        assertTrue(runCatching { mutation.apply(conflict) }.isFailure)
+        assertFalse(mutation.satisfiedBy(conflict))
+        val malformed = withArchive(JsonArray(listOf(JsonPrimitive(7))))
+        assertTrue(runCatching { malformed.reviewLendingArchive("Alex", true) }.isFailure)
+        assertTrue(runCatching { mutation.apply(malformed) }.isFailure)
+        val unrelated = doc.withMutableState(doc.state.updated("settings",
+            doc.settingsObject().updated("monthlyBudget", JsonPrimitive(987))), now)
+        assertEquals(987.0, mutation.apply(unrelated).settingsObject().number("monthlyBudget")!!, 0.0)
+        val missing = CanonicalFinanceDocument(Json.parseToJsonElement(
+            """{"seed":{},"state":{"events":[]}}"""
+        ).jsonObject)
+        assertTrue(runCatching { mutation.apply(missing) }.isFailure)
+    }
+
 }

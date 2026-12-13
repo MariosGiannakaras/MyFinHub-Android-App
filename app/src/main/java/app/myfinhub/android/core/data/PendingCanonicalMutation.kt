@@ -69,6 +69,7 @@ enum class PendingMutationKind {
     RECURRING_PRICE_EDIT,
     RECURRING_DEFINITION_EDIT,
     EXPENSE_ANALYSIS_EDIT,
+    SET_LENDING_ARCHIVE,
 }
 
 data class PendingCanonicalMutationIntent(
@@ -252,6 +253,10 @@ data class PendingCanonicalMutationIntent(
             linkedFee = payload["linkedFee"]?.let { it as JsonObject },
             reconciliationReview = payload["reconciliationReview"]?.let { it as JsonObject },
             lendingWriteOffReview = payload["lendingWriteOffReview"]?.let { it as JsonObject },
+        )
+        PendingMutationKind.SET_LENDING_ARCHIVE -> SetCanonicalLendingArchive(
+            review = CanonicalLendingArchiveReview.fromJson(payload.obj("review")),
+            nowIso = payload.string("nowIso").orEmpty(),
         )
         PendingMutationKind.CONFIRM_LENDING_PLAN -> ConfirmCanonicalLendingPlan(
             review = CanonicalLendingPlanReview.fromJson(payload.obj("review")),
@@ -662,6 +667,8 @@ data class PendingCanonicalMutationIntent(
         } else {
             runCatching { document.canonicalAppendSatisfied(payload.obj("event")) }.getOrDefault(false)
         }
+        PendingMutationKind.SET_LENDING_ARCHIVE ->
+            runCatching { (asMutation() as SetCanonicalLendingArchive).satisfiedBy(document) }.getOrDefault(false)
         PendingMutationKind.CONFIRM_LENDING_PLAN ->
             runCatching { (asMutation() as ConfirmCanonicalLendingPlan).satisfiedBy(document) }.getOrDefault(false)
         PendingMutationKind.EDIT_ACTIVITY -> if ("expectedLinkedFee" in payload || "linkedFeeCorrection" in payload) {
@@ -999,6 +1006,12 @@ data class PendingCanonicalMutationIntent(
                     },
                 ),
                 syncState = syncState,
+            )
+            is SetCanonicalLendingArchive -> PendingCanonicalMutationIntent(
+                intentId = intentId, kind = PendingMutationKind.SET_LENDING_ARCHIVE,
+                payload = JsonObject(mapOf(
+                    "review" to mutation.review.toJson(), "nowIso" to JsonPrimitive(mutation.nowIso),
+                )), syncState = syncState,
             )
             is ConfirmCanonicalLendingPlan -> PendingCanonicalMutationIntent(
                 intentId = intentId, kind = PendingMutationKind.CONFIRM_LENDING_PLAN,
@@ -1516,9 +1529,13 @@ internal fun nextPendingReplayBatch(
     val eligible = if (includeNeedsReview) pending else pending.takeWhile {
         it.syncState == PendingMutationSyncState.NEVER_SENT
     }
-    if (eligible.firstOrNull()?.kind?.isAtomicFinanceRecipe() == true) return eligible.take(1)
-    return eligible.takeWhile { !it.kind.isAtomicFinanceRecipe() }
+    if (eligible.firstOrNull()?.kind?.requiresOwnReplayBatch() == true) return eligible.take(1)
+    return eligible.takeWhile { !it.kind.requiresOwnReplayBatch() }
 }
+
+// Archive -> restore must not collapse into one receipt with no visible intermediate state.
+private fun PendingMutationKind.requiresOwnReplayBatch() =
+    isAtomicFinanceRecipe() || this == PendingMutationKind.SET_LENDING_ARCHIVE
 
 private fun PendingMutationKind.isAtomicFinanceRecipe() =
     this == PendingMutationKind.SHARED_PURCHASE || this == PendingMutationKind.LOAN_LIABILITY_PAYMENT ||
