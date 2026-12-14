@@ -1586,9 +1586,10 @@ fun CanonicalLendingScreen(
     var historyLimit by rememberSaveable { mutableStateOf(30) }
     // The canonical person rows are the source of receivable balances; historical
     // rows only provide independently auditable movements, never synthetic balances.
+    val historyPeople = state.lendingHistory.map { it.personLabel }.toSet()
     val allPeople = (
         state.lendingItems.map { it.personLabel } +
-            state.lendingHistory.map { it.personLabel } + state.archivedLendingPeople
+            historyPeople + state.knownLendingPeople + state.archivedLendingPeople
     ).filter { it.isNotBlank() }.distinct().sortedBy {
         it.lowercase(Locale.forLanguageTag("el-GR"))
     }
@@ -1756,8 +1757,12 @@ fun CanonicalLendingScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(person, style = MaterialTheme.typography.titleMedium)
                                         Text(
-                                            if (balance == null) "Ιστορικό χωρίς ενεργή απαίτηση"
-                                            else "Ενεργή απαίτηση",
+                                            when {
+                                                balance != null -> "Ενεργή απαίτηση"
+                                                person in state.knownLendingPeople && person !in historyPeople ->
+                                                    "Χωρίς ενεργή απαίτηση"
+                                                else -> "Ιστορικό χωρίς ενεργή απαίτηση"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

@@ -262,4 +262,57 @@ class S7DebtSurfaceTest {
         }
     }
 
+    @Test
+    fun zeroBalanceSeedPersonRemainsSelectableAfterArchiveAndRestoreWithoutRepayment() {
+        val document = mutableStateOf(CanonicalFinanceDocument(Json.parseToJsonElement(
+            """{"seed":{"lending":[{"person":"Μάρκος","outstanding":0,"entries":[]}]},"state":{"events":[]}}"""
+        ).jsonObject))
+        val date = LocalDate.parse("2026-12-14")
+        var newLendingPerson: String? = null
+        val actions = mutableListOf<Boolean>()
+        composeRule.setContent {
+            MyFinHubTheme {
+                CanonicalLendingScreen(
+                    state = projectCanonicalProduct(document.value, date).moneyState,
+                    onBack = {}, lendingDocument = document.value,
+                    onRecordLending = { newLendingPerson = it },
+                    onSetArchive = {
+                        actions.add(it.archived)
+                        document.value = SetCanonicalLendingArchive(it, "2026-12-14T10:00:00Z").apply(document.value)
+                    },
+                )
+            }
+        }
+        fun tap(tag: String) {
+            composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).performClick()
+        }
+        fun assertPersonWithoutRepayment() {
+            composeRule.onNodeWithTag("lending_archive_list").performScrollToNode(hasText("Μάρκος"))
+            composeRule.onNodeWithText("Μάρκος").assertIsDisplayed()
+            composeRule.onNodeWithText("Χωρίς ενεργή απαίτηση").assertIsDisplayed()
+            tap("lending_select_person")
+            composeRule.onNodeWithTag("lending_record_repayment").assertDoesNotExist()
+        }
+        assertPersonWithoutRepayment()
+        tap("lending_archive_open")
+        tap("lending_archive_confirm")
+        tap("lending_archive_toggle")
+        assertPersonWithoutRepayment()
+        tap("lending_archive_open")
+        tap("lending_archive_confirm")
+        assertPersonWithoutRepayment()
+        tap("lending_record_new")
+        composeRule.runOnIdle {
+            assertEquals(listOf(true, false), actions)
+            assertEquals("Μάρκος", newLendingPerson)
+            val money = projectCanonicalProduct(document.value, date).moneyState
+            assertEquals(setOf("Μάρκος"), money.knownLendingPeople)
+            assertEquals(0.0, money.lendingReceivable, 0.001)
+            assertEquals(0, money.lendingItems.size)
+            assertEquals(0, money.lendingHistory.size)
+            assertEquals(0, money.archivedLendingPeople.size)
+        }
+    }
+
 }

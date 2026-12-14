@@ -1049,7 +1049,8 @@ internal fun MyFinHubAppContent(
                                 person.isNotBlank() && (
                                     moneyState.lendingItems.any { it.personLabel == person } ||
                                     moneyState.lendingHistory.any { it.personLabel == person } ||
-                                    person in moneyState.archivedLendingPeople
+                                    person in moneyState.archivedLendingPeople ||
+                                    person in moneyState.knownLendingPeople
                                 )
                             ) {
                                 onQuickEntryAction(QuickEntryAction.Reset)

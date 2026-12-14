@@ -93,6 +93,10 @@ class WebLoanLendingSavingsMoneyProjectionTest {
         val expected = projectCanonicalProduct(ordinary, date).moneyState
         assertEquals(setOf("Άννα", "Μάρκος"), actual.archivedLendingPeople)
         assertTrue(expected.archivedLendingPeople.isEmpty())
+        assertEquals(setOf("Άννα", "Μάρκος", "7"), actual.knownLendingPeople)
+        assertEquals(actual.knownLendingPeople, expected.knownLendingPeople)
+        assertTrue(actual.lendingItems.none { it.personLabel == "Μάρκος" })
+        assertTrue(actual.lendingHistory.none { it.personLabel == "Μάρκος" })
         assertEquals(expected.lendingItems, actual.lendingItems)
         assertEquals(expected.lendingHistory, actual.lendingHistory)
         assertEquals(expected.lendingReceivable, actual.lendingReceivable, 0.001)
