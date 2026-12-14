@@ -5,11 +5,9 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Release interim stable 1.0.4: validate exact-head open source PR on android/stable-1.0.4-release-20261214; clean review and base; mark ready, issue separate guarded main production request, verify signed publication/readback and exact public tag, merge source only after publication and independently audit new APK. No manual owner testing.
-- [ ] Batch D follow-up (7–19,23,25): contextual account history merged; inspect remaining everyday journeys, visual/accessibility and OCR/QR gaps; preserve scope and visibility.
-- [ ] Batch C follow-up (1–6): continue targeted non-security Compose/DI and dead-code cleanup only where evidence warrants.
-- [ ] Batch B follow-up (20–22,24): financial precision, shared contracts, canonical parity and terminology; verify against current Web read-only, fix only demonstrated divergences and preserve finance/security boundaries.
-- [ ] After independent stable artifact verification, continue remaining #672 audit deltas and record all 37 dispositions (improved/fixed, verified-no-change, protected-no-change or blocked). Do not invent physical evidence, speculative fixes or duplicate audits.
+- [ ] Validate and merge combined final-audit checkpoint on android/audit-final-performance-20261214 only after exact-head mandatory CI and independent actual 1.0.4 APK audit; inspect synthetic performance diagnostic and any failing job. Do not request a release.
+- [ ] Complete evidence-backed remaining #672 items (#6, #14, #16, #22, #24, #27, #29 and physical/diagnostic limitations #17, #19, #26–32, #36) with targeted changes only; record final dispositions for every one of 37 items. Preserve protected security, finance and owner display decisions.
+- [ ] Integrated final delta audit and acceptance: all 37 dispositions and required technical checks; only then prepare one final signed stable APK through existing protected release, verify published bytes, and record independent artifact audit. No intermediate release, no owner manual testing.
 
 ## Completed foundations
 
@@ -76,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: Previous D8 stable 1.0.3/10039 verified; #673–#677 integrated and exact-head checks green. Interim stable 1.0.4 release-source checkpoint pending exact-head CI, protected publication and independent APK audit. Physical evidence remains unverified, not owner action.
+Next: Prior 1.0.3 independent artifact verification complete; already-triggered 1.0.4/10040 published, independent audit pending. Finish #672 all 37 items before next final signed stable release. No interim publication or owner test.
 
 
 ## Active Web parity progress

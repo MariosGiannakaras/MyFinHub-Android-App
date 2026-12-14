@@ -9,6 +9,8 @@ on:
       - 'benchmark/**'
       - 'app/src/benchmarkRelease/**'
       - 'app/src/nonMinifiedRelease/**'
+      - 'app/src/main/java/app/myfinhub/android/core/data/CanonicalFinanceDomain.kt'
+      - 'app/src/main/java/app/myfinhub/android/core/data/CanonicalDashboardHistory.kt'
       - 'app/src/main/java/app/myfinhub/android/feature/activity/ActivityUiState.kt'
       - 'app/src/main/java/app/myfinhub/android/feature/activity/ActivityS3Screens.kt'
       - 'scripts/run-hosted-macrobenchmarks.sh'
