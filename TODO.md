@@ -5,8 +5,8 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Validate android/lending-zero-balance-identity-20261214 exact-head hosted checks and merge only with all green and no unresolved review. Reconcile #638 accepted contract by delta; full physical acceptance remains separate (#594). No backend optimization without separate authorization.
-- [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
+- [ ] Complete stable 1.0.3 source PR on android/stable-1.0.3-release-20261214: validate exact-head required CI/finance/PIN/UI checks and review, mark ready, issue separate guarded main production request, verify signed publication and updater readback, then integrate and independently audit new APK. No manual owner testing required.
+- [ ] Physical S24/Play Protect/installed-data continuity/SMS/biometric/accessibility evidence remains unverified (#594); owner explicitly accepts this uncertainty for autonomous stable publication. Actual material defects and technical/release gates remain blocking; no production data test or backend changes.
 
 ## Completed foundations
 
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #668 merged and main checks green; zero-balance lending identity reachability checkpoint pending exact-head CI. Full physical acceptance remains incomplete.
+Next: D8 prior stable 1.0.2/10038 verified; #669 merged and main checks green. New stable 1.0.3 authorized; release-source checkpoint pending exact-head CI, protected publication and independent APK audit. Physical evidence remains unverified, not owner action.
 
 
 ## Active Web parity progress
