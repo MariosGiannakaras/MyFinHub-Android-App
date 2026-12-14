@@ -587,6 +587,7 @@ val physicalActivityItems = buildActivityItems(
     }
     val lendingRows = document.canonicalLendingPersonRows(asOf)
     val lendingHistoryRows = document.canonicalLendingHistoryRows(asOf)
+    val knownLendingPeople = lendingRows.map { it.person }.toSet()
     // Web archive membership matches the exact canonical name, not a fuzzy
     // alias or a numeric coercion. Ignore stale preferences with no source row.
     val archivedLendingNames = document.settingsObject().array("archivedLendingPeople")
@@ -770,6 +771,7 @@ val physicalActivityItems = buildActivityItems(
         confirmedLendingPlans = document.canonicalConfirmedLendingPlanRows(),
         // Web lending history includes settled people and survives zero balances.
         archivedLendingPeople = archivedLendingPeople,
+        knownLendingPeople = knownLendingPeople,
         lendingHistory = lendingHistoryRows.map { row ->
             LendingHistoryItem(
                 id = row.id,

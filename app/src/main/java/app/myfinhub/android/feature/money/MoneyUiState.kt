@@ -207,6 +207,8 @@ data class MoneyUiState(
     val financialPosition: CanonicalFinancialPosition? = null,
     /** Presentation only: known canonical people archived on Web; never filter receivables or mutation limits. */
     val archivedLendingPeople: Set<String> = emptySet(),
+    /** Dated canonical identities, including zero-balance seed rows without movements. Not repayment targets. */
+    val knownLendingPeople: Set<String> = emptySet(),
 )
 
 /**
