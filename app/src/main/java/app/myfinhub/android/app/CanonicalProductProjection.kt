@@ -856,13 +856,20 @@ private fun scheduledKindLabel(kind: String): String = when (kind) {
     else -> "Προγραμματισμένη κίνηση"
 }
 
+// DateTimeFormatter is immutable/thread-safe. Reuse it across the thousands
+// of rows in a product projection, including worker-thread finance preparation.
+private val canonicalProductDateFormatter =
+    DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("el-GR"))
+private val canonicalProductMonthFormatter =
+    DateTimeFormatter.ofPattern("MMM", Locale.forLanguageTag("el-GR"))
+
 internal fun formatCanonicalProductDate(raw: String): String {
     val date = runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() ?: return raw
-    return date.format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("el-GR")))
+    return date.format(canonicalProductDateFormatter)
 }
 
 private fun monthLabel(month: YearMonth): String = month.atDay(1)
-    .format(DateTimeFormatter.ofPattern("MMM", Locale.forLanguageTag("el-GR")))
+    .format(canonicalProductMonthFormatter)
 
 private fun Double.toPlainMoney(): String = if (this % 1.0 == 0.0) {
     toLong().toString()

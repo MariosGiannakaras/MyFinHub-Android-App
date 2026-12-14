@@ -5,9 +5,9 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Validate and merge combined final-audit checkpoint on android/audit-final-performance-20261214 only after exact-head mandatory CI and independent actual 1.0.4 APK audit; inspect synthetic performance diagnostic and any failing job. Do not request a release.
-- [ ] Complete evidence-backed remaining #672 items (#6, #14, #16, #22, #24, #27, #29 and physical/diagnostic limitations #17, #19, #26–32, #36) with targeted changes only; record final dispositions for every one of 37 items. Preserve protected security, finance and owner display decisions.
-- [ ] Integrated final delta audit and acceptance: all 37 dispositions and required technical checks; only then prepare one final signed stable APK through existing protected release, verify published bytes, and record independent artifact audit. No intermediate release, no owner manual testing.
+- [ ] Validate candidate android/audit-final-acceptance-20261214 exact-head mandatory CI, finance/PIN and screenshot/two shards; merge only after clean reviews and stable base. Reconcile #679 optional macrobenchmark rerun and document actual synthetic metrics or exact external blocker. No release request.
+- [ ] Review the 37 per-item dispositions above and finalize any unresolved actionable in-scope findings, required diagnostic evidence and generated tracking. Distinguish candidate CI, physical limitations, and verified-no-change from fixed. Do not invent further work or repeat the completed Web comparison.
+- [ ] Only after final #672 acceptance: prepare one final stable source PR, exact-head protected gates, signed publication/readback and independent actual APK verification. No interim release or owner testing.
 
 ## Completed foundations
 
@@ -74,7 +74,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: Prior 1.0.3 independent artifact verification complete; already-triggered 1.0.4/10040 published, independent audit pending. Finish #672 all 37 items before next final signed stable release. No interim publication or owner test.
+Next: 1.0.4/10040 already published and independently audited; #679 integrated. Complete final #672 37-item disposition and validation before the next final signed stable release. No interim publication or owner test.
 
 
 ## Active Web parity progress

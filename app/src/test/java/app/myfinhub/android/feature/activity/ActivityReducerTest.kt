@@ -1834,6 +1834,33 @@ class ActivityReducerTest {
     }
 
     @Test
+    fun legacyBalanceCorrectionUsesGreekNativeLabelWithoutChangingFilterIdentity() {
+        val historic = ActivityItem(
+            "historic-adjustment", "", ActivityKind.EXPENSE, "", "",
+            -2.0, "Μετρητά", null, canonicalKind = "adjustment",
+            isLegacyTransaction = true, canonicalSourceOrdinal = 0, note = "",
+            typeLabel = activityTypeLabel("adjustment"),
+        )
+        val event = ActivityItem(
+            "reconciliation", "", ActivityKind.TRANSFER, "", "",
+            3.0, "Μετρητά", null, canonicalKind = "reconciliation",
+            canonicalSourceOrdinal = 0, note = "",
+        )
+        val state = ActivityUiState(items = listOf(historic, event))
+        assertEquals("adjustment", activityTypeLabel("adjustment"))
+        assertEquals("Διόρθωση υπολοίπου", historic.ledgerTypeLabel)
+        assertEquals("Διόρθωση υπολοίπου", historic.nativeLedgerDisplayTitle())
+        assertEquals(setOf("adjustment", "reconciliation"), state.typeOptions.map { it.id }.toSet())
+        assertTrue(state.typeOptions.all { it.label == "Διόρθωση υπολοίπου" })
+        assertEquals(listOf("historic-adjustment"),
+            state.copy(typeFilterId = "adjustment").visibleItems.map { it.id })
+        assertEquals(listOf("reconciliation"),
+            state.copy(typeFilterId = "reconciliation").visibleItems.map { it.id })
+        assertEquals("Διόρθωση υπολοίπου",
+            ActivityUiState(items = emptyList(), typeFilterId = "adjustment").typeOptions.single().label)
+    }
+
+    @Test
     fun webEventKindLabelsMatchAllLedgerTypeSemantics() {
         val cases = mapOf(
             "expense" to "Έξοδο",

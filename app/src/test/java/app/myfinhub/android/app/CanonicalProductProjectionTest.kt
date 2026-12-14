@@ -33,6 +33,20 @@ import org.junit.Test
 
 class CanonicalProductProjectionTest {
     @Test
+    fun canonicalDisplayDatesPreserveGreekFormatAndUnparseableSource() {
+        val greekFormatter = java.time.format.DateTimeFormatter.ofPattern(
+            "d MMM", java.util.Locale.forLanguageTag("el-GR"),
+        )
+        for (day in listOf(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 9, 2), LocalDate.of(2026, 12, 31))) {
+            val expected = day.format(greekFormatter)
+            assertEquals(expected, formatCanonicalProductDate(day.toString()))
+            assertEquals(expected, formatCanonicalProductDate(day.toString() + "T12:00:00Z"))
+        }
+        assertEquals("historical-invalid-date", formatCanonicalProductDate("historical-invalid-date"))
+        assertEquals("", formatCanonicalProductDate(""))
+    }
+
+    @Test
     fun homePrimaryRolesKeepPhysicalRowsAndDoNotCountDuplicateLedgerKeyTwice() {
         val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
           {"seed":{"accounts":[

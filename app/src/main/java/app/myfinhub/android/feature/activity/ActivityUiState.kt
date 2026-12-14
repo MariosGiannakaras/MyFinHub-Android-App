@@ -69,7 +69,7 @@ data class ActivityItem(
     /** Exact shared-schema kind. Keep this separate from the broad amount-tone grouping. */
     val canonicalKind: String = kind.defaultCanonicalKind(),
     /** Human-readable exact type used by filters and read-first detail. */
-    val typeLabel: String = activityTypeLabel(canonicalKind),
+    val typeLabel: String = nativeActivityTypeLabel(canonicalKind),
     /** Operation-aware durable state, for example pending edit versus pending deletion. */
     val pendingLabel: String? = null,
     /** Web flowImpact signed values; null only in isolated UI preview fixtures. */
@@ -127,7 +127,11 @@ data class ActivityItem(
     val ledgerKind: String get() = legacyDescriptionKind ?: canonicalKind
     val ledgerCategory: String? get() = if (legacyDescriptionKind != null) legacyDescriptionCategory else category
     val ledgerSubcategory: String? get() = if (legacyDescriptionKind != null) legacyDescriptionSubcategory else subcategory
-    val ledgerTypeLabel: String get() = if (ledgerKind == canonicalKind) typeLabel else activityTypeLabel(ledgerKind)
+    val ledgerTypeLabel: String get() = when {
+        ledgerKind == "adjustment" -> nativeActivityTypeLabel(ledgerKind)
+        ledgerKind == canonicalKind -> typeLabel
+        else -> nativeActivityTypeLabel(ledgerKind)
+    }
     val ledgerBroadKind: ActivityKind get() = if (legacyDescriptionKind == null || ledgerKind == canonicalKind) kind else when (ledgerKind) {
         "income", "refund", "repayment" -> ActivityKind.INCOME
         "transfer", "withdrawal", "saving_cash_offset", "reconciliation", "lending_writeoff" -> ActivityKind.TRANSFER
@@ -227,7 +231,7 @@ internal fun ActivityItem.nativeLedgerDisplayTitle(): String {
         sub?.takeIf(String::isNotBlank)?.let { return it }
         cat?.takeIf { it.isNotBlank() && it != "Άλλο" && it != semantic }?.let { return it }
     }
-    return activityTypeLabel(if (semantic == "adjustment") "reconciliation" else semantic)
+    return nativeActivityTypeLabel(semantic)
 }
 
 /** Distinguish actual imported rows and their saved review overrides from events. */
@@ -543,7 +547,7 @@ data class ActivityUiState(
         typeFilterId?.takeIf(String::isNotBlank)?.let { selected ->
             if (selected !in setOf("card_purchase", "card_payment") &&
                 none { it.id == selected }
-            ) add(ActivityTypeOption(selected, activityTypeLabel(selected)))
+            ) add(ActivityTypeOption(selected, nativeActivityTypeLabel(selected)))
         }
     }.filter { it.id.isNotBlank() }
         .distinctBy(ActivityTypeOption::id)
@@ -1036,6 +1040,13 @@ internal fun activityTypeLabel(canonicalKind: String): String = when (canonicalK
     "split" -> "Σύνθετη κίνηση"
     else -> canonicalKind
 }
+
+/** The legacy adjustment is the same user-facing balance correction as the
+ * canonical reconciliation, but its source type remains distinct for filtering
+ * and editing. Keep the exact Web event-kind comparator above unchanged.
+ */
+internal fun nativeActivityTypeLabel(canonicalKind: String): String =
+    activityTypeLabel(if (canonicalKind == "adjustment") "reconciliation" else canonicalKind)
 
 private fun ActivityKind.defaultCanonicalKind(): String = when (this) {
     ActivityKind.EXPENSE -> "expense"
