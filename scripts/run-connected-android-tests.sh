@@ -49,4 +49,12 @@ if [[ -n "$font_scale" ]]; then
   adb shell settings put system font_scale "$font_scale"
 fi
 
-./gradlew connectedDebugAndroidTest --stacktrace
+# Only the disposable hosted emulator may retry the narrowly identified
+# pre-execution dependency failure. Physical/local runs remain single-attempt.
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+      -n "${MYFINHUB_EXPECTED_ANDROID_API:-}" &&
+      "$(adb shell getprop ro.kernel.qemu | tr -d '\r\n')" == 1 ]]; then
+  bash scripts/run-android-connected-task.sh
+else
+  ./gradlew connectedDebugAndroidTest --stacktrace
+fi
