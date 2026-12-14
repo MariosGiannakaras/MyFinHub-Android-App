@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Complete #667 on android/lending-archive-actions-20261213 after exact-head final hosted validation of both reviewed official archive/restore confirmation references; merge only with all required checks green and clean review. No backend optimization without separate authorization and no physical acceptance inference.
+- [ ] Validate android/hosted-utp-retry-20261214 exact-head hosted checks, then merge if all green and no unresolved review. Reconcile #638 accepted contract by delta; no speculative Web UI cloning or backend optimization. Full physical acceptance separately tracked in #594.
 - [ ] 1.0.2 owner recording confirms startup reached Home; full physical startup/relaunch, SMS, installed data continuity and Play Protect evidence remain incomplete (#594). Preserve all release and financial safety gates; no production data test or automatic new release.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #666 merged and main checks green. #667 source Android/finance/PIN and both hosted emulator shards passed; reviewed PNG references adopted, final exact-head CI pending; full physical acceptance remains incomplete.
+Next: D8 stable deployment complete; 1.0.2/10038 updater and independent APK audit verified. #667 merged, main push checks green; native archive and restore complete. Hosted UTP retry checkpoint pending exact-head CI. Full physical acceptance remains incomplete.
 
 
 ## Active Web parity progress

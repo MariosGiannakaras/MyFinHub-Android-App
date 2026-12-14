@@ -16,6 +16,8 @@ on:
       - 'scripts/test_build_android_ux_review_pack.py'
       - 'scripts/install-android-sdk.sh'
       - 'scripts/run-connected-android-tests.sh'
+      - 'scripts/run-android-connected-task.sh'
+      - 'scripts/test_android_connected_task_retry.py'
       - 'scripts/run-hosted-api37-emulator.sh'
       - 'scripts/test_hosted_api37_emulator.py'
       - 'scripts/s24_physical_preflight.py'
@@ -166,6 +168,9 @@ jobs:
       - name: Provision compile SDK
         shell: bash
         run: bash scripts/install-android-sdk.sh
+
+      - name: Verify bounded hosted instrumentation retry
+        run: python3 -m unittest discover -s scripts -p 'test_android_connected_task_retry.py'
 
       - name: Prebuild instrumentation APKs
         shell: bash
