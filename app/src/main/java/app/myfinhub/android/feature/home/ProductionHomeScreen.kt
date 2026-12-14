@@ -82,7 +82,6 @@ fun ProductionHomeScreen(
     onAccountQuickEntry: ((String, HomePrimaryRole) -> Unit)? = null,
     onAccountTransactions: ((String) -> Unit)? = null,
     onOpenAccount: (String) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onOpenAllAccounts: () -> Unit = {},
     onOpenRecent: (String) -> Unit = {},
     amountsVisibleOverride: Boolean? = null,
     accountMetadata: Map<String, AccountMetadataRecord> = emptyMap(),

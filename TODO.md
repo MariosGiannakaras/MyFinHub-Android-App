@@ -5,10 +5,10 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Batch D (7–19,23,25): validate contextual account-history correction and Quick Entry prefill extraction; continue Home/Activity/Cards/Settings/OCR/QR and accessibility journeys.
+- [ ] Batch E (26–32): validate shared Home history and projection reuse; measure applicable hosted performance and address remaining demonstrated startup/large-data/lifecycle/reliability bottlenecks.
+- [ ] Batch D follow-up (7–19,23,25): contextual account history merged; inspect remaining everyday journeys, visual/accessibility and OCR/QR gaps; preserve scope and visibility.
 - [ ] Batch C follow-up (1–6): continue targeted non-security Compose/DI and dead-code cleanup only where evidence warrants.
 - [ ] Batch B follow-up (20–22,24): financial precision, shared contracts, canonical parity and terminology; verify against current Web read-only, fix only demonstrated divergences and preserve finance/security boundaries.
-- [ ] Batch E (26–32): startup, jank, large data, read efficiency, offline/lifecycle, memory/battery/ANRs; measured optimization only, no security/storage changes.
 - [ ] Batch F (37 plus final validation): maintain canonical tracking at each checkpoint; integrated delta audit and all protected exact-head release checks, publish next signed stable APK and independently audit actual published artifact. No owner manual tests; explicitly report physical uncertainty.
 
 ## Completed foundations

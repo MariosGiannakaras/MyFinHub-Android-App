@@ -444,7 +444,6 @@ internal fun MyFinHubAppContent(
                                 homeBackStack.pushIfNew(AppRoute.AccountDetail(accountId))
                             }
                         },
-                        onOpenAllAccounts = { homeBackStack.pushIfNew(AppRoute.Accounts) },
                         canOpenRecent = activityState::isUniqueMutationTarget,
                         onOpenRecent = { eventId ->
                             if (activityState.isUniqueMutationTarget(eventId)) {

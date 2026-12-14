@@ -10,7 +10,7 @@ import app.myfinhub.android.core.data.canonicalFinancialPosition
 import app.myfinhub.android.core.data.dashboardAccountHistory
 import app.myfinhub.android.core.data.dashboardHistoryStart
 import app.myfinhub.android.core.data.dashboardPreviousMonthHistory
-import app.myfinhub.android.core.data.dashboardBalanceChange
+import app.myfinhub.android.core.data.dashboardBalanceChanges
 import app.myfinhub.android.core.data.isSavingsAccount
 import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.availableMoney
@@ -213,6 +213,7 @@ internal fun projectCanonicalProduct(
     val asOf = today.toString()
     val month = YearMonth.from(today).toString()
     val accounts = document.canonicalAccounts()
+    val accountIdCounts = accounts.groupingBy(CanonicalAccount::id).eachCount()
     val accountNames = accounts.associate { it.id to it.name }
     val balances = document.accountBalances(asOf)
     // Web DashboardPage reads selectors.selectMonthlyFlow -> savings.operationalMonthlyFlow.
@@ -368,7 +369,7 @@ val physicalActivityItems = buildActivityItems(
     val historyStart = dashboardHistoryStart(YearMonth.from(today))
     val monthBoundaryIndex = (YearMonth.from(today).atDay(1).toEpochDay() - historyStart.toEpochDay()).toInt()
     val history = document.dashboardAccountHistory(homeRoles.values.toList(), historyStart, today)
-    val previousMonth = YearMonth.from(today).minusMonths(1)
+    val balanceChanges = document.dashboardBalanceChanges(homeRoles.values.toList(), today)
     val previousSavings = homeRoles[HomePrimaryRole.SAVINGS]?.let {
         document.dashboardPreviousMonthHistory(it, YearMonth.from(today), today)
     }.orEmpty()
@@ -395,7 +396,7 @@ val physicalActivityItems = buildActivityItems(
             primaryRole = role,
             balanceTrend = history[account.id] ?: emptyList(),
             monthBoundaryIndex = if (role != null) monthBoundaryIndex else 0,
-            balanceChange30d = if (role != null) document.dashboardBalanceChange(account.id, today) else null,
+            balanceChange30d = if (role != null) balanceChanges[account.id] else null,
             previousMonthTrend = if (role == HomePrimaryRole.SAVINGS) previousSavings else emptyList(),
             savingsTarget = if (role == HomePrimaryRole.SAVINGS) savingsGoal else null,
             savingsTargetRate = if (role == HomePrimaryRole.SAVINGS) savingsRate else null,
@@ -431,7 +432,7 @@ val physicalActivityItems = buildActivityItems(
     val home = HomeUiState(
         amountsVisible = oldHome?.amountsVisible ?: false,
         accounts = homeAccounts,
-        accountSourceIdCounts = accounts.groupingBy(CanonicalAccount::id).eachCount(),
+        accountSourceIdCounts = accountIdCounts,
         attentionSourceIdCounts = scheduled.groupingBy { it.id }.eachCount(),
         recentItems = homeRecentItems,
         attentionItems = pendingScheduled
@@ -523,16 +524,16 @@ val physicalActivityItems = buildActivityItems(
         expenseCategories = quickEntry.expenseCategories.map { ActivityCategoryOption(it.name, it.subcategories) },
         incomeCategories = quickEntry.incomeCategories.map { ActivityCategoryOption(it.name, it.subcategories) },
         accountOptions = activityAccountOptions,
-        eventPaymentSourceIds = document.canonicalCards().groupBy { it.id }.mapNotNull { (id, rows) ->
+        eventPaymentSourceIds = activityCards.groupBy { it.id }.mapNotNull { (id, rows) ->
             val card = rows.singleOrNull()?.takeIf { it.active && it.kind == "credit" } ?: return@mapNotNull null
             id to accounts.filter { account ->
-                accounts.count { it.id == account.id } == 1 && account.kind != "credit" &&
+                accountIdCounts[account.id] == 1 && account.kind != "credit" &&
                     account.matchesFinancialProvider(card.bankId.orEmpty())
             }.map { it.id }.toSet()
         }.toMap(),
     )
 
-    val canonicalCardProfiles = document.canonicalCards()
+    val canonicalCardProfiles = activityCards
     val rateHistoryByCard = document.state.array("cards")
         .filterIsInstance<JsonObject>()
         .mapNotNull { row ->
@@ -596,7 +597,7 @@ val physicalActivityItems = buildActivityItems(
             .filter { it in archivedLendingNames }.toSet()
     val money = MoneyUiState(
         // Count all original rows, including credit-kind rows hidden from the account UI.
-        accountSourceIdCounts = accounts.groupingBy(CanonicalAccount::id).eachCount(),
+        accountSourceIdCounts = accountIdCounts,
         accounts = accounts.filter { it.kind != "credit" }.map { account ->
             val provider = financialProvider(account.providerId ?: account.id, account.provider ?: account.name, account.providerId)
             MoneyAccount(

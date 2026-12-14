@@ -54,6 +54,36 @@ class CanonicalDashboardHistoryTest {
         assertEquals(25.0,data.dashboardBalanceChange("cash",LocalDate.of(2026,10,14)),0.001)
     }
 
+    @Test
+    fun batchedThirtyDayChangesMatchIndividualHistoryAcrossAccountsAndReanchoring() {
+        val data = fixture("""
+          {"seed":{"accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"},{"id":"save","kind":"savings"}],
+            "snapshots":[{"date":"2026-09-01","balances":{"cash":100,"bank":250,"save":500}},
+              {"date":"2026-09-20","balances":{"cash":120,"bank":300,"save":500}}]},
+           "state":{"customTransactions":[
+             {"id":"transfer","date":"2026-09-12","type":"transfer","fromAccountId":"bank","toAccountId":"cash","amount":7.25}],
+             "events":[{"id":"saving","date":"2026-10-02","kind":"transfer","amount":10.25,
+                "legs":[{"accountId":"cash","amount":-10.25},{"accountId":"save","amount":10.25}]},
+               {"id":"future","date":"2026-10-15","kind":"income","amount":100,
+                "legs":[{"accountId":"bank","amount":100}]}]}}
+        """)
+        val asOf = LocalDate.of(2026, 10, 14)
+        val ids = listOf("cash", "bank", "save")
+        val before = data.raw
+        val changes = data.dashboardBalanceChanges(ids, asOf)
+        assertEquals(ids.toSet(), changes.keys)
+        for (id in ids) {
+            val series = data.dashboardAccountHistory(listOf(id), asOf.minusDays(30), asOf).getValue(id)
+            assertEquals(kotlin.math.round((series.last() - series.first()) * 100.0) / 100.0,
+                changes.getValue(id), 0.0)
+        }
+        assertEquals(10.25, changes.getValue("save"), 0.0)
+        assertEquals(emptyMap<String, Double>(), data.dashboardBalanceChanges(emptyList(), asOf))
+        assertEquals(data.dashboardBalanceChanges(listOf("cash"), asOf, 1),
+            data.dashboardBalanceChanges(listOf("cash", "cash"), asOf, 0))
+        assertEquals(before, data.raw)
+    }
+
     private fun fixture(raw: String): CanonicalFinanceDocument =
         CanonicalFinanceDocument(Json.parseToJsonElement(raw.trimIndent()).jsonObject)
 }
