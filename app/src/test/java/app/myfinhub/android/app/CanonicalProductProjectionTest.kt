@@ -33,6 +33,30 @@ import org.junit.Test
 
 class CanonicalProductProjectionTest {
     @Test
+    fun homePrimaryRolesKeepPhysicalRowsAndDoNotCountDuplicateLedgerKeyTwice() {
+        val document = CanonicalFinanceDocument(Json.parseToJsonElement("""
+          {"seed":{"accounts":[
+              {"id":"duplicate","name":"Daily cash","kind":"cash","cashRole":"daily"},
+              {"id":"duplicate","name":"Reserve cash","kind":"cash","cashRole":"reserve"},
+              {"id":"duplicate","name":"Payroll","kind":"bank","bankAccountCategory":"payroll"},
+              {"id":"save","name":"Savings","kind":"savings"}
+            ],"snapshots":[{"date":"2026-10-01","balances":{"duplicate":100,"save":500}}]},
+            "state":{}}
+        """.trimIndent()).jsonObject)
+        val original = document.raw
+        val projection = projectCanonicalProduct(document, LocalDate.of(2026, 10, 14))
+        val home = projection.homeState
+        assertEquals(listOf("duplicate", "duplicate", "save", "duplicate"), home.accounts.map { it.id })
+        assertEquals(listOf(HomePrimaryRole.CASH, HomePrimaryRole.PAYROLL, HomePrimaryRole.SAVINGS, null),
+            home.accounts.map { it.primaryRole })
+        assertEquals(3, home.accountSourceIdCounts?.get("duplicate"))
+        assertEquals(100.0, home.liquidTotal, 0.0)
+        assertTrue(home.accounts.last().balanceTrend.isEmpty())
+        assertEquals(4, projection.moneyState.accounts.size)
+        assertEquals(original, document.raw)
+    }
+
+    @Test
     fun nativeHistoricalActivityEditOnlyOffersGloballyUniqueNonCreditAccountIdentity() {
         fun account(id: String, kind: String) = CanonicalAccount(
             id = id, name = id, shortName = null, kind = kind, excludeFromAvailable = false,

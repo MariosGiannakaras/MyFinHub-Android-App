@@ -20,35 +20,33 @@ fun CanonicalFinanceDocument.dashboardAccountHistory(
 ): Map<String, List<Double>> {
     val rows = accountIds.associateWith { emptyList<Double>() }
     if (accountIds.isEmpty() || end.isBefore(start)) return rows
+    val startIso = start.toString()
+    val endIso = end.toString()
     val snapshots = seed.array("snapshots").mapNotNull { it as? JsonObject }
-        .filter { it.string("date").orEmpty() <= end.toString() }
+        .filter { it.string("date").orEmpty() <= endIso }
         .sortedBy { it.string("date").orEmpty() }
-    val prior = snapshots.lastOrNull { it.string("date").orEmpty() < start.toString() }
-    val inRange = snapshots.filter { it.string("date").orEmpty() >= start.toString() }
+    val prior = snapshots.lastOrNull { it.string("date").orEmpty() < startIso }
+    val inRange = snapshots.filter { it.string("date").orEmpty() >= startIso }
     val first = inRange.firstOrNull()
     val deltaStart = prior?.string("date")?.let { LocalDate.parse(it).plusDays(1) } ?: start
+    val deltaStartIso = deltaStart.toString()
     val eligible = accountIds.toSet()
     val deltas = accountIds.associateWith { mutableMapOf<String, Double>() }
 
     fun add(date: String, id: String?, delta: Double) {
-        if (id !in eligible || date < deltaStart.toString() || date > end.toString() || delta == 0.0) return
+        if (id !in eligible || date < deltaStartIso || date > endIso || delta == 0.0) return
         val bucket = deltas[id] ?: return
         bucket[date] = (bucket[date] ?: 0.0) + delta
     }
+    // Use the canonical cash-leg contract rather than inventing one side of
+    // incomplete transfers. Same-account historical transfers net to zero.
     effectiveLegacyTransactions().forEach { tx ->
-        when (tx.type) {
-            "income", "adjustment" -> add(tx.date, tx.accountId, tx.amount)
-            "expense" -> add(tx.date, tx.accountId, -tx.amount)
-            "transfer" -> {
-                add(tx.date, tx.fromAccountId, -tx.amount)
-                add(tx.date, tx.toAccountId, tx.amount)
-            }
-        }
+        tx.legacyCashLegs().forEach { leg -> add(tx.date, leg.accountId, leg.amount) }
     }
     canonicalEvents().forEach { event ->
         event.legs.forEach { leg -> add(event.date, leg.accountId, leg.amount) }
     }
-    val closing = accountBalances(end.toString())
+    val closing = accountBalances(endIso)
     val anchored = inRange.associate { snap ->
         val date = snap.string("date").orEmpty()
         date to accountBalances(date)
@@ -59,7 +57,7 @@ fun CanonicalFinanceDocument.dashboardAccountHistory(
         val changes = deltas.getValue(id)
         var running = when {
             prior != null -> (priorBalances?.get(id) ?: 0.0) +
-                changes.filterKeys { it < start.toString() }.values.sum()
+                changes.filterKeys { it < startIso }.values.sum()
             first != null -> {
                 val date = first.string("date").orEmpty()
                 (anchored[date]?.get(id) ?: 0.0) -
@@ -91,11 +89,21 @@ fun CanonicalFinanceDocument.dashboardPreviousMonthHistory(
     return dashboardAccountHistory(listOf(accountId), previous.atDay(1), end)[accountId].orEmpty()
 }
 
+/** Calculate one shared window for all requested accounts instead of scanning the
+ * same ledger/snapshots again for each Home card. No cache crosses a document revision.
+ */
+fun CanonicalFinanceDocument.dashboardBalanceChanges(
+    accountIds: List<String>,
+    asOf: LocalDate,
+    days: Long = 30,
+): Map<String, Double> =
+    dashboardAccountHistory(accountIds, asOf.minusDays(days.coerceAtLeast(1)), asOf)
+        .mapValues { (_, values) ->
+            if (values.size < 2) 0.0 else round((values.last() - values.first()) * 100.0) / 100.0
+        }
+
 fun CanonicalFinanceDocument.dashboardBalanceChange(
     accountId: String,
     asOf: LocalDate,
     days: Long = 30,
-): Double {
-    val values = dashboardAccountHistory(listOf(accountId), asOf.minusDays(days.coerceAtLeast(1)), asOf)[accountId].orEmpty()
-    return if (values.size < 2) 0.0 else round((values.last() - values.first()) * 100.0) / 100.0
-}
+): Double = dashboardBalanceChanges(listOf(accountId), asOf, days).getValue(accountId)

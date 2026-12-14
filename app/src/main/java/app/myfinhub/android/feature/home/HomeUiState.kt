@@ -23,11 +23,14 @@ data class HomeUiState(
         return attentionItems.singleOrNull { it.id == id }
     }
 
-    /** Owner-defined Home headline, not the portfolio's available-money balance. */
+    /** Owner-defined headline: the displayed Cash and Payroll cards, counting
+     * each underlying balance key at most once even if historic IDs collide.
+     */
     val liquidTotal: Double
-        get() = accounts.filter {
-            it.primaryRole == HomePrimaryRole.CASH || it.primaryRole == HomePrimaryRole.PAYROLL
-        }.sumOf(HomeAccount::balance)
+        get() = listOf(HomePrimaryRole.CASH, HomePrimaryRole.PAYROLL)
+            .mapNotNull { role -> accounts.firstOrNull { it.primaryRole == role } }
+            .distinctBy(HomeAccount::id)
+            .sumOf(HomeAccount::balance)
 }
 
 data class HomeAccount(

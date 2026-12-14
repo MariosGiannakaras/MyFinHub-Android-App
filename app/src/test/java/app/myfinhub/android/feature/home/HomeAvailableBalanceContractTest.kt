@@ -22,6 +22,17 @@ class HomeAvailableBalanceContractTest {
     }
 
     @Test
+    fun headlineUsesOnlyDisplayedPrimaryRowsAndCountsEachLedgerKeyOnce() {
+        val state = syntheticHomeUiState().copy(accounts = listOf(
+            account("shared", 50.0, HomePrimaryRole.CASH, HomeAccountGroup.LIQUID),
+            account("other-cash", 400.0, HomePrimaryRole.CASH, HomeAccountGroup.LIQUID),
+            account("shared", 50.0, HomePrimaryRole.PAYROLL, HomeAccountGroup.LIQUID),
+            account("save", 900.0, HomePrimaryRole.SAVINGS, HomeAccountGroup.SAVINGS),
+        ))
+        assertEquals(50.0, state.liquidTotal, 0.0)
+    }
+
+    @Test
     fun onlySavingsAndSecondaryAccountsNeverInventAvailableDailyFunds() {
         val state = syntheticHomeUiState().copy(accounts = listOf(
             account("savings", 5_000.0, HomePrimaryRole.SAVINGS, HomeAccountGroup.SAVINGS),
