@@ -835,6 +835,8 @@ sealed interface ActivityAction {
         val dateFrom: String?,
         val dateTo: String?,
         val typeId: String? = null,
+        /** A new contextual history route, unlike applying filters within the current ledger. */
+        val resetSearchAndMonth: Boolean = false,
     ) : ActivityAction
     data object ClearFilters : ActivityAction
     /** Web resetFilters: clears query and every ledger filter in one state transition. */
@@ -886,6 +888,9 @@ fun reduceActivity(state: ActivityUiState, action: ActivityAction): ActivityUiSt
     is ActivityAction.FilterChanged -> state.copy(filter = action.value, typeFilterId = null)
     is ActivityAction.AccountFilterChanged -> state.copy(accountFilterId = action.accountId)
     is ActivityAction.ApplyFilters -> state.copy(
+        query = if (action.resetSearchAndMonth) "" else state.query,
+        monthSourceSelected = if (action.resetSearchAndMonth) false else state.monthSourceSelected,
+        selectedId = if (action.resetSearchAndMonth) null else state.selectedId,
         filter = if (action.typeId.isNullOrBlank()) action.type else ActivityFilter.ALL,
         typeFilterId = action.typeId?.trim()?.takeIf(String::isNotBlank),
         accountFilterId = action.accountId,

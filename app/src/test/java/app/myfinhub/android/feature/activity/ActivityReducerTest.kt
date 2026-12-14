@@ -7,6 +7,44 @@ import org.junit.Test
 
 class ActivityReducerTest {
     @Test
+    fun contextualAccountHistoryClearsStaleSearchAndMonthButKeepsReportingMonthAndSort() {
+        val row = ActivityItem(
+            id = "old", dateLabel = "1 Οκτ", kind = ActivityKind.EXPENSE,
+            title = "Αγορά", subtitle = "", amount = -5.0, accountLabel = "Cash",
+            category = "Τρόφιμα", rawDate = "2026-10-01", legAccountIds = setOf("cash"),
+        )
+        val another = row.copy(id = "bank-row", legAccountIds = setOf("bank"))
+        val month = ActivityMonthlyOverview(
+            month = "2026-11", income = 0.0, expense = 0.0, net = 0.0,
+            transactionCount = 0, previousIncome = 0.0, previousExpense = 5.0,
+            previousNet = -5.0, previousTransactionCount = 1,
+        )
+        val previous = ActivityUiState(items = listOf(row, another), sortOldestFirst = true)
+            .selectOverviewMonth(month).copy(query = "old search", selectedId = "bank-row",
+                ledgerCategoryFilter = "Other", typeFilterId = "income", accountFilterId = "bank")
+        val action = ActivityAction.ApplyFilters(
+            type = ActivityFilter.ALL, accountId = "cash", category = null,
+            dateFrom = null, dateTo = null, resetSearchAndMonth = true,
+        )
+        val opened = reduceActivity(previous, action)
+        assertEquals("", opened.query)
+        assertFalse(opened.showingOverviewMonth)
+        assertEquals(null, opened.selectedId)
+        assertEquals("cash", opened.accountFilterId)
+        assertEquals(listOf("old"), opened.visibleItems.map { it.id })
+        assertEquals(month, opened.monthOverview)
+        assertTrue(opened.sortOldestFirst)
+        assertEquals(previous.overviewMonthManuallySelected, opened.overviewMonthManuallySelected)
+        assertEquals(previous.items, opened.items)
+
+        // Ordinary filter-sheet application must not reset the search/source.
+        val ordinary = reduceActivity(previous, action.copy(resetSearchAndMonth = false))
+        assertEquals(previous.query, ordinary.query)
+        assertTrue(ordinary.showingOverviewMonth)
+        assertEquals(previous.selectedId, ordinary.selectedId)
+    }
+
+    @Test
     fun unfilteredSourceReuseStillHonorsSortAndCombinedFilters() {
         val expense = ActivityItem(
             id = "new", dateLabel = "2 Οκτ", kind = ActivityKind.EXPENSE,
