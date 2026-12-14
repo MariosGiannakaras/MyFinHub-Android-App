@@ -541,6 +541,40 @@ class ProductionQuickEntryScreenTest {
     }
 
     @Test
+    fun reopeningSelectorAfterTemporaryMutationBlockStartsWithFreshSearch() {
+        var inFlight by mutableStateOf(false)
+        var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(
+            amountText = "5.00", thirdPartyAmountText = "5.00", person = "",
+            sharedPurchaseAvailable = true, expenseShareMode = QuickEntryExpenseShareMode.IMMEDIATE,
+            accountId = "cash", reimbursementAccountId = "",
+            accounts = listOf(QuickEntryAccountOption("cash", "Μετρητά", "cash"),
+                QuickEntryAccountOption("payroll", "Λογαριασμός μισθοδοσίας", "bank")),
+        ))
+        composeRule.setContent { MyFinHubTheme {
+            ProductionQuickEntryScreen(state, onAction = { state = reduceQuickEntry(state, it) },
+                onBack = {}, mutationInFlight = inFlight)
+        } }
+        fun openSelector() {
+            composeRule.onNodeWithContentDescription("Λογαριασμός άμεσης επιστροφής: Επιλογή. Αλλαγή επιλογής")
+                .performScrollTo().assertIsEnabled().performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithTag("quick_entry_choice_search").fetchSemanticsNodes().size == 1
+            }
+        }
+        openSelector()
+        composeRule.onNodeWithTag("quick_entry_choice_search").performTextReplacement("no-match-123")
+        composeRule.onNodeWithText("Δεν βρέθηκε επιλογή.").assertIsDisplayed()
+        composeRule.runOnIdle { inFlight = true }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("quick_entry_choice_search").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.runOnIdle { inFlight = false }
+        openSelector()
+        composeRule.onNodeWithText("Λογαριασμός μισθοδοσίας").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals("payroll", state.reimbursementAccountId) }
+    }
+
+    @Test
     fun immediatePassThroughSearchesLongReturnAccountListAtLargeFont() {
         val longLabel = "Λογαριασμός μισθοδοσίας και καθημερινών πληρωμών"
         var state by mutableStateOf(validState(QuickEntryKind.EXPENSE).copy(

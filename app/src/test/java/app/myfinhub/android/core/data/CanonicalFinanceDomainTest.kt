@@ -34,6 +34,30 @@ class CanonicalFinanceDomainTest {
     }
 
     @Test
+    fun historicalWhitespaceAccountKeysFollowWebTruthinessWithoutCreatingMissingLegs() {
+        val data = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"bank","kind":"bank"}],
+              "snapshots":[{"date":"2026-10-01","balances":{"bank":100}}]},
+             "state":{"customTransactions":[
+               {"id":"transfer","date":"2026-10-02","type":"transfer","fromAccountId":"bank","toAccountId":"  ","amount":7},
+               {"id":"adjustment","date":"2026-10-02","type":"adjustment","accountId":"  ","amount":2},
+               {"id":"missing","date":"2026-10-02","type":"transfer","fromAccountId":"bank","amount":30}
+             ]}}
+        """.trimIndent()).jsonObject)
+        val original = data.raw
+        val rows = data.effectiveLegacyTransactions().associateBy { it.id }
+        assertEquals(listOf(CanonicalLedgerLeg("bank", -7.0), CanonicalLedgerLeg("  ", 7.0)),
+            rows.getValue("transfer").legacyCashLegs())
+        assertEquals(listOf(CanonicalLedgerLeg("  ", 2.0)), rows.getValue("adjustment").legacyCashLegs())
+        assertTrue(rows.getValue("missing").legacyCashLegs().isEmpty())
+        val balances = data.accountBalances("2026-10-02")
+        assertEquals(93.0, balances.getValue("bank"), 0.0)
+        assertEquals(9.0, balances.getValue("  "), 0.0)
+        assertFalse(balances.containsKey(""))
+        assertEquals(original, data.raw)
+    }
+
+    @Test
     fun legacyLedgerLegsIgnoreMissingAccountIdsAndKeepSignedAmounts() {
         val data = CanonicalFinanceDocument(Json.parseToJsonElement("""
             {"seed":{"accounts":[{"id":"bank","kind":"bank"},{"id":"cash","kind":"cash"}],

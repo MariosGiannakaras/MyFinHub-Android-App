@@ -898,7 +898,10 @@ private fun CompactChoice(
 
     MyFinHubSelectorButton(
         label = label,
-        onClick = { sheetOpen = true },
+        onClick = {
+            query = ""
+            sheetOpen = true
+        },
         enabled = enabled && choices.isNotEmpty(),
         modifier = Modifier.semantics {
             contentDescription = "$label: $selectedLabel" +
@@ -917,7 +920,10 @@ private fun CompactChoice(
     }
 
     LaunchedEffect(enabled) {
-        if (!enabled) sheetOpen = false
+        if (!enabled) {
+            sheetOpen = false
+            query = ""
+        }
     }
     if (sheetOpen && enabled) {
         val normalizedQuery = query.trim()

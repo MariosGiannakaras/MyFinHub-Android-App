@@ -5,7 +5,7 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Batch E (26–32): validate shared Home history and projection reuse; measure applicable hosted performance and address remaining demonstrated startup/large-data/lifecycle/reliability bottlenecks.
+- [ ] Batch E/D/B combined checkpoint #677: validate expanded exact head, merge only when all required gates pass; continue the final evidence-backed remaining mobile and release delta.
 - [ ] Batch D follow-up (7–19,23,25): contextual account history merged; inspect remaining everyday journeys, visual/accessibility and OCR/QR gaps; preserve scope and visibility.
 - [ ] Batch C follow-up (1–6): continue targeted non-security Compose/DI and dead-code cleanup only where evidence warrants.
 - [ ] Batch B follow-up (20–22,24): financial precision, shared contracts, canonical parity and terminology; verify against current Web read-only, fix only demonstrated divergences and preserve finance/security boundaries.

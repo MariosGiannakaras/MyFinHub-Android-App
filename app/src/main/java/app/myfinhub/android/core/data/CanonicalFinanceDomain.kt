@@ -326,13 +326,14 @@ fun CanonicalFinanceDocument.deletedCreditCardReferences(): List<CanonicalDelete
         .sortedWith(compareBy<CanonicalDeletedCardReference> { it.createdAt }.thenBy { it.id })
 
 /** Physical legacy ledger legs, independent of review/classification overlays.
- * Mirrors Web domain.ts legacyCashLegs; missing or blank account IDs are not legs.
+ * Web domain.ts uses JS truthiness: null/empty endpoints produce no legs, but
+ * nonempty historic whitespace keys remain exact ledger identities.
  */
 internal fun CanonicalLegacyTransaction.legacyCashLegs(): List<CanonicalLedgerLeg> = when (type) {
-    "transfer" -> if (!fromAccountId.isNullOrBlank() && !toAccountId.isNullOrBlank()) {
+    "transfer" -> if (!fromAccountId.isNullOrEmpty() && !toAccountId.isNullOrEmpty()) {
         listOf(CanonicalLedgerLeg(fromAccountId, -amount), CanonicalLedgerLeg(toAccountId, amount))
     } else emptyList()
-    "income", "expense", "adjustment" -> accountId?.takeIf(String::isNotBlank)?.let {
+    "income", "expense", "adjustment" -> accountId?.takeIf(String::isNotEmpty)?.let {
         listOf(CanonicalLedgerLeg(it, if (type == "expense") -amount else amount))
     }.orEmpty()
     else -> emptyList()

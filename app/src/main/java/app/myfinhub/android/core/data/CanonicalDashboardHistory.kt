@@ -38,15 +38,10 @@ fun CanonicalFinanceDocument.dashboardAccountHistory(
         val bucket = deltas[id] ?: return
         bucket[date] = (bucket[date] ?: 0.0) + delta
     }
+    // Use the canonical cash-leg contract rather than inventing one side of
+    // incomplete transfers. Same-account historical transfers net to zero.
     effectiveLegacyTransactions().forEach { tx ->
-        when (tx.type) {
-            "income", "adjustment" -> add(tx.date, tx.accountId, tx.amount)
-            "expense" -> add(tx.date, tx.accountId, -tx.amount)
-            "transfer" -> {
-                add(tx.date, tx.fromAccountId, -tx.amount)
-                add(tx.date, tx.toAccountId, tx.amount)
-            }
-        }
+        tx.legacyCashLegs().forEach { leg -> add(tx.date, leg.accountId, leg.amount) }
     }
     canonicalEvents().forEach { event ->
         event.legs.forEach { leg -> add(event.date, leg.accountId, leg.amount) }

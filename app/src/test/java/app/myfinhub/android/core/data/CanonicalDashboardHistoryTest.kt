@@ -84,6 +84,24 @@ class CanonicalDashboardHistoryTest {
         assertEquals(before, data.raw)
     }
 
+    @Test
+    fun historyDoesNotInventPartialTransferOrSameAccountMovement() {
+        val data = fixture("""
+          {"seed":{"accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}],
+           "snapshots":[{"date":"2026-09-01","balances":{"cash":100,"bank":250}}]},
+           "state":{"customTransactions":[
+             {"id":"partial","type":"transfer","date":"2026-09-03","fromAccountId":"cash","amount":20},
+             {"id":"same","type":"transfer","date":"2026-09-04","fromAccountId":"cash","toAccountId":"cash","amount":50},
+             {"id":"valid","type":"transfer","date":"2026-09-05","fromAccountId":"cash","toAccountId":"bank","amount":7.25}
+           ]}}
+        """)
+        val history = data.dashboardAccountHistory(listOf("cash", "bank"),
+            LocalDate.of(2026, 9, 2), LocalDate.of(2026, 9, 6))
+        assertEquals(listOf(100.0, 100.0, 100.0, 92.75, 92.75), history.getValue("cash"))
+        assertEquals(listOf(250.0, 250.0, 250.0, 257.25, 257.25), history.getValue("bank"))
+        assertEquals(data.accountBalances("2026-09-06").getValue("cash"), history.getValue("cash").last(), 0.0)
+    }
+
     private fun fixture(raw: String): CanonicalFinanceDocument =
         CanonicalFinanceDocument(Json.parseToJsonElement(raw.trimIndent()).jsonObject)
 }

@@ -149,17 +149,22 @@ internal fun canonicalActivityBalanceAtDate(
     return document.accountBalances(date)[account]
 }
 
-/** Mirrors web accountSelection: exact daily cash, payroll and savings semantic slots. */
-internal fun primaryHomeRoles(accounts: List<app.myfinhub.android.core.data.CanonicalAccount>): Map<HomePrimaryRole, String> {
-    fun choose(test: (app.myfinhub.android.core.data.CanonicalAccount) -> Boolean): String? =
-        accounts.firstOrNull { test(it) && it.showInQuickChoices }?.id
-            ?: accounts.firstOrNull(test)?.id
+/** Mirrors Web accountSelection and retains the selected physical source row.
+ * Account IDs alone cannot distinguish imported duplicate account records.
+ */
+private fun primaryHomeRoleOrdinals(accounts: List<CanonicalAccount>): Map<HomePrimaryRole, Int> {
+    fun choose(test: (CanonicalAccount) -> Boolean): Int? =
+        accounts.indexOfFirst { test(it) && it.showInQuickChoices }.takeIf { it >= 0 }
+            ?: accounts.indexOfFirst(test).takeIf { it >= 0 }
     return buildMap {
         choose { it.kind == "cash" && it.cashRole == "daily" }?.let { put(HomePrimaryRole.CASH, it) }
         choose { it.kind == "bank" && it.bankAccountCategory == "payroll" }?.let { put(HomePrimaryRole.PAYROLL, it) }
         choose { it.isSavingsAccount() }?.let { put(HomePrimaryRole.SAVINGS, it) }
     }
 }
+
+internal fun primaryHomeRoles(accounts: List<CanonicalAccount>): Map<HomePrimaryRole, String> =
+    primaryHomeRoleOrdinals(accounts).mapValues { (_, ordinal) -> accounts[ordinal].id }
 
 
 /** Exclude globally ambiguous IDs, including bank/credit ID collisions, from edits. */
@@ -364,12 +369,14 @@ val physicalActivityItems = buildActivityItems(
 
     val activityItems = projectSharedPurchaseActivity(document, physicalActivityItems, accountNames)
     val oldHome = previous?.homeState
-    val homeRoles = primaryHomeRoles(accounts)
-    val rolesById = homeRoles.entries.associate { (role, id) -> id to role }
+    val homeRoleOrdinals = primaryHomeRoleOrdinals(accounts)
+    val homeRoles = homeRoleOrdinals.mapValues { (_, ordinal) -> accounts[ordinal].id }
+    val rolesByOrdinal = homeRoleOrdinals.entries.associate { (role, ordinal) -> ordinal to role }
+    val primaryAccountIds = homeRoles.values.distinct()
     val historyStart = dashboardHistoryStart(YearMonth.from(today))
     val monthBoundaryIndex = (YearMonth.from(today).atDay(1).toEpochDay() - historyStart.toEpochDay()).toInt()
-    val history = document.dashboardAccountHistory(homeRoles.values.toList(), historyStart, today)
-    val balanceChanges = document.dashboardBalanceChanges(homeRoles.values.toList(), today)
+    val history = document.dashboardAccountHistory(primaryAccountIds, historyStart, today)
+    val balanceChanges = document.dashboardBalanceChanges(primaryAccountIds, today)
     val previousSavings = homeRoles[HomePrimaryRole.SAVINGS]?.let {
         document.dashboardPreviousMonthHistory(it, YearMonth.from(today), today)
     }.orEmpty()
@@ -380,9 +387,10 @@ val physicalActivityItems = buildActivityItems(
             .singleOrNull()
     } else null
     val savingsRate = document.settingsObject().number("savingsTargetRate") ?: 0.2
-    val rawHomeAccounts = accounts.filter { it.kind != "credit" }.map { account ->
+    val rawHomeAccounts = accounts.mapIndexedNotNull { ordinal, account ->
+        if (account.kind == "credit") return@mapIndexedNotNull null
         val provider = financialProvider(account.providerId ?: account.id, account.provider ?: account.name, account.providerId)
-        val role = rolesById[account.id]
+        val role = rolesByOrdinal[ordinal]
         HomeAccount(
             id = account.id,
             name = financialAccountDisplayName(account.id, account.name, account.kind, account.providerId),
@@ -394,7 +402,7 @@ val physicalActivityItems = buildActivityItems(
                 else HomeAccountGroup.LIQUID,
             isPrimary = role != null,
             primaryRole = role,
-            balanceTrend = history[account.id] ?: emptyList(),
+            balanceTrend = if (role != null) history[account.id].orEmpty() else emptyList(),
             monthBoundaryIndex = if (role != null) monthBoundaryIndex else 0,
             balanceChange30d = if (role != null) balanceChanges[account.id] else null,
             previousMonthTrend = if (role == HomePrimaryRole.SAVINGS) previousSavings else emptyList(),
@@ -402,10 +410,11 @@ val physicalActivityItems = buildActivityItems(
             savingsTargetRate = if (role == HomePrimaryRole.SAVINGS) savingsRate else null,
         )
     }
-    val homeAccountsById = rawHomeAccounts.associateBy(HomeAccount::id)
+    // Keep every original non-credit account, including duplicate-ID rows.
+    // Order only the selected physical primary rows; leave others in source order.
     val homeAccounts = HomePrimaryRole.entries.mapNotNull { role ->
-        homeRoles[role]?.let(homeAccountsById::get)
-    } + rawHomeAccounts.filterNot { it.id in rolesById }
+        rawHomeAccounts.firstOrNull { it.primaryRole == role }
+    } + rawHomeAccounts.filter { it.primaryRole == null }
     val homeRecentItems = activityItems.take(6).map { item ->
         HomeRecentItem(
             id = item.id,
