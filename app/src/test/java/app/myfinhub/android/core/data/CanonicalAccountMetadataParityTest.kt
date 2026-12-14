@@ -41,6 +41,34 @@ class CanonicalAccountMetadataParityTest {
     }
 
     @Test
+    fun customAccountKeepsItsOwnMetadataDespiteStaleSeedOverride() {
+        val doc = document("""
+          {"seed":{"accounts":[{"id":"seed","name":"Seed","kind":"bank"}],
+            "snapshots":[{"date":"2026-10-01","balances":{"seed":100,"custom":25,"excluded":10}}]},
+           "state":{"settings":{
+             "customAccounts":[
+               {"id":"custom","name":"Current custom","kind":"bank","bankAccountCategory":"current"},
+               {"id":"excluded","name":"Reserve","kind":"cash","cashRole":"reserve"}
+             ],
+             "accountOverrides":{
+               "seed":{"name":"Updated seed"},
+               "custom":{"name":"Stale name","kind":"credit","excludeFromAvailable":true}
+             },
+             "excludedFromAvailable":["excluded"]
+           }}}
+        """)
+        val accounts = doc.canonicalAccounts().associateBy { it.id }
+        assertEquals("Updated seed", accounts.getValue("seed").name)
+        val custom = accounts.getValue("custom")
+        assertEquals("Current custom", custom.name)
+        assertEquals("bank", custom.kind)
+        assertEquals("current", custom.bankAccountCategory)
+        assertFalse(custom.excludeFromAvailable)
+        assertTrue(accounts.getValue("excluded").excludeFromAvailable)
+        assertEquals(125.0, doc.availableMoney("2026-10-01"), 0.000001)
+    }
+
+    @Test
     fun savingsContributionSourceIsOnlyBankCurrentPayrollOrLegacyUnknown() {
         val accounts = listOf(
             CanonicalAccount("cash","Cash",null,"cash",false,cashRole="daily"),

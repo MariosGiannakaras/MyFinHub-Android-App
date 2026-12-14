@@ -34,6 +34,35 @@ class CanonicalFinanceDomainTest {
     }
 
     @Test
+    fun legacyLedgerLegsIgnoreMissingAccountIdsAndKeepSignedAmounts() {
+        val data = CanonicalFinanceDocument(Json.parseToJsonElement("""
+            {"seed":{"accounts":[{"id":"bank","kind":"bank"},{"id":"cash","kind":"cash"}],
+              "snapshots":[{"date":"2026-10-01","balances":{"bank":100,"cash":20}}]},
+             "state":{"customTransactions":[
+               {"id":"empty-expense","date":"2026-10-02","type":"expense","accountId":"","amount":50},
+               {"id":"incomplete-transfer","date":"2026-10-02","type":"transfer","fromAccountId":"bank","toAccountId":"","amount":30},
+               {"id":"valid-transfer","date":"2026-10-02","type":"transfer","fromAccountId":"bank","toAccountId":"cash","amount":7.25},
+               {"id":"adjustment","date":"2026-10-02","type":"adjustment","accountId":"cash","amount":-2.50},
+               {"id":"income","date":"2026-10-02","type":"income","accountId":"bank","amount":0.10},
+               {"id":"expense","date":"2026-10-02","type":"expense","accountId":"cash","amount":0.20}
+             ]}}
+        """.trimIndent()).jsonObject)
+        val before = data.raw
+        val rows = data.effectiveLegacyTransactions().associateBy { it.id }
+        assertTrue(rows.getValue("empty-expense").legacyCashLegs().isEmpty())
+        assertTrue(rows.getValue("incomplete-transfer").legacyCashLegs().isEmpty())
+        assertEquals(listOf(CanonicalLedgerLeg("bank", -7.25), CanonicalLedgerLeg("cash", 7.25)),
+            rows.getValue("valid-transfer").legacyCashLegs())
+        assertEquals(listOf(CanonicalLedgerLeg("cash", -2.50)),
+            rows.getValue("adjustment").legacyCashLegs())
+        val balances = data.accountBalances("2026-10-02")
+        assertFalse(balances.containsKey(""))
+        assertEquals(9285L, moneyToCents(balances.getValue("bank")))
+        assertEquals(2455L, moneyToCents(balances.getValue("cash")))
+        assertEquals(before, data.raw)
+    }
+
+    @Test
     fun monthlyFlowAndCategories_combineEffectiveLegacyAndCanonicalEvents() {
         val flow = document.monthlyFlow("2026-08")
         val categories = document.categoryTotals("2026-08")
