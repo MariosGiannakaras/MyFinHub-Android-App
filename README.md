@@ -13,7 +13,7 @@ This app is intentionally developed for **one physical device only: the owner's 
 
 ## Current state
 
-Android uses the current three-destination native companion (Home, Activity, Cards), contextual Quick Entry and Android Settings. The latest signed physical-test prerelease is [1.0.0-rc34 / 10033](https://github.com/MariosGiannakaras/MyFinHub-Android-App/releases/tag/v1.0.0-rc34), published 2026-12-06 from exact PR #632 source `88b7b4384aeeb352aabafe3ceaabf1f493643f60` after the six required hosted checks and protected production publisher. The enrolled signer, production updater readback, APK size and SHA-256 were verified; physical S24, Play Protect and data continuity for rc34 remain unverified. Android uses its independent device-local PIN and native strong biometric/fallback on the same production backend as Web/Windows. Stable publication is separate from integration on main. Receipt OCR and opt-in private-build bank SMS capture/recovery are implemented; each import requires explicit review before any financial write. See the current tracker and live CI for acceptance evidence.
+Android uses the current three-destination native companion (Home, Activity, Cards), contextual Quick Entry and Android Settings. The latest signed stable release is [1.0.3 / 10039](https://github.com/MariosGiannakaras/MyFinHub-Android-App/releases/tag/v1.0.3), published 2026-12-14 from exact PR #670 source `4929c58aa8652c278047ad65ca35783d8faa1fc2` after required hosted checks and the protected publisher. Independent published APK audit #49272374519 passed on PR #671, merged to main; actual physical S24, Play Protect and installed-data continuity remain unverified. Android uses its independent device-local PIN and native strong biometric/fallback on the same production backend as Web/Windows. Stable publication is separate from integration on main. Receipt OCR and opt-in private-build bank SMS capture/recovery are implemented; each import requires explicit review before any financial write. See the current tracker and live CI for acceptance evidence.
 
 - Kotlin + Jetpack Compose
 - Material 3 + Material 3 Adaptive
@@ -56,7 +56,7 @@ Normal CI also validates benchmark/profile tooling and the optimized unsigned re
 
 The completed redesign/hardening acceptance includes canonical screenshot regression, hosted S24-target instrumentation, benchmark/Baseline Profile tooling compilation, unit/instrumentation compile, lint, debug assembly, optimized unsigned release/R8 analysis and the unsigned-release policy audit. For current test counts and acceptance, consult the **exact-head** hosted CI jobs rather than historical README totals.
 
-Hosted-emulator Baseline Profile/Macrobenchmark runs remain available through the manual `.github/workflows/android-performance.yml` workflow as diagnostic evidence, but they are not treated as device-specific S24 Ultra performance acceptance.
+Hosted-emulator Baseline Profile/Macrobenchmark runs remain available through the manual `.github/workflows/android-performance.yml` workflow as diagnostic evidence. The focused same-repository PR performance job measures small/large ledger search; the full manual Macrobenchmark suite also includes cold and warm startup, Home, Activity and Quick Entry. These synthetic hosted results are not device-specific S24 Ultra performance acceptance.
 
 The benchmark/profile host exists only in profiling variants and must never appear in the production release manifest.
 

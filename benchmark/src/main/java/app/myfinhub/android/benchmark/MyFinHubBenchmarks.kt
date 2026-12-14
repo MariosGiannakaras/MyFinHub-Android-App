@@ -126,14 +126,19 @@ class StartupBenchmark {
     val benchmarkRule = MacrobenchmarkRule()
 
     @Test
-    fun coldStartup() = benchmarkRule.measureRepeated(
+    fun coldStartup() = measureStartup(StartupMode.COLD)
+
+    @Test
+    fun warmStartup() = measureStartup(StartupMode.WARM)
+
+    private fun measureStartup(mode: StartupMode) = benchmarkRule.measureRepeated(
         packageName = TARGET_PACKAGE,
         metrics = listOf(StartupTimingMetric()),
         compilationMode = CompilationMode.Partial(
             baselineProfileMode = BaselineProfileMode.UseIfAvailable,
             warmupIterations = 0,
         ),
-        startupMode = StartupMode.COLD,
+        startupMode = mode,
         iterations = 3,
         setupBlock = { pressHome() },
     ) {

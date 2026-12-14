@@ -18,6 +18,10 @@ on:
       - 'scripts/run-connected-android-tests.sh'
       - 'scripts/run-android-connected-task.sh'
       - 'scripts/test_android_connected_task_retry.py'
+      - 'scripts/run-android-prebuild-task.sh'
+      - 'scripts/test_android_prebuild_task_retry.py'
+      - 'scripts/run-android-screenshot-task.sh'
+      - 'scripts/test_android_screenshot_task_retry.py'
       - 'scripts/run-hosted-api37-emulator.sh'
       - 'scripts/test_hosted_api37_emulator.py'
       - 'scripts/s24_physical_preflight.py'
@@ -170,23 +174,13 @@ jobs:
         run: bash scripts/install-android-sdk.sh
 
       - name: Verify bounded hosted instrumentation retry
-        run: python3 -m unittest discover -s scripts -p 'test_android_connected_task_retry.py'
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_android_connected_task_retry.py'
+          python3 -m unittest discover -s scripts -p 'test_android_prebuild_task_retry.py'
 
       - name: Prebuild instrumentation APKs
         shell: bash
-        run: |
-          set -euo pipefail
-          log="$(mktemp)"
-          trap 'rm -f "$log"' EXIT
-          if ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace 2>&1 | tee "$log"; then
-            exit 0
-          fi
-          if ! grep -Eq 'status code 429|429 from server: Too Many Requests' "$log"; then
-            exit 1
-          fi
-          echo 'Transient dependency repository throttling; retry prebuild once.'
-          sleep 30
-          ./gradlew assembleDebug assembleDebugAndroidTest --stacktrace
+        run: bash scripts/run-android-prebuild-task.sh instrumentation
 
       # Preserve the original full representative merge gate. API37 hosted system
       # repeatedly crashed before suite completion; owner S24 API37 remains a
