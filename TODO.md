@@ -5,9 +5,9 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Validate candidate android/audit-final-acceptance-20261214 exact-head mandatory CI, finance/PIN and screenshot/two shards; merge only after clean reviews and stable base. Reconcile #679 optional macrobenchmark rerun and document actual synthetic metrics or exact external blocker. No release request.
-- [ ] Review the 37 per-item dispositions above and finalize any unresolved actionable in-scope findings, required diagnostic evidence and generated tracking. Distinguish candidate CI, physical limitations, and verified-no-change from fixed. Do not invent further work or repeat the completed Web comparison.
-- [ ] Only after final #672 acceptance: prepare one final stable source PR, exact-head protected gates, signed publication/readback and independent actual APK verification. No interim release or owner testing.
+- [ ] Validate updated #680 exact-head mandatory checks, including screenshot and both emulator shards; confirm clean reviews and merge. Prior synthetic performance evidence now complete; review any new exact-head failure only. No release request until accepted.
+- [ ] Finalize all 37 dispositions using the accepted #680 evidence. Physical limitations are explicitly unverified under owner no-testing policy; no speculative work. Record final integrated acceptance and prepare the final stable source checkpoint.
+- [ ] Only after final #672 acceptance: one final stable source PR, exact-head protected gates, signed publication/readback and independent actual APK verification. No interim release or owner testing.
 
 ## Completed foundations
 

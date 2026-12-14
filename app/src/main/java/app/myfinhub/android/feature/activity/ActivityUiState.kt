@@ -541,13 +541,13 @@ data class ActivityUiState(
         val greekLabelOrder = greekActivityLabelOrder()
         buildList {
         sourceRowsForFilterChoices.forEach { item ->
-            add(ActivityTypeOption(item.ledgerKind, item.ledgerTypeLabel))
+            add(ActivityTypeOption(item.ledgerKind, activityFilterTypeLabel(item.ledgerKind, item.ledgerTypeLabel)))
             if ((item.sharedPurchase?.personalCents ?: 0L) > 0L) add(ActivityTypeOption("expense", activityTypeLabel("expense")))
         }
         typeFilterId?.takeIf(String::isNotBlank)?.let { selected ->
             if (selected !in setOf("card_purchase", "card_payment") &&
                 none { it.id == selected }
-            ) add(ActivityTypeOption(selected, nativeActivityTypeLabel(selected)))
+            ) add(ActivityTypeOption(selected, activityFilterTypeLabel(selected)))
         }
     }.filter { it.id.isNotBlank() }
         .distinctBy(ActivityTypeOption::id)
@@ -1047,6 +1047,15 @@ internal fun activityTypeLabel(canonicalKind: String): String = when (canonicalK
  */
 internal fun nativeActivityTypeLabel(canonicalKind: String): String =
     activityTypeLabel(if (canonicalKind == "adjustment") "reconciliation" else canonicalKind)
+
+/** Historical adjustments and canonical reconciliations share a read label but
+ * have independent filter identities. Distinguish the selector choices without
+ * changing the stored kind or the row/detail wording.
+ */
+private fun activityFilterTypeLabel(
+    kind: String,
+    label: String = nativeActivityTypeLabel(kind),
+): String = if (kind == "adjustment") "$label (ιστορικό)" else label
 
 private fun ActivityKind.defaultCanonicalKind(): String = when (this) {
     ActivityKind.EXPENSE -> "expense"

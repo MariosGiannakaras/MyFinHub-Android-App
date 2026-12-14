@@ -1851,12 +1851,18 @@ class ActivityReducerTest {
         assertEquals("Διόρθωση υπολοίπου", historic.ledgerTypeLabel)
         assertEquals("Διόρθωση υπολοίπου", historic.nativeLedgerDisplayTitle())
         assertEquals(setOf("adjustment", "reconciliation"), state.typeOptions.map { it.id }.toSet())
-        assertTrue(state.typeOptions.all { it.label == "Διόρθωση υπολοίπου" })
+        assertEquals(
+            mapOf(
+                "adjustment" to "Διόρθωση υπολοίπου (ιστορικό)",
+                "reconciliation" to "Διόρθωση υπολοίπου",
+            ),
+            state.typeOptions.associate { it.id to it.label },
+        )
         assertEquals(listOf("historic-adjustment"),
             state.copy(typeFilterId = "adjustment").visibleItems.map { it.id })
         assertEquals(listOf("reconciliation"),
             state.copy(typeFilterId = "reconciliation").visibleItems.map { it.id })
-        assertEquals("Διόρθωση υπολοίπου",
+        assertEquals("Διόρθωση υπολοίπου (ιστορικό)",
             ActivityUiState(items = emptyList(), typeFilterId = "adjustment").typeOptions.single().label)
     }
 
