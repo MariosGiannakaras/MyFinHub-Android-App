@@ -14,6 +14,11 @@
 
 
 
+## Owner direction — audit #672 final product only (2026-12-14, latest)
+
+- Do not request or publish another interim APK for #672. Integrated commits, review and CI are internal checkpoints. The next production release is authorized only when all 37 items have evidence-backed dispositions and every actionable in-scope defect is fixed and validated. Verified/no-change and protected/no-change are valid outcomes; unresolved material defects or missing required technical evidence block the final release.
+- The already-triggered 1.0.4 publisher is historical release evidence, not final audit acceptance. Do not delete, overwrite or roll back published history. Preserve all security, encryption, key management, PIN/biometrics/auth, permissions, card storage/vault, foreground capture, clipboard and owner-selected data visibility; no Web/backend changes or production financial mutations. Keep existing protected technical gates. Physical limitations are explicitly unverified under the existing no-owner-testing rule, never invented as PASS.
+
 ## Owner direction — autonomous signed stable releases, no manual owner testing (2026-12-14)
 
 - The owner explicitly states that they do not perform tests: implement requested changes and issue a new version autonomously at each coherent, verified integrated release checkpoint. This is standing authorization for signed **stable** Android updates through the existing protected production workflow, superseding older release-specific or standing-prerelease-only instructions and all older requirements to request physical owner approval before publication. Do not assign routine manual testing to the owner or withhold an otherwise technically validated release solely because physical observations are unavailable.

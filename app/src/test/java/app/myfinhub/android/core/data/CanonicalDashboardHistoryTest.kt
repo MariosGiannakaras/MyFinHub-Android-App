@@ -102,6 +102,44 @@ class CanonicalDashboardHistoryTest {
         assertEquals(data.accountBalances("2026-09-06").getValue("cash"), history.getValue("cash").last(), 0.0)
     }
 
+    @Test
+    fun preparedBalanceReaderPreservesSnapshotTiesDeltasOrderAndIndependentResults() {
+        val data = fixture("""
+          {"seed":{"accounts":[{"id":"cash","kind":"cash"},{"id":"bank","kind":"bank"}],
+           "snapshots":[
+             {"date":"2026-09-01","balances":{"cash":100,"bank":250,"credit-card":999}},
+             {"date":"2026-09-01","balances":{"cash":900,"bank":800}},
+             {"date":"2026-09-10","balances":{"cash":120,"bank":300}}
+           ],
+           "transactions":[
+             {"id":"removed","type":"expense","date":"2026-09-02","accountId":"cash","amount":5},
+             {"id":"edited","type":"income","date":"2026-09-03","accountId":"bank","amount":10}
+           ]},"state":{
+             "deleted":["removed"],
+             "overrides":{
+               "removed":{"id":"removed","type":"expense","date":"2026-09-02","accountId":"cash","amount":99},
+               "edited":{"id":"edited","type":"income","date":"2026-09-03","accountId":"bank","amount":12}
+             },
+             "customTransactions":[{"id":"transfer","type":"transfer","date":"2026-09-04",
+               "fromAccountId":"bank","toAccountId":"cash","amount":7.25}],
+             "events":[{"id":"future","date":"2026-09-12","kind":"expense","amount":2,
+               "legs":[{"accountId":"cash","amount":-2}]}]}}
+        """)
+        val original = data.raw
+        val reader = data.prepareAccountBalanceReader()
+        // Query out of order so an earlier lookup cannot inherit later changes.
+        assertEquals(130.25, reader("2026-09-12").getValue("cash"), 0.0)
+        assertEquals(0.0, reader("2026-08-31").getValue("cash"), 0.0)
+        assertEquals(100.0, reader("2026-09-01").getValue("cash"), 0.0)
+        assertEquals(112.25, reader("2026-09-04").getValue("cash"), 0.0)
+        assertEquals(244.75, reader("2026-09-04").getValue("bank"), 0.0)
+        assertEquals(132.25, reader("2026-09-10").getValue("cash"), 0.0)
+        assertEquals(0.0, reader("2026-09-01").getValue("credit-card"), 0.0)
+        val dates = listOf("2026-08-31", "2026-09-01", "2026-09-04", "2026-09-10", "2026-09-12")
+        dates.forEach { assertEquals(data.accountBalances(it), reader(it)) }
+        assertEquals(original, data.raw)
+    }
+
     private fun fixture(raw: String): CanonicalFinanceDocument =
         CanonicalFinanceDocument(Json.parseToJsonElement(raw.trimIndent()).jsonObject)
 }

@@ -46,12 +46,14 @@ fun CanonicalFinanceDocument.dashboardAccountHistory(
     canonicalEvents().forEach { event ->
         event.legs.forEach { leg -> add(event.date, leg.accountId, leg.amount) }
     }
-    val closing = accountBalances(endIso)
-    val anchored = inRange.associate { snap ->
-        val date = snap.string("date").orEmpty()
-        date to accountBalances(date)
+    // Every anchor uses the same canonical balance rules. Parse the source
+    // ledger once rather than rebuilding it for every snapshot in the window.
+    val balancesAt = prepareAccountBalanceReader()
+    val closing = balancesAt(endIso)
+    val anchored = inRange.map { it.string("date").orEmpty() }.distinct().associateWith { date ->
+        if (date == endIso) closing else balancesAt(date)
     }
-    val priorBalances = prior?.string("date")?.let(::accountBalances)
+    val priorBalances = prior?.string("date")?.let(balancesAt)
 
     return accountIds.associateWith { id ->
         val changes = deltas.getValue(id)

@@ -339,43 +339,59 @@ internal fun CanonicalLegacyTransaction.legacyCashLegs(): List<CanonicalLedgerLe
     else -> emptyList()
 }
 
-/** Mirrors web accountBalances: latest snapshot + mutable legacy deltas + event legs. */
-fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> {
-    val snapshot = seed.array("snapshots").mapNotNull { it as? JsonObject }
-        .filter { it.string("date").orEmpty() <= asOf }
-        .maxByOrNull { it.string("date").orEmpty() }
-    val balances = snapshot?.obj("balances")?.mapValues { (_, value) ->
-        (value as? JsonPrimitive)?.doubleOrNull ?: 0.0
-    }?.toMutableMap() ?: canonicalAccounts().associate { it.id to 0.0 }.toMutableMap()
-    // Web baseSnapshot always resets the synthetic credit liability account.
-    balances[CREDIT_ACCOUNT_ID] = 0.0
-
+/** Prepare ordered canonical inputs once for repeated as-of balance reads.
+ * Scope the reader to the immutable document used by the caller; never share
+ * it across revisions or persist it. Preserve the legacy delta ordering and
+ * the first snapshot on equal dates, including historical malformed keys.
+ */
+internal fun CanonicalFinanceDocument.prepareAccountBalanceReader(): (String) -> Map<String, Double> {
+    val snapshots = seed.array("snapshots").mapNotNull { it as? JsonObject }
+        .map { it.string("date").orEmpty() to it }
     val seedTransactions = seed.array("transactions").mapNotNull { it as? JsonObject }
         .associateBy { it.string("id").orEmpty() }
         .filterKeys(String::isNotBlank)
+    val datedLegs = mutableListOf<Pair<String, CanonicalLedgerLeg>>()
 
-    fun applyLegacy(raw: JsonObject, sign: Double) {
+    fun appendLegacy(raw: JsonObject, sign: Double) {
         val tx = raw.toLegacyTransaction() ?: return
-        if (tx.date > asOf) return
         for (leg in tx.legacyCashLegs()) {
-            balances[leg.accountId] = (balances[leg.accountId] ?: 0.0) + sign * leg.amount
+            datedLegs.add(tx.date to CanonicalLedgerLeg(leg.accountId, sign * leg.amount))
         }
     }
 
     val deleted = deletedTransactionIds()
-    deleted.forEach { id -> seedTransactions[id]?.let { applyLegacy(it, -1.0) } }
+    deleted.forEach { id -> seedTransactions[id]?.let { appendLegacy(it, -1.0) } }
     state.obj("overrides").forEach { (id, value) ->
-        // Web legacyDeltaAgainstSeed: deletion wins over any stale override.
+        // Deletion wins over a stale override; keep source accumulation order.
         if (id in deleted) return@forEach
-        seedTransactions[id]?.let { applyLegacy(it, -1.0) }
-        (value as? JsonObject)?.let { applyLegacy(it, 1.0) }
+        seedTransactions[id]?.let { appendLegacy(it, -1.0) }
+        (value as? JsonObject)?.let { appendLegacy(it, 1.0) }
     }
-    state.array("customTransactions").forEach { (it as? JsonObject)?.let { raw -> applyLegacy(raw, 1.0) } }
-    canonicalEvents().filter { it.date <= asOf }.forEach { event ->
-        event.legs.forEach { leg -> balances[leg.accountId] = (balances[leg.accountId] ?: 0.0) + leg.amount }
+    state.array("customTransactions").forEach { (it as? JsonObject)?.let { raw -> appendLegacy(raw, 1.0) } }
+    canonicalEvents().forEach { event ->
+        event.legs.forEach { leg -> datedLegs.add(event.date to leg) }
     }
-    return balances
+    val fallbackBalances by lazy { canonicalAccounts().associate { it.id to 0.0 } }
+
+    return { asOf ->
+        val snapshot = snapshots.asSequence().filter { (date, _) -> date <= asOf }
+            .maxByOrNull { (date, _) -> date }?.second
+        val balances = snapshot?.obj("balances")?.mapValues { (_, value) ->
+            (value as? JsonPrimitive)?.doubleOrNull ?: 0.0
+        }?.toMutableMap() ?: fallbackBalances.toMutableMap()
+        // Web baseSnapshot always resets the synthetic credit liability account.
+        balances[CREDIT_ACCOUNT_ID] = 0.0
+        for ((date, leg) in datedLegs) {
+            if (date > asOf) continue
+            balances[leg.accountId] = (balances[leg.accountId] ?: 0.0) + leg.amount
+        }
+        balances
+    }
 }
+
+/** Mirrors web accountBalances: latest snapshot + mutable legacy deltas + event legs. */
+fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> =
+    prepareAccountBalanceReader()(asOf)
 
 fun CanonicalFinanceDocument.availableMoney(asOf: String): Double {
     val balances = accountBalances(asOf)
