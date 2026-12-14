@@ -158,7 +158,10 @@ fun CanonicalFinanceDocument.canonicalAccounts(): List<CanonicalAccount> {
         .filter { it.string("id") !in seededIds }
     return (seeded + custom).mapNotNull { raw ->
         val id = raw.string("id")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-        val merged = JsonObject(raw + overrides.obj(id).filterKeys { it != "id" })
+        // Web allAccounts applies accountOverrides only to seeded accounts.
+        // Custom accounts own their metadata directly; stale seed overrides must
+        // not change their kind, display name or available-money eligibility.
+        val merged = if (id in seededIds) JsonObject(raw + overrides.obj(id).filterKeys { it != "id" }) else raw
         CanonicalAccount(
             id = id,
             name = merged.string("name") ?: names.string(id) ?: id,
@@ -322,6 +325,19 @@ fun CanonicalFinanceDocument.deletedCreditCardReferences(): List<CanonicalDelete
         }
         .sortedWith(compareBy<CanonicalDeletedCardReference> { it.createdAt }.thenBy { it.id })
 
+/** Physical legacy ledger legs, independent of review/classification overlays.
+ * Mirrors Web domain.ts legacyCashLegs; missing or blank account IDs are not legs.
+ */
+internal fun CanonicalLegacyTransaction.legacyCashLegs(): List<CanonicalLedgerLeg> = when (type) {
+    "transfer" -> if (!fromAccountId.isNullOrBlank() && !toAccountId.isNullOrBlank()) {
+        listOf(CanonicalLedgerLeg(fromAccountId, -amount), CanonicalLedgerLeg(toAccountId, amount))
+    } else emptyList()
+    "income", "expense", "adjustment" -> accountId?.takeIf(String::isNotBlank)?.let {
+        listOf(CanonicalLedgerLeg(it, if (type == "expense") -amount else amount))
+    }.orEmpty()
+    else -> emptyList()
+}
+
 /** Mirrors web accountBalances: latest snapshot + mutable legacy deltas + event legs. */
 fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> {
     val snapshot = seed.array("snapshots").mapNotNull { it as? JsonObject }
@@ -340,14 +356,8 @@ fun CanonicalFinanceDocument.accountBalances(asOf: String): Map<String, Double> 
     fun applyLegacy(raw: JsonObject, sign: Double) {
         val tx = raw.toLegacyTransaction() ?: return
         if (tx.date > asOf) return
-        when (tx.type) {
-            "income" -> tx.accountId?.let { balances[it] = (balances[it] ?: 0.0) + sign * tx.amount }
-            "expense" -> tx.accountId?.let { balances[it] = (balances[it] ?: 0.0) - sign * tx.amount }
-            "adjustment" -> tx.accountId?.let { balances[it] = (balances[it] ?: 0.0) + sign * tx.amount }
-            "transfer" -> if (tx.fromAccountId != null && tx.toAccountId != null) {
-                balances[tx.fromAccountId] = (balances[tx.fromAccountId] ?: 0.0) - sign * tx.amount
-                balances[tx.toAccountId] = (balances[tx.toAccountId] ?: 0.0) + sign * tx.amount
-            }
+        for (leg in tx.legacyCashLegs()) {
+            balances[leg.accountId] = (balances[leg.accountId] ?: 0.0) + sign * leg.amount
         }
     }
 

@@ -5,8 +5,7 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Batch A (33–36): complete current CI/prebuild/screenshot-path/benchmark baseline checkpoint; one exact-head hosted pass, record existing coverage and actual diagnostic limitations, merge only when required checks succeed.
-- [ ] Batch B (20–22,24): Android financial precision, shared contracts, canonical parity and terminology; verify against current Web read-only, fix only demonstrated divergences and preserve finance/security boundaries.
+- [ ] Batch B (20–22,24): validate current ledger/metadata checkpoint and continue relevant precision and parity deltas; Android financial precision, shared contracts, canonical parity and terminology; verify against current Web read-only, fix only demonstrated divergences and preserve finance/security boundaries.
 - [ ] Batch C (1–6): extract coherent non-security feature/projection/state responsibilities, targeted DI, verified dead/duplicate code and obsolete non-security APIs; preserve behavior.
 - [ ] Batch D (7–19,23,25): Home, Activity, Cards, Quick Entry, Settings, OCR/QR flows, navigation, accessibility, one-handed use, visual states and consistency; keep existing open visibility and approved scope.
 - [ ] Batch E (26–32): startup, jank, large data, read efficiency, offline/lifecycle, memory/battery/ANRs; measured optimization only, no security/storage changes.

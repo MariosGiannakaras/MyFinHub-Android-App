@@ -7,6 +7,7 @@ import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.canonicalAccounts
 import app.myfinhub.android.core.data.canonicalEvents
 import app.myfinhub.android.core.data.effectiveLegacyTransactions
+import app.myfinhub.android.core.data.legacyCashLegs
 import app.myfinhub.android.core.data.centsToMoney
 import app.myfinhub.android.core.data.moneyToCents
 import app.myfinhub.android.core.data.obj
@@ -48,15 +49,7 @@ internal class CanonicalRunningBalanceIndex(
             item.isLegacyTransaction -> {
                 val tx = legacy.getOrNull(item.canonicalSourceOrdinal)
                     ?.takeIf { it.id == item.id && it.date == item.rawDate } ?: return@mapNotNull null
-                when (tx.type) {
-                    "transfer" -> if (!tx.fromAccountId.isNullOrBlank() && !tx.toAccountId.isNullOrBlank())
-                        listOf(CanonicalLedgerLeg(tx.fromAccountId, -tx.amount),
-                            CanonicalLedgerLeg(tx.toAccountId, tx.amount)) else emptyList()
-                    "income", "expense", "adjustment" -> tx.accountId?.takeIf(String::isNotBlank)?.let {
-                        listOf(CanonicalLedgerLeg(it, if (tx.type == "expense") -tx.amount else tx.amount))
-                    }.orEmpty()
-                    else -> emptyList()
-                }
+                tx.legacyCashLegs()
             }
             else -> events.getOrNull(item.canonicalSourceOrdinal)
                 ?.takeIf { it.id == item.id && it.date == item.rawDate }?.legs ?: return@mapNotNull null
