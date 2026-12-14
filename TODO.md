@@ -5,8 +5,8 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Batch B (20–22,24): validate current ledger/metadata checkpoint and continue relevant precision and parity deltas; Android financial precision, shared contracts, canonical parity and terminology; verify against current Web read-only, fix only demonstrated divergences and preserve finance/security boundaries.
-- [ ] Batch C (1–6): extract coherent non-security feature/projection/state responsibilities, targeted DI, verified dead/duplicate code and obsolete non-security APIs; preserve behavior.
+- [ ] Batch C (1–6): validate budget action factory / Activity row projection extraction and continue non-security decomposition and targeted DI.
+- [ ] Batch B follow-up (20–22,24): financial precision, shared contracts, canonical parity and terminology; verify against current Web read-only, fix only demonstrated divergences and preserve finance/security boundaries.
 - [ ] Batch D (7–19,23,25): Home, Activity, Cards, Quick Entry, Settings, OCR/QR flows, navigation, accessibility, one-handed use, visual states and consistency; keep existing open visibility and approved scope.
 - [ ] Batch E (26–32): startup, jank, large data, read efficiency, offline/lifecycle, memory/battery/ANRs; measured optimization only, no security/storage changes.
 - [ ] Batch F (37 plus final validation): maintain canonical tracking at each checkpoint; integrated delta audit and all protected exact-head release checks, publish next signed stable APK and independently audit actual published artifact. No owner manual tests; explicitly report physical uncertainty.

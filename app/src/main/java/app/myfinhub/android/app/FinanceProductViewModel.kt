@@ -61,16 +61,7 @@ import app.myfinhub.android.core.data.PendingMutationSyncState
 import app.myfinhub.android.core.data.reconcileSatisfiedPendingMutations
 import app.myfinhub.android.core.data.projectPendingMutationPrefix
 import app.myfinhub.android.core.data.undoLatestNeverSentPendingMutation
-import app.myfinhub.android.core.data.UpsertOverallBudget
-import app.myfinhub.android.core.data.UpsertCategoryBudget
-import app.myfinhub.android.core.data.UpsertCanonicalSubcategoryBudget
-import app.myfinhub.android.core.data.DeleteCanonicalSubcategoryBudget
-import app.myfinhub.android.core.data.webSubcategoryBudgetStableId
-import app.myfinhub.android.core.data.webBudgetCategoryKey
 import app.myfinhub.android.feature.plan.SubcategoryBudgetEditRequest
-import app.myfinhub.android.core.data.DeleteCategoryBudget
-import app.myfinhub.android.core.data.DeleteCanonicalOverallBudget
-import app.myfinhub.android.core.data.SetCanonicalSavingsTargetRate
 import app.myfinhub.android.core.data.SetCanonicalTransactionRuleEnabled
 import app.myfinhub.android.core.data.UpsertCanonicalTransactionRule
 import app.myfinhub.android.core.data.UpsertCanonicalLoanMetadata
@@ -84,8 +75,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import app.myfinhub.android.core.data.bool
-import app.myfinhub.android.core.data.webCategoryBudgetStableId
-import app.myfinhub.android.core.data.webOverallBudgetStableId
 import app.myfinhub.android.core.data.settingsObject
 import app.myfinhub.android.core.data.number
 import app.myfinhub.android.core.data.array
@@ -1856,182 +1845,55 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /** Web savingsTargetRate is canonical settings metadata, not a balance or transfer. */
+    private fun budgetActions(ready: FinanceProductState.Ready) = CanonicalBudgetActionFactory(
+        document = ready.projection.document,
+        planState = ready.projection.planState,
+        fallbackMonth = { YearMonth.now() },
+        nowIso = { Instant.now().toString() },
+    )
+
     fun saveMonthlySavingsRate(percentText: String) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
-        val value = percentText.replace(',', '.').toDoubleOrNull()
-            ?.takeIf { it.isFinite() && it in 0.0..100.0 } ?: return
-        val rate = value / 100.0
-        val existing = ready.projection.document.settingsObject().number("savingsTargetRate")
-        if (existing == rate) return
-        applyMutation(SetCanonicalSavingsTargetRate(
-            rate = rate,
-            expectedRate = existing,
-            nowIso = Instant.now().toString(),
-        ))
-    }
-
-    /** Delete only the owner's confirmed current-month overall budget; no ledger effects. */
-    /** Month selection is UI-only until a specific guarded budget is saved. */
-    private fun selectedBudgetMonth(ready: FinanceProductState.Ready): String {
-        val raw = ready.projection.planState.budgetSelectedMonthIso
-        return runCatching { YearMonth.parse(raw).toString() }.getOrNull()
-            ?: YearMonth.now().toString()
+        budgetActions(ready).saveMonthlySavingsRate(percentText)?.let(::applyMutation)
     }
 
     fun deleteOverallBudget(budgetId: String) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight ||
             budgetId.isBlank()) return
-        val month = selectedBudgetMonth(ready)
-        val all = ready.projection.document.state.array("budgets")
-            .mapNotNull { it as? JsonObject }
-        val candidates = all.filter { it.string("id") == budgetId }
-        val current = candidates.singleOrNull() ?: return
-        if (current.string("scope") != "overall" || current.string("month") != month ||
-            all.count { it.string("scope") == "overall" && it.string("month") == month } != 1
-        ) return
-        applyMutation(DeleteCanonicalOverallBudget(
-            budgetId = budgetId, month = month,
-            expected = current, nowIso = Instant.now().toString(),
-        ))
+        budgetActions(ready).deleteOverallBudget(budgetId)?.let(::applyMutation)
     }
 
-    /** Delete only the explicitly selected source row; historical finance events remain intact. */
     fun deleteCategoryBudget(budgetId: String) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight || budgetId.isBlank()) return
-        val month = selectedBudgetMonth(ready)
-        val candidates = ready.projection.document.state.array("budgets")
-            .mapNotNull { it as? JsonObject }.filter { it.string("id") == budgetId }
-        val current = candidates.singleOrNull() ?: return
-        if (current.string("scope") != "category" || current.string("month") != month) return
-        val category = current.string("category")?.takeIf { it.isNotBlank() } ?: return
-        applyMutation(DeleteCategoryBudget(
-            budgetId = budgetId,
-            month = month,
-            category = category,
-            expected = current,
-            nowIso = Instant.now().toString(),
-        ))
+        budgetActions(ready).deleteCategoryBudget(budgetId)?.let(::applyMutation)
     }
 
-    /** Web subcategory budget metadata; no new expense or payment is posted. */
     fun saveSubcategoryBudget(request: SubcategoryBudgetEditRequest) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
-        val category = request.category.trim()
-        val subcategory = request.subcategory.trim()
-        val amount = request.monthlyLimitText.replace(',', '.').toDoubleOrNull()
-        val threshold = request.alertThresholdText.toIntOrNull()
-        if (category.isBlank() || subcategory.isBlank() || amount == null ||
-            !amount.isFinite() || amount <= 0.0 || threshold == null || threshold !in 50..99) return
-        val knownSubs = ready.projection.planState.ruleSubcategories
-        val month = selectedBudgetMonth(ready)
-        val rows = ready.projection.document.state.array("budgets")
-            .mapNotNull { it as? JsonObject }
-        val scoped = rows.filter {
-            it.string("month") == month && it.string("scope") == "subcategory" &&
-                webBudgetCategoryKey(it.string("category").orEmpty()) ==
-                    webBudgetCategoryKey(category) &&
-                webBudgetCategoryKey(it.string("subcategory").orEmpty()) ==
-                    webBudgetCategoryKey(subcategory)
-        }
-        if (scoped.size > 1) return
-        val current = scoped.singleOrNull()
-        if (request.budgetId == null) {
-            if (current != null || category !in knownSubs ||
-                subcategory !in knownSubs[category].orEmpty()) return
-        } else {
-            if (current?.string("id") != request.budgetId) return
-        }
-        applyMutation(UpsertCanonicalSubcategoryBudget(
-            budgetId = request.budgetId ?: webSubcategoryBudgetStableId(
-                month, category, subcategory),
-            month = month, category = category, subcategory = subcategory,
-            amount = amount, alertThreshold = threshold, carryover = request.carryover,
-            expected = current, nowIso = Instant.now().toString(),
-        ))
+        budgetActions(ready).saveSubcategoryBudget(request)?.let(::applyMutation)
     }
 
-    /** Delete only the exact user-confirmed subcategory row, never parent or ledger rows. */
     fun deleteSubcategoryBudget(budgetId: String) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight ||
             budgetId.isBlank()) return
-        val month = selectedBudgetMonth(ready)
-        val all = ready.projection.document.state.array("budgets")
-            .mapNotNull { it as? JsonObject }
-        val row = all.filter { it.string("id") == budgetId }.singleOrNull() ?: return
-        if (row.string("scope") != "subcategory" || row.string("month") != month) return
-        val category = row.string("category")?.takeIf(String::isNotBlank) ?: return
-        val subcategory = row.string("subcategory")?.takeIf(String::isNotBlank) ?: return
-        applyMutation(DeleteCanonicalSubcategoryBudget(
-            budgetId = budgetId, month = month,
-            category = category, subcategory = subcategory,
-            expected = row, nowIso = Instant.now().toString(),
-        ))
+        budgetActions(ready).deleteSubcategoryBudget(budgetId)?.let(::applyMutation)
     }
 
     fun saveCategoryBudget(request: CategoryBudgetEditRequest) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
-        val category = request.category.trim()
-        val amount = request.monthlyLimitText.replace(',', '.').toDoubleOrNull()
-        val threshold = request.alertThresholdText.toIntOrNull()
-        if (category.isEmpty() || amount == null || !amount.isFinite() ||
-            amount <= 0.0 || threshold == null || threshold !in 50..99) return
-        val month = selectedBudgetMonth(ready)
-        val matches = ready.projection.document.state.array("budgets")
-            .mapNotNull { it as? JsonObject }
-            .filter {
-                it.string("month") == month && it.string("scope") == "category" &&
-                    webBudgetCategoryKey(it.string("category").orEmpty()) ==
-                        webBudgetCategoryKey(category)
-            }
-        if (matches.size > 1) return
-        val current = matches.singleOrNull()
-        // New category budgets use the configured Web taxonomy, never a free-form
-        // Android-only synthetic category. Existing historical rows retain their identity.
-        if (request.budgetId == null &&
-            ready.projection.planState.budgetCategories.isNotEmpty() &&
-            category !in ready.projection.planState.budgetCategories
-        ) return
-        // A new category must not silently overwrite an existing category.
-        if (request.budgetId == null && current != null) return
-        if (request.budgetId != null && current?.string("id") != request.budgetId) return
-        applyMutation(UpsertCategoryBudget(
-            month = month, category = category, amount = amount,
-            alertThreshold = threshold,
-            budgetId = request.budgetId ?: webCategoryBudgetStableId(month, category),
-            expected = current,
-            nowIso = Instant.now().toString(),
-        ))
+        budgetActions(ready).saveCategoryBudget(request)?.let(::applyMutation)
     }
 
     fun saveOverallBudget(monthlyLimitText: String, alertThresholdText: String) {
         val ready = mutableState.value as? FinanceProductState.Ready ?: return
         if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
-        val amount = monthlyLimitText.replace(',', '.').toDoubleOrNull()
-        val threshold = alertThresholdText.toIntOrNull()
-        if (amount == null || amount <= 0.0 || threshold == null || threshold !in 50..99) return
-
-        val month = selectedBudgetMonth(ready)
-        val rows = ready.projection.document.state.array("budgets")
-            .mapNotNull { it as? JsonObject }
-            .filter { it.string("month") == month && it.string("scope") == "overall" }
-        if (rows.size > 1) return
-        applyMutation(
-            UpsertOverallBudget(
-                month = month,
-                amount = amount,
-                alertThreshold = threshold,
-                budgetId = webOverallBudgetStableId(month),
-                nowIso = Instant.now().toString(),
-                expected = rows.singleOrNull(),
-                enforceExpected = true,
-            ),
-        )
+        budgetActions(ready).saveOverallBudget(monthlyLimitText, alertThresholdText)?.let(::applyMutation)
     }
 
     fun onPlanAction(action: PlanAction) {
