@@ -8,6 +8,7 @@ import app.myfinhub.android.feature.activity.ActivityFundingSource
 import app.myfinhub.android.feature.activity.ActivityKind
 import app.myfinhub.android.feature.activity.greekActivityLabelOrder
 import app.myfinhub.android.feature.activity.activityTypeLabel
+import app.myfinhub.android.feature.activity.nativeActivityTypeLabel
 import app.myfinhub.android.feature.activity.cleanLegacyActivityNote
 
 /** Physical ledger row presentation, preserving source identity and ordering. */
@@ -37,8 +38,8 @@ internal fun buildActivityItems(
                     id = tx.id,
                     dateLabel = formatCanonicalProductDate(tx.date),
                     kind = kind,
-                    title = tx.category ?: displayNote.ifBlank { legacyTypeLabel(tx.type) },
-                    subtitle = displayNote.ifBlank { legacyTypeLabel(tx.type) },
+                    title = tx.category ?: displayNote.ifBlank { nativeActivityTypeLabel(tx.type) },
+                    subtitle = displayNote.ifBlank { nativeActivityTypeLabel(tx.type) },
                     amount = if (tx.type == "expense") -tx.amount else tx.amount,
                     accountLabel = legacyActivityAccountPath(
                         tx.accountId, tx.fromAccountId, tx.toAccountId, accountNames,
@@ -51,7 +52,7 @@ internal fun buildActivityItems(
                     fromAccountId = tx.fromAccountId,
                     toAccountId = tx.toAccountId,
                     canonicalKind = tx.type,
-                    typeLabel = activityTypeLabel(tx.type),
+                    typeLabel = nativeActivityTypeLabel(tx.type),
                     isLegacyTransaction = true,
                     canonicalSourceOrdinal = index,
                     isLegacyOverridden = tx.id in legacyOverrideIds,
@@ -152,14 +153,6 @@ private fun legacyActivityAccountPath(
     .filter(String::isNotEmpty)
     .joinToString(" → ") { names[it] ?: it }
     .ifEmpty { "—" }
-
-private fun legacyTypeLabel(type: String): String = when (type) {
-    "income" -> "Έσοδο"
-    "expense" -> "Έξοδο"
-    "transfer" -> "Μεταφορά"
-    "adjustment" -> "Προσαρμογή"
-    else -> type
-}
 
 private fun eventKindLabel(kind: String): String = when (kind) {
     "expense" -> "Έξοδο"
