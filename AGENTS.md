@@ -14,6 +14,12 @@
 
 
 
+## Owner direction — autonomous signed stable releases, no manual owner testing (2026-12-14)
+
+- The owner explicitly states that they do not perform tests: implement requested changes and issue a new version autonomously at each coherent, verified integrated release checkpoint. This is standing authorization for signed **stable** Android updates through the existing protected production workflow, superseding older release-specific or standing-prerelease-only instructions and all older requirements to request physical owner approval before publication. Do not assign routine manual testing to the owner or withhold an otherwise technically validated release solely because physical observations are unavailable.
+- Perform the integrated pre-APK audit by delta, all mandatory exact-head CI/real-stack/renderer/emulator checks, protected build/signing/permission/version/source/integrity gates, publication/readback and independent signed-artifact audit. Keep known material security, financial integrity, compatibility and actual release failures blocking. Do not disable technical checks, bypass Play Protect, misrepresent physical observations, access live financial data for tests, modify backend without authorization, or publish on unverified source.
+- Explicitly record physical device, Play Protect classification, actual installed-data continuity, biometric/SMS and accessibility evidence as unverified where unavailable. This is owner acceptance of the residual uncertainty for routine stable releases, not a physical PASS. Keep #594 as separate evidence tracking, not a recurring owner task or release blocker solely for lack of observations. If an actual device failure is reported, investigate and correct it using available evidence. The protected main-only release process and source-gate rules remain unchanged.
+
 ## Owner direction — finish stable 1.0.0 (2026-12-11)
 
 - The owner explicitly directs completion of production deployment without blocking on the outstanding physical S24 observations. This is a release-specific risk acceptance for the first stable 1.0.0 after rc36, not a physical PASS or general removal of future device acceptance requirements. Keep unobserved Play Protect, installed-data continuity, biometric/SMS, live-owner data and device accessibility evidence explicitly unverified. Known actual security or finance-integrity failures still block release; never bypass Play Protect, technical CI, source, signing, environment, request, or immutable publication gates.
