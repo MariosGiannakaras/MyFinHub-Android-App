@@ -73,3 +73,25 @@ fun S7LendingArchiveLight() = LendingArchiveFixture(false)
 @Preview(name = "s7_lending_archive_large", widthDp = 412, heightDp = 1100, fontScale = 1.5f, showBackground = true)
 @Composable
 fun S7LendingArchiveLarge() = LendingArchiveFixture(true)
+
+@PreviewTest
+@Preview(name = "s7_archive_confirm_light", widthDp = 412, heightDp = 400, showBackground = true)
+@Composable
+fun S7ArchiveConfirmLight() {
+    MyFinHubTheme(false) {
+        app.myfinhub.android.designsystem.MyFinHubSectionCard {
+            CanonicalLendingArchiveConfirmation("Νίκος", true, true, {}, {})
+        }
+    }
+}
+
+@PreviewTest
+@Preview(name = "s7_archive_restore_large", widthDp = 412, heightDp = 600, fontScale = 1.5f, showBackground = true)
+@Composable
+fun S7ArchiveRestoreLarge() {
+    MyFinHubTheme(true) {
+        app.myfinhub.android.designsystem.MyFinHubSectionCard {
+            CanonicalLendingArchiveConfirmation("Νίκος", false, true, {}, {})
+        }
+    }
+}

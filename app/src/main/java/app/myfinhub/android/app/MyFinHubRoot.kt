@@ -629,6 +629,7 @@ fun MyFinHubRoot(
                                 onSaveLoanMetadata = financeViewModel::saveLoanMetadata,
                                 onConfirmLendingPlan = financeViewModel::confirmLendingPlan,
                                 onWriteOffLending = financeViewModel::writeOffLending,
+                                onSetLendingArchive = financeViewModel::setLendingArchive,
                                 onSaveSavingsGoal = financeViewModel::saveSavingsGoal,
                                 onDeleteSavingsGoal = financeViewModel::deleteSavingsGoal,
                                 onSaveAccountIban = { id, rawIban, reviewedRevision ->
@@ -825,6 +826,7 @@ private fun FinanceProductSurface(
     onSaveLoanMetadata: (app.myfinhub.android.feature.money.LoanMetadataEditRequest) -> Unit,
     onConfirmLendingPlan: (app.myfinhub.android.core.data.CanonicalLendingPlanReview) -> Unit,
     onWriteOffLending: (app.myfinhub.android.core.data.CanonicalLendingWriteOffReview, String) -> Unit,
+    onSetLendingArchive: (app.myfinhub.android.core.data.CanonicalLendingArchiveReview) -> Unit,
     onSaveSavingsGoal: (String?, String, String, String?) -> Unit,
     onDeleteSavingsGoal: (String) -> Unit,
     onSaveAccountIban: (String, String?, Long) -> Unit,
@@ -966,6 +968,7 @@ private fun FinanceProductSurface(
                         onSaveLoanMetadata = onSaveLoanMetadata,
                         onConfirmLendingPlan = onConfirmLendingPlan,
                         onWriteOffLending = onWriteOffLending,
+                        onSetLendingArchive = onSetLendingArchive,
                         onSaveSavingsGoal = onSaveSavingsGoal,
                         onDeleteSavingsGoal = onDeleteSavingsGoal,
                         planMutationInFlight = state.saving,

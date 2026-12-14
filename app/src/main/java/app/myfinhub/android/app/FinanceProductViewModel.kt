@@ -92,6 +92,8 @@ import app.myfinhub.android.core.data.array
 import app.myfinhub.android.core.data.CanonicalLendingPlanReview
 import app.myfinhub.android.core.data.CanonicalLendingWriteOffReview
 import app.myfinhub.android.core.data.ConfirmCanonicalLendingPlan
+import app.myfinhub.android.core.data.CanonicalLendingArchiveReview
+import app.myfinhub.android.core.data.SetCanonicalLendingArchive
 import app.myfinhub.android.core.data.createLendingWriteOff
 import app.myfinhub.android.core.data.string
 import app.myfinhub.android.feature.plan.CategoryBudgetEditRequest
@@ -1197,6 +1199,13 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
         if (review.asOf != LocalDate.now().toString()) return
         val id = review.previous?.string("id") ?: "lending-plan-android-${UUID.randomUUID()}"
         applyMutation(ConfirmCanonicalLendingPlan(review, id, Instant.now().toString()))
+    }
+
+    fun setLendingArchive(review: CanonicalLendingArchiveReview) {
+        val ready = mutableState.value as? FinanceProductState.Ready ?: return
+        if (ready.saving || ready.issue != null || mutationLaunchInFlight) return
+        // Do not recapture newer archive metadata behind a reviewed user action.
+        applyMutation(SetCanonicalLendingArchive(review, Instant.now().toString()))
     }
 
     fun writeOffLending(review: CanonicalLendingWriteOffReview, note: String) {
@@ -2886,6 +2895,7 @@ class FinanceProductViewModel(application: Application) : AndroidViewModel(appli
                 PendingMutationKind.RECURRING_PRICE_EDIT -> "Αλλαγή τιμής παγίου"
                 PendingMutationKind.RECURRING_DEFINITION_EDIT -> "Αλλαγή στοιχείων παγίου"
                 PendingMutationKind.EXPENSE_ANALYSIS_EDIT -> "Αλλαγή ταξινόμησης εξόδων"
+                PendingMutationKind.SET_LENDING_ARCHIVE -> "Αλλαγή αρχείου προσώπου"
                 PendingMutationKind.CONFIRM_LENDING_PLAN -> "Επιβεβαίωση προγράμματος επιστροφής"
                 PendingMutationKind.EDIT_ACTIVITY -> "Επεξεργασία κίνησης"
                 PendingMutationKind.DELETE_ACTIVITY -> "Διαγραφή κίνησης"

@@ -494,8 +494,24 @@ internal suspend fun runDisposableFinanceParity(
             sameExpenseSnapshot(originalSeed, requireNotNull(current.document.raw["seed"])))
         checkFlow(430,-430,0)
     }
+    suspend fun archiveWrite(archived: Boolean) {
+        val recipe = SetCanonicalLendingArchive(current.document.reviewLendingArchive(archivedName, archived), now())
+        val intent = PendingCanonicalMutationIntent.fromMutation(recipe, "qa-archive-$archived")
+        val repository = FinanceRepository(api)
+        repository.load(session)
+        val reviewed = (repository.state.value as FinanceSyncState.Ready).envelope
+        assertEquals(current, reviewed)
+        val candidate = applyValidatedPendingMutations(reviewed.document, listOf(intent))
+        val saved = repository.save(session, candidate, reviewed) as FinanceSyncState.Ready
+        current = success("archive exact readback", api.loadFinanceData(session))
+        assertTrue(pendingBatchReceiptMatches(reviewed, candidate, current))
+        assertEquals(saved.envelope.revision, current.revision)
+        assertTrue(intent.isSatisfiedBy(current.document))
+        assertTrue(reconcileSatisfiedPendingMutations(current.document, listOf(intent)).isEmpty())
+    }
     val archive = JsonArray(listOf(JsonPrimitive(archivedName)))
-    write("lending archive fixture", archiveCandidate(archive))
+    assertTrue(originalArchive == null || originalArchive == JsonArray(emptyList()))
+    archiveWrite(true)
     assertEquals(archive, current.document.settingsObject()["archivedLendingPeople"])
     assertArchiveAccounting()
     val settings = current.document.settingsObject()
@@ -509,7 +525,10 @@ internal suspend fun runDisposableFinanceParity(
     // archive must not advance revision or history or alter persisted data.
     reject(archiveCandidate(JsonPrimitive(archivedName)), current.revision, ApiFailureKind.INVALID_DATA)
     reject(archiveCandidate(JsonArray(listOf(JsonPrimitive(123)))), current.revision, ApiFailureKind.INVALID_DATA)
-    write("restore archive fixture", archiveCandidate(originalArchive))
+    archiveWrite(false)
+    assertEquals(JsonArray(emptyList()), current.document.settingsObject()["archivedLendingPeople"])
+    assertArchiveAccounting()
+    if (originalArchive == null) write("restore absent archive fixture", archiveCandidate(null))
     assertEquals(originalArchive, current.document.settingsObject()["archivedLendingPeople"])
     assertArchiveAccounting()
     println("ISOLATED_LENDING_ARCHIVE=PASS")
