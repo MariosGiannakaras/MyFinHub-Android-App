@@ -5,7 +5,7 @@ Active tracker: issue #638 — **Shared finance semantics parity: grouped purcha
 
 ## Open
 
-- [ ] Complete stable 1.0.3 source PR on android/stable-1.0.3-release-20261214: validate exact-head required CI/finance/PIN/UI checks and review, mark ready, issue separate guarded main production request, verify signed publication and updater readback, then integrate and independently audit new APK. No manual owner testing required.
+- [ ] Complete independent published 1.0.3 signed APK audit on android/stable-1.0.3-apk-audit-20261214, verify exact-head CI and merge, then record final audit evidence. No manual owner testing required.
 - [ ] Physical S24/Play Protect/installed-data continuity/SMS/biometric/accessibility evidence remains unverified (#594); owner explicitly accepts this uncertainty for autonomous stable publication. Actual material defects and technical/release gates remain blocking; no production data test or backend changes.
 
 ## Completed foundations
@@ -73,7 +73,7 @@ Evidence-backed release milestones, not percent of code written.
 | D8 Production-signed release and deployment | completed |
 
 Current: completed
-Next: D8 prior stable 1.0.2/10038 verified; #669 merged and main checks green. New stable 1.0.3 authorized; release-source checkpoint pending exact-head CI, protected publication and independent APK audit. Physical evidence remains unverified, not owner action.
+Next: D8 stable 1.0.3/10039 published and protected publisher readback verified; independent signed APK audit pending. Physical observations remain unverified under standing owner policy.
 
 
 ## Active Web parity progress
