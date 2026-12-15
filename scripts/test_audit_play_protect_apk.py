@@ -515,6 +515,12 @@ class PublishedApkAuditTests(unittest.TestCase):
     def test_stable104_same_permissions_and_executable_delta(self):
         self._assert_same_permissions_and_executable_delta("stable103", "stable104")
 
+    def test_stable105_metadata_source_must_match_tested_tag(self):
+        self._assert_metadata_source_must_match_tested_tag("1.0.5", 10041, "83408e7829c3b39a1226da216e326abe980b847a")
+
+    def test_stable105_same_permissions_and_executable_delta(self):
+        self._assert_same_permissions_and_executable_delta("stable104", "stable105")
+
     def test_signer_continuity_required(self):
         a = {"signer": "a" * 64, "perms": [], "version": "rc16", "size": 1,
              "entries": 2, "dex": 1, "digest": "a" * 64}

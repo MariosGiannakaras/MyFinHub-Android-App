@@ -5,9 +5,8 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Verify the final stable 1.0.5 source PR exact-head mandatory checks, clean reviews and current main base; keep it open/ready for the existing protected release source gate.
-- [ ] After source acceptance, issue one guarded main request for final stable 1.0.5; verify signed publisher/readback and public release source, size and digest; merge the source PR after publication.
-- [ ] Independently download and audit the actual final signed APK (signer continuity, permission/SDK policy, receiver/provider/receipt assets, 16 KiB alignment and executable DEX delta); record evidence and close #672 only after success. No manual owner testing.
+- [ ] Verify exact-head independent actual published 1.0.5 APK audit and required CI on the final artifact evidence PR; resolve only actual failures, merge with clean reviews/base.
+- [ ] Record successful actual APK audit and final integration in canonical tracking; close #672 after all evidence-backed acceptance criteria pass. No further release or manual owner testing.
 
 ## Completed foundations
 
