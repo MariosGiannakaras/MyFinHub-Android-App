@@ -72,6 +72,11 @@ jobs:
             --dir apk-audit/stable104 \
             --pattern MyFinHub-1.0.4-10040.apk \
             --pattern release-metadata.json
+          mkdir -p apk-audit/stable105
+          gh release download v1.0.5 --repo "$GITHUB_REPOSITORY" \
+            --dir apk-audit/stable105 \
+            --pattern MyFinHub-1.0.5-10041.apk \
+            --pattern release-metadata.json
       - name: Inspect only published artifacts; do not install anything
         shell: bash
         run: |
@@ -127,6 +132,8 @@ jobs:
             --stable103-metadata apk-audit/stable103/release-metadata.json \
             --stable104-apk apk-audit/stable104/MyFinHub-1.0.4-10040.apk \
             --stable104-metadata apk-audit/stable104/release-metadata.json \
+            --stable105-apk apk-audit/stable105/MyFinHub-1.0.5-10041.apk \
+            --stable105-metadata apk-audit/stable105/release-metadata.json \
             --aapt "$ANDROID_HOME/build-tools/37.0.0/aapt" \
             --apksigner "$ANDROID_HOME/build-tools/37.0.0/apksigner" \
             --report "$RUNNER_TEMP/published-apk-audit.md"
@@ -290,6 +297,13 @@ jobs:
             printf '\n## Stable 1.0.4 receipt assets, bank SMS receiver and provider\n\n'
             printf 'Pinned version, digest and source, same signer and exact approved permissions; executable DEX delta and 16 KiB ZIP alignment verified.\n'
             python3 scripts/verify_receipt_apk.py "$stable104"
+          } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
+          stable105=apk-audit/stable105/MyFinHub-1.0.5-10041.apk
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$stable105"
+          {
+            printf '\n## Stable 1.0.5 receipt assets, bank SMS receiver and provider\n\n'
+            printf 'Pinned version, digest and source, same signer and exact approved permissions; executable DEX delta and 16 KiB ZIP alignment verified.\n'
+            python3 scripts/verify_receipt_apk.py "$stable105"
           } | tee -a "$RUNNER_TEMP/published-apk-audit.md"
           cat "$RUNNER_TEMP/published-apk-audit.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload text report only, never APKs
