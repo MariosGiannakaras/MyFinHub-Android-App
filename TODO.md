@@ -5,9 +5,9 @@ Active tracker: issue #672 — **Owner-approved Android audit improvements (37 i
 
 ## Open
 
-- [ ] Validate updated #680 exact-head mandatory checks, including screenshot and both emulator shards; confirm clean reviews and merge. Prior synthetic performance evidence now complete; review any new exact-head failure only. No release request until accepted.
-- [ ] Finalize all 37 dispositions using the accepted #680 evidence. Physical limitations are explicitly unverified under owner no-testing policy; no speculative work. Record final integrated acceptance and prepare the final stable source checkpoint.
-- [ ] Only after final #672 acceptance: one final stable source PR, exact-head protected gates, signed publication/readback and independent actual APK verification. No interim release or owner testing.
+- [ ] Verify the final stable 1.0.5 source PR exact-head mandatory checks, clean reviews and current main base; keep it open/ready for the existing protected release source gate.
+- [ ] After source acceptance, issue one guarded main request for final stable 1.0.5; verify signed publisher/readback and public release source, size and digest; merge the source PR after publication.
+- [ ] Independently download and audit the actual final signed APK (signer continuity, permission/SDK policy, receiver/provider/receipt assets, 16 KiB alignment and executable DEX delta); record evidence and close #672 only after success. No manual owner testing.
 
 ## Completed foundations
 
